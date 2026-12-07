@@ -7,16 +7,36 @@ enforce_https();
 $user = require_login();
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') { http_response_code(405); exit('POST required'); }
 csrf_check();
-if (!in_array($user['role'] ?? '', ['admin','tech'], true)) { http_response_code(403); exit('Operator access required'); }
-$tid = tenant_require();
 $action = (string)($_POST['action'] ?? '');
 $id = (int)($_POST['id'] ?? 0);
-$scope = (string)($_POST['scope'] ?? '');
+$scope = $_POST['scope'] ?? '';
+if (!in_array($scope, ['once', 'device', 'client'], true)) $scope = '';
+$role = $user['role'] ?? '';
+$clientScopeDenied = false;
+if ($action === 'ignore' && $scope === 'client') {
+    $clientScopeDenied = $role !== 'admin';
+} elseif (!in_array($role, ['admin','tech'], true)) {
+    http_response_code(403);
+    exit('Operator access required');
+}
+$tid = tenant_require();
+$actorId = (int)$user['id'];
 try {
     $ok = $action === 'restore'
-        ? alert_ignore_restore(db(),$tid,$id,(int)$user['id'])
-        : ($action === 'ignore' && alert_ignore_save(db(),$tid,$id,$scope,(int)$user['id']));
-    if ($ok) audit((int)$user['id'],null,'alert_ignore_' . $action,'id=' . $id . ' scope=' . $scope);
+        ? alert_ignore_restore(db(),$tid,$id,$actorId)
+        : ($action === 'ignore' && !$clientScopeDenied && alert_ignore_save(db(),$tid,$id,$scope,$actorId,$clientScopeDenied));
+    if ($clientScopeDenied) {
+        audit($actorId, null, 'alert_ignore_denied', 'id=' . $id . ' scope=client');
+    } elseif ($ok) {
+        $detail = 'id=' . $id;
+        if ($scope !== '') $detail .= ' scope=' . $scope;
+        audit($actorId, null, 'alert_ignore_' . $action, $detail);
+    }
 } catch (Throwable $e) { $ok = false; }
+if ($clientScopeDenied) {
+    http_response_code(403);
+    header('Content-Type: text/plain; charset=utf-8');
+    exit('Only an active administrator can ignore alerts for an entire client.');
+}
 $_SESSION['attention_notice'] = ['tenant_id'=>$tid,'message'=>$ok ? ($action === 'restore' ? 'Ignore removed. Matching active alerts can appear again.' : 'Alert ignored. Monitoring and history are retained.') : 'The change could not be saved. Refresh and try again.'];
 header('Location: work_queue.php' . ($action === 'restore' ? '?view=ignored' : ''),true,303);

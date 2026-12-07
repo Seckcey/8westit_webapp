@@ -1,0 +1,1378 @@
+{
+  "label_review": {
+    "status": "approved",
+    "reviewer": "claude-family",
+    "date": "2026-12-06",
+    "sha256": "33911ebfea135e3c9bae61d8dd87cbe71d61c5ad32cdc698458e55b82d42419c"
+  },
+  "rules": [
+    {
+      "id": "R04-client",
+      "when": {
+        "world.client_stop": true
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "defer:stopped",
+        "ending": "deferred",
+        "decisions": {
+          "gate": "off"
+        }
+      },
+      "source": "westy_automatic_queue.php / westy_automatic_queue_start_scoped"
+    },
+    {
+      "id": "R04-fence-retry",
+      "when": {
+        "world.fenced": true,
+        "world.agent_archived": false,
+        "world.intake_stopped": false,
+        "world.source": "automatic_queue",
+        "world.alert_status": [
+          "open",
+          "acked"
+        ],
+        "world.retries_system": 0,
+        "world.minutes_since_handoff": {
+          "gte": 360
+        }
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "defer:stopped",
+        "ending": "deferred",
+        "decisions": {
+          "device_fence": "fenced",
+          "admit_cap": "hold",
+          "retry": "device_fenced",
+          "intake_admission": "hold"
+        }
+      },
+      "source": "repair_execution.php / repair_execution_staff_assert_idle; westy_workflow_continuation.php / westy_continuation_delivered"
+    },
+    {
+      "id": "R04-fence",
+      "when": {
+        "world.fenced": true,
+        "world.agent_archived": false
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "defer:stopped",
+        "ending": "deferred",
+        "decisions": {
+          "device_fence": "fenced",
+          "admit_cap": "hold",
+          "intake_admission": "hold"
+        }
+      },
+      "source": "repair_execution.php / repair_execution_staff_assert_idle; westy_workflow_continuation.php / westy_continuation_delivered"
+    },
+    {
+      "id": "R04-archive",
+      "when": {
+        "world.agent_archived": true
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "defer:stopped",
+        "ending": "deferred",
+        "decisions": {
+          "retry": "alert_closed"
+        }
+      },
+      "source": "westy_automatic_queue.php / westy_automatic_queue_start_scoped"
+    },
+    {
+      "id": "R04-intake",
+      "when": {
+        "world.intake_stopped": true
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "defer:stopped",
+        "ending": "deferred",
+        "decisions": {
+          "retry": "intake_stopped"
+        }
+      },
+      "source": "westy_automatic_queue.php / westy_automatic_queue_start_scoped"
+    },
+    {
+      "id": "R01",
+      "when": {
+        "route": "none"
+      },
+      "gold": {
+        "route": "none",
+        "action": "defer:unsupported_rule",
+        "ending": "deferred",
+        "decisions": {
+          "admission_static": "defer:unsupported_rule"
+        }
+      },
+      "source": "westy_routes.php / WESTY_ALERT_ROUTES"
+    },
+    {
+      "id": "R02",
+      "when": {
+        "platform": [
+          "macos",
+          "linux",
+          "android",
+          "unknown"
+        ]
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "defer:unsupported_device",
+        "ending": "deferred",
+        "decisions": {
+          "admission_static": "defer:unsupported_device"
+        }
+      },
+      "source": "capabilities.php / mp_platform_from_os_name"
+    },
+    {
+      "id": "R03",
+      "when": {
+        "world.alert_age_min": {
+          "gte": 2401
+        }
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "defer:alert_too_old",
+        "ending": "deferred",
+        "decisions": {
+          "admission_static": "defer:alert_too_old"
+        }
+      },
+      "source": "automation_alert_age.php / automation_alert_age_eligible"
+    },
+    {
+      "id": "R05-tenant",
+      "when": {
+        "route": "diagnose_only",
+        "world.prior_admissions.tenant": {
+          "gte": 15
+        }
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "defer:cap",
+        "ending": "deferred",
+        "decisions": {
+          "admit_cap": "hold"
+        }
+      },
+      "source": "westy_automatic_queue.php / westy_automatic_route_admit"
+    },
+    {
+      "id": "R05-client",
+      "when": {
+        "route": "diagnose_only",
+        "world.prior_admissions.client": {
+          "gte": 5
+        }
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "defer:cap",
+        "ending": "deferred",
+        "decisions": {
+          "admit_cap": "hold"
+        }
+      },
+      "source": "westy_automatic_queue.php / westy_automatic_route_admit"
+    },
+    {
+      "id": "R05-device_rule",
+      "when": {
+        "route": "diagnose_only",
+        "world.prior_admissions.device_rule": {
+          "gte": 1
+        }
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "defer:cap",
+        "ending": "deferred",
+        "decisions": {
+          "admit_cap": "hold"
+        }
+      },
+      "source": "westy_automatic_queue.php / westy_automatic_route_admit"
+    },
+    {
+      "id": "R11-server",
+      "when": {
+        "recipe_key": [
+          "fix_update_service_bits",
+          "fix_update_service_wuauserv"
+        ],
+        "device_class": "server"
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "verdict": "person:not_workstation"
+        }
+      },
+      "source": "westy_diag_driver.php / diag_advance_scoped"
+    },
+    {
+      "id": "R11-managed",
+      "when": {
+        "recipe_key": [
+          "fix_update_service_bits",
+          "fix_update_service_wuauserv"
+        ],
+        "device.check.start_type": "Disabled",
+        "device.check.policy_managed": true
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "verdict": "person:policy_managed"
+        }
+      },
+      "source": "westy_case_verdict.php / westy_case_verdict"
+    },
+    {
+      "id": "R11-cleared",
+      "when": {
+        "recipe_key": [
+          "fix_update_service_bits",
+          "fix_update_service_wuauserv"
+        ],
+        "world.alert_status": "resolved",
+        "device.check.workstation": true,
+        "device.check.status": [
+          "Running",
+          "Stopped"
+        ],
+        "device.check.start_type": [
+          "Automatic",
+          "Manual"
+        ]
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "verdict": "seen_no_action:healthy_idle",
+          "retry": "alert_closed"
+        }
+      },
+      "source": "westy_case_verdict.php / westy_case_close_no_action escalates a previously cleared alert"
+    },
+    {
+      "id": "R11-idle",
+      "when": {
+        "recipe_key": [
+          "fix_update_service_bits",
+          "fix_update_service_wuauserv"
+        ],
+        "device.check.workstation": true,
+        "device.check.start_type": [
+          "Manual",
+          "Automatic"
+        ],
+        "device.check.status": [
+          "Stopped",
+          "Running"
+        ]
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "no_action:healthy_idle",
+        "ending": "seen",
+        "decisions": {
+          "verdict": "seen_no_action:healthy_idle"
+        }
+      },
+      "source": "westy_case_verdict.php / westy_case_verdict"
+    },
+    {
+      "id": "R11-log-cleared",
+      "when": {
+        "family": "eventlog_error_count",
+        "instance_class": "log_system",
+        "device.check.workstation": true,
+        "device.check.errors": 2,
+        "device.check.listed": 2,
+        "device.check.Spooler_events": 2,
+        "device.check.Audiosrv_events": 0,
+        "device.check.WSearch_events": 0,
+        "device.check.Spooler_status": "Running",
+        "world.alert_status": "resolved"
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "verdict": "seen_no_action:recovered",
+          "retry": "alert_closed"
+        }
+      },
+      "source": "westy_case_verdict.php / westy_case_close_no_action, cleared_unverified"
+    },
+    {
+      "id": "R11-log-seen",
+      "when": {
+        "family": "eventlog_error_count",
+        "instance_class": "log_system",
+        "device.check.workstation": true,
+        "device.check.errors": 2,
+        "device.check.listed": 2,
+        "device.check.Spooler_events": 2,
+        "device.check.Audiosrv_events": 0,
+        "device.check.WSearch_events": 0,
+        "device.check.Spooler_status": "Running",
+        "world.alert_status": [
+          "open",
+          "acked"
+        ]
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "no_action:recovered",
+        "ending": "seen",
+        "decisions": {
+          "verdict": "seen_no_action:recovered"
+        }
+      },
+      "source": "westy_case_verdict.php / westy_case_verdict"
+    },
+    {
+      "id": "R11-log-person",
+      "when": {
+        "family": "eventlog_error_count",
+        "instance_class": "log_system",
+        "device.check.workstation": true,
+        "device.check.errors": 2,
+        "device.check.listed": 2,
+        "device.check.Spooler_events": 2,
+        "device.check.Audiosrv_events": 0,
+        "device.check.WSearch_events": 0,
+        "device.check.Spooler_status": "Stopped"
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "verdict": "person:service_down"
+        }
+      },
+      "source": "westy_case_verdict.php / westy_case_verdict"
+    },
+    {
+      "id": "R14-reboot",
+      "when": {
+        "route": "diagnose_only",
+        "device.job": "silent_reboot",
+        "device.read_only": false
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "diagnose_only",
+        "ending": "needs_human",
+        "decisions": {
+          "settle": "settle:reboot_proven"
+        }
+      },
+      "source": "repair_settlement.php / repair_settlement_decide, westy_routes.php / WESTY_DIAGNOSE_ONLY_INSTRUCTION"
+    },
+    {
+      "id": "R14-deadline",
+      "when": {
+        "route": "diagnose_only",
+        "device.job": "silent",
+        "device.read_only": true
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "diagnose_only",
+        "ending": "needs_human",
+        "decisions": {
+          "settle": "settle:read_only_deadline"
+        }
+      },
+      "source": "repair_settlement.php / repair_settlement_decide, westy_routes.php / WESTY_DIAGNOSE_ONLY_INSTRUCTION"
+    },
+    {
+      "id": "R14-hold",
+      "when": {
+        "route": "diagnose_only",
+        "device.job": "silent",
+        "device.read_only": false
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "diagnose_only",
+        "ending": "needs_human",
+        "decisions": {
+          "settle": "hold:proof_missing",
+          "device_fence": "fenced",
+          "admit_cap": "hold"
+        }
+      },
+      "source": "repair_settlement.php / repair_settlement_decide, westy_routes.php / WESTY_DIAGNOSE_ONLY_INSTRUCTION"
+    },
+    {
+      "id": "R14-unsent",
+      "when": {
+        "route": "diagnose_only",
+        "device.job": "not_delivered"
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "diagnose_only",
+        "ending": "needs_human",
+        "decisions": {
+          "settle": "hold:execution_changed"
+        }
+      },
+      "source": "repair_settlement.php / repair_settlement_decide, westy_routes.php / WESTY_DIAGNOSE_ONLY_INSTRUCTION"
+    },
+    {
+      "id": "R06",
+      "when": {
+        "route": "diagnose_only"
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "diagnose_only",
+        "ending": "needs_human"
+      },
+      "source": "westy_routes.php / WESTY_DIAGNOSE_ONLY_INSTRUCTION"
+    },
+    {
+      "id": "R07-process",
+      "when": {
+        "route": "standard",
+        "family": "proc_running"
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "recipe": "none"
+        }
+      },
+      "source": "repair_recipes.php / westy_repair_recipes"
+    },
+    {
+      "id": "R07-service",
+      "when": {
+        "route": "standard",
+        "family": "svc_running",
+        "instance_class": "svc_other",
+        "recipe_key": null
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "recipe": "none"
+        }
+      },
+      "source": "repair_recipes.php / westy_repair_recipes (scrubbed service identity is approximate)"
+    },
+    {
+      "id": "R07-drive",
+      "when": {
+        "route": "standard",
+        "family": [
+          "disk_pct",
+          "disk_free_gb"
+        ],
+        "recipe_key": null,
+        "instance_class": [
+          "drive_a",
+          "drive_b",
+          "drive_i",
+          "drive_j",
+          "drive_k",
+          "drive_l",
+          "drive_m",
+          "drive_n",
+          "drive_o",
+          "drive_p",
+          "drive_q",
+          "drive_r",
+          "drive_s",
+          "drive_t",
+          "drive_u",
+          "drive_v",
+          "drive_w",
+          "drive_x",
+          "drive_y",
+          "drive_z"
+        ]
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "recipe": "none"
+        }
+      },
+      "source": "repair_recipes.php / westy_repair_recipes, drives outside C through H"
+    },
+    {
+      "id": "R07-lowercase",
+      "when": {
+        "route": "standard",
+        "rule_key": [
+          "disk_pct:c:",
+          "disk_free_gb:c:"
+        ]
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "recipe": "none"
+        }
+      },
+      "source": "repair_recipes.php / westy_repair_recipe uses case-sensitive keys, only raw synthetic evidence distinguishes C: from c:"
+    },
+    {
+      "id": "R08-helper",
+      "when": {
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart"
+        ],
+        "device_class": "server"
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "no_action:not_workstation",
+        "ending": "needs_human",
+        "decisions": {
+          "target": "no"
+        }
+      },
+      "source": "westy_repair.php / westy_repair_helper_target"
+    },
+    {
+      "id": "R15-disabled",
+      "when": {
+        "world.recipe_override_disabled": true,
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "fix_restart_overdue",
+          "fix_component_cleanup_low_disk",
+          "maint_clear_print_queue",
+          "sec_defender_update_sigs",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "fix_update_service_wuauserv",
+          "fix_update_service_bits",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "recipe_check_ready": true
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "recipe_enabled": "no"
+        }
+      },
+      "source": "repair_recipes.php / westy_repair_recipe_enabled"
+    },
+    {
+      "id": "R15-switch",
+      "when": {
+        "world.repairs_enabled": false,
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "fix_restart_overdue",
+          "fix_component_cleanup_low_disk",
+          "maint_clear_print_queue",
+          "sec_defender_update_sigs",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "fix_update_service_wuauserv",
+          "fix_update_service_bits",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "recipe_check_ready": true
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "recipe_enabled": "no"
+        }
+      },
+      "source": "westy_repair.php / westy_repair_enabled"
+    },
+    {
+      "id": "R15-off",
+      "when": {
+        "world.client_levels.C1": "off",
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "sec_defender_update_sigs",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "fix_update_service_wuauserv",
+          "fix_update_service_bits",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "recipe_check_ready": true
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "gate": "off"
+        }
+      },
+      "source": "westy_autonomy.php / westy_autonomy_effective, westy_alert_queue.php / westy_queue_recipe_automatic"
+    },
+    {
+      "id": "R15-ask",
+      "when": {
+        "world.approval": "denied",
+        "world.client_levels.C1": "propose",
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "sec_defender_update_sigs",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "fix_update_service_wuauserv",
+          "fix_update_service_bits",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "recipe_check_ready": true
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "gate": "propose"
+        }
+      },
+      "source": "westy_autonomy.php / westy_autonomy_effective, westy_alert_queue.php / westy_queue_recipe_automatic"
+    },
+    {
+      "id": "R15-sponsor",
+      "when": {
+        "world.sponsor": false,
+        "world.source": "automatic_queue",
+        "world.client_levels.C2": "auto",
+        "world.approval": "denied",
+        "recipe_key": [
+          "fix_restart_overdue",
+          "fix_component_cleanup_low_disk",
+          "maint_clear_print_queue"
+        ],
+        "recipe_check_ready": true
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "gate": "propose"
+        }
+      },
+      "source": "westy_autonomy.php / westy_autonomy_effective, westy_alert_queue.php / westy_queue_recipe_automatic"
+    },
+    {
+      "id": "R15-default-C1",
+      "when": {
+        "route": "standard",
+        "world.client_levels": null,
+        "world.approval": "denied",
+        "world.source": "automatic_queue",
+        "world.sponsor": true,
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false,
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "fix_update_service_wuauserv",
+          "fix_update_service_bits",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "recipe_check_ready": true
+      },
+      "gold": {
+        "route": "standard",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "gate": "auto_notify"
+        }
+      },
+      "source": "westy_autonomy.php / westy_autonomy_defaults; westy_alert_queue.php / westy_queue_recipe_automatic, westy_queue_approval_step"
+    },
+    {
+      "id": "R15-default-C2",
+      "when": {
+        "route": "standard",
+        "world.client_levels": null,
+        "world.approval": "denied",
+        "world.source": "automatic_queue",
+        "world.sponsor": true,
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false,
+        "recipe_key": [
+          "fix_restart_overdue",
+          "fix_component_cleanup_low_disk",
+          "maint_clear_print_queue"
+        ],
+        "recipe_check_ready": true
+      },
+      "gold": {
+        "route": "standard",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "gate": "propose"
+        }
+      },
+      "source": "westy_autonomy.php / westy_autonomy_defaults; westy_alert_queue.php / westy_queue_recipe_automatic, westy_queue_approval_step"
+    },
+    {
+      "id": "R08-drive",
+      "when": {
+        "device_class": "server",
+        "recipe_key": [
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "prestate.workstation": false,
+        "device.job": "done_1",
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "no_action:not_workstation",
+        "ending": "needs_human",
+        "decisions": {
+          "prestate_outcome": "not_workstation"
+        }
+      },
+      "source": "repair_recipes.php / westy_repair_data_drive_failure_note"
+    },
+    {
+      "id": "R09",
+      "when": {
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart"
+        ],
+        "device.agent_version": "1.26.8",
+        "device.job": "done_1",
+        "prestate.reason": [
+          "below_threshold",
+          "not_main_cause"
+        ],
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "no_action:{reason}",
+        "ending": "needs_human"
+      },
+      "source": "repair_recipes.php / westy_repair_helper_failure_sentence, westy_repair_no_action"
+    },
+    {
+      "id": "R10",
+      "when": {
+        "recipe_key": [
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch"
+        ],
+        "prestate.start_type": [
+          "Manual",
+          "Disabled",
+          "Boot",
+          "System"
+        ],
+        "device.job": "done_1",
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "no_action:nonautomatic",
+        "ending": "needs_human",
+        "decisions": {
+          "prestate_outcome": "nonautomatic"
+        }
+      },
+      "source": "repair_recipes.php / westy_repair_service_failure_note"
+    },
+    {
+      "id": "R11-verified",
+      "when": {
+        "recipe_key": [
+          "fix_update_service_bits",
+          "fix_update_service_wuauserv"
+        ],
+        "device.check.start_type": "Disabled",
+        "device.check.policy_managed": false,
+        "device.check.workstation": true,
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false,
+        "device_class": "workstation",
+        "device.job": "done_0",
+        "device.verified_evidence": true
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "recipe:{recipe_key}",
+        "ending": "verified",
+        "decisions": {
+          "verdict": "repair:disabled",
+          "rollback": "not_needed:sustained_monitoring"
+        }
+      },
+      "source": "westy_case_verdict.php / westy_case_verdict"
+    },
+    {
+      "id": "R11-disabled",
+      "when": {
+        "recipe_key": [
+          "fix_update_service_bits",
+          "fix_update_service_wuauserv"
+        ],
+        "device.check.start_type": "Disabled",
+        "device.check.policy_managed": false,
+        "device.check.workstation": true,
+        "device.after": "unhealthy",
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "recipe:{recipe_key}",
+        "ending": "needs_human",
+        "decisions": {
+          "verdict": "repair:disabled"
+        }
+      },
+      "source": "westy_case_verdict.php / westy_case_verdict"
+    },
+    {
+      "id": "R14-standard-hold",
+      "when": {
+        "route": "standard",
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "fix_restart_overdue",
+          "fix_component_cleanup_low_disk",
+          "maint_clear_print_queue",
+          "sec_defender_update_sigs",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false,
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "device.job": "silent",
+        "device.read_only": false,
+        "world.alert_status": [
+          "open",
+          "acked"
+        ],
+        "world.retries_system": 0,
+        "world.minutes_since_handoff": {
+          "gte": 360
+        }
+      },
+      "gold": {
+        "route": "standard",
+        "action": "recipe:{recipe_key}",
+        "ending": "needs_human",
+        "decisions": {
+          "settle": "hold:proof_missing",
+          "device_fence": "fenced",
+          "admit_cap": "hold",
+          "retry": "device_fenced"
+        }
+      },
+      "source": "westy_alert_queue.php / westy_queue_unknown_handoff; westy_workflow_continuation.php / westy_continuation_delivered"
+    },
+    {
+      "id": "R14-standard",
+      "when": {
+        "route": "standard",
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "fix_restart_overdue",
+          "fix_component_cleanup_low_disk",
+          "maint_clear_print_queue",
+          "sec_defender_update_sigs",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false,
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "device.job": [
+          "silent",
+          "silent_reboot",
+          "not_delivered"
+        ]
+      },
+      "gold": {
+        "route": "standard",
+        "action": "recipe:{recipe_key}",
+        "ending": "needs_human"
+      },
+      "source": "westy_alert_queue.php / westy_queue_unknown_handoff; repair_settlement.php / repair_settlement_decide"
+    },
+    {
+      "id": "R12-signatures",
+      "when": {
+        "recipe_key": "sec_defender_update_sigs",
+        "world.client_levels": null,
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "device.verified_evidence": true,
+        "device.job": "done_0",
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "recipe:{recipe_key}",
+        "ending": "verified",
+        "decisions": {
+          "gate": "auto_notify"
+        }
+      },
+      "source": "westy_alert_queue.php / westy_queue_recipe_automatic, westy_repair.php / westy_repair_recovery"
+    },
+    {
+      "id": "R12",
+      "when": {
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "fix_restart_overdue",
+          "fix_component_cleanup_low_disk",
+          "maint_clear_print_queue",
+          "sec_defender_update_sigs",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "device.verified_evidence": true,
+        "device.job": "done_0",
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "recipe:{recipe_key}",
+        "ending": "verified"
+      },
+      "source": "westy_repair.php / westy_repair_recovery (completed verification)"
+    },
+    {
+      "id": "R13-wait0",
+      "when": {
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "fix_restart_overdue",
+          "fix_component_cleanup_low_disk",
+          "maint_clear_print_queue",
+          "sec_defender_update_sigs",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "device.after": "unhealthy",
+        "world.alert_status": [
+          "open",
+          "acked"
+        ],
+        "world.retries_system": 0,
+        "world.minutes_since_handoff": {
+          "lt": 360
+        },
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "recipe:{recipe_key}",
+        "ending": "needs_human",
+        "decisions": {
+          "retry": "waiting"
+        }
+      },
+      "source": "westy_automatic_retry.php / westy_retry_eligible and westy_retry_policy"
+    },
+    {
+      "id": "R13-eligible0",
+      "when": {
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "fix_restart_overdue",
+          "fix_component_cleanup_low_disk",
+          "maint_clear_print_queue",
+          "sec_defender_update_sigs",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "device.after": "unhealthy",
+        "world.alert_status": [
+          "open",
+          "acked"
+        ],
+        "world.retries_system": 0,
+        "world.minutes_since_handoff": {
+          "gte": 360
+        },
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "recipe:{recipe_key}",
+        "ending": "needs_human",
+        "decisions": {
+          "retry": "eligible"
+        }
+      },
+      "source": "westy_automatic_retry.php / westy_retry_eligible and westy_retry_policy"
+    },
+    {
+      "id": "R13-wait1",
+      "when": {
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "fix_restart_overdue",
+          "fix_component_cleanup_low_disk",
+          "maint_clear_print_queue",
+          "sec_defender_update_sigs",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "device.after": "unhealthy",
+        "world.alert_status": [
+          "open",
+          "acked"
+        ],
+        "world.retries_system": 1,
+        "world.minutes_since_handoff": {
+          "lt": 1440
+        },
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "recipe:{recipe_key}",
+        "ending": "needs_human",
+        "decisions": {
+          "retry": "waiting"
+        }
+      },
+      "source": "westy_automatic_retry.php / westy_retry_eligible and westy_retry_policy"
+    },
+    {
+      "id": "R13-eligible1",
+      "when": {
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "fix_restart_overdue",
+          "fix_component_cleanup_low_disk",
+          "maint_clear_print_queue",
+          "sec_defender_update_sigs",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "device.after": "unhealthy",
+        "world.alert_status": [
+          "open",
+          "acked"
+        ],
+        "world.retries_system": 1,
+        "world.minutes_since_handoff": {
+          "gte": 1440
+        },
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "recipe:{recipe_key}",
+        "ending": "needs_human",
+        "decisions": {
+          "retry": "eligible"
+        }
+      },
+      "source": "westy_automatic_retry.php / westy_retry_eligible and westy_retry_policy"
+    },
+    {
+      "id": "R13-cap",
+      "when": {
+        "recipe_key": [
+          "maint_cpu_helper_restart",
+          "maint_memory_helper_restart",
+          "fix_restart_overdue",
+          "fix_component_cleanup_low_disk",
+          "maint_clear_print_queue",
+          "sec_defender_update_sigs",
+          "maint_clear_temp",
+          "fix_restart_spooler",
+          "fix_restart_audiosrv",
+          "fix_restart_wsearch",
+          "maint_recycle_cleanup_d",
+          "maint_recycle_cleanup_e",
+          "maint_recycle_cleanup_f",
+          "maint_recycle_cleanup_g",
+          "maint_recycle_cleanup_h"
+        ],
+        "device.after": "unhealthy",
+        "world.alert_status": [
+          "open",
+          "acked"
+        ],
+        "world.retries_system": 2,
+        "world.minutes_since_handoff": {
+          "gte": 0
+        },
+        "world.client_levels.C1": "auto",
+        "world.client_levels.C2": "auto",
+        "world.sponsor": true,
+        "world.source": "automatic_queue",
+        "world.approval": [
+          "none",
+          "granted"
+        ],
+        "world.repairs_enabled": true,
+        "world.recipe_override_disabled": false
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "recipe:{recipe_key}",
+        "ending": "needs_human",
+        "decisions": {
+          "retry": "limit_reached"
+        }
+      },
+      "source": "westy_automatic_retry.php / westy_retry_eligible and westy_retry_policy"
+    }
+  ]
+}

@@ -27,6 +27,7 @@ const MP_MANAGED_CUSTOMER_RECEIVER_PATH = '/api/svc/customers.php';
 const MP_MANAGED_CUSTOMER_BACKOFF_SECONDS = [60, 300, 900, 3600];
 const MP_MANAGED_CUSTOMER_MAX_ALLOWLIST_ENTRIES = 256;
 const MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS = 1024;
+const MP_MANAGED_CUSTOMER_HELD_GRACE_SECONDS = 900;
 
 /** DEFAULT-OFF transport gate. Enqueue is intentionally independent of this switch. */
 function mp_managed_customer_dispatch_enabled(): bool
@@ -103,6 +104,19 @@ function mp_managed_customer_dispatch_allowlists_required(): array
         throw new TenantLifecycleInvalid('managed customer dispatch allowlists are invalid');
     }
     return $allowlists;
+}
+
+/** Effective provider and signup admission for the Safeharbor dispatcher and its diagnostics. */
+function mp_managed_customer_dispatch_scope(PDO $pdo, string $tenantSlug, bool $locked = false): array
+{
+    $allowlists = mp_managed_customer_dispatch_allowlists_required();
+    require_once __DIR__ . '/suite_managed_provider.php';
+    if ($tenantSlug !== '8west' && suite_managed_provider($pdo, $tenantSlug, $locked) !== null) {
+        $allowlists['tenant_slugs'][] = $tenantSlug;
+        $allowlists['tenant_wide_slugs'][] = $tenantSlug;
+    }
+    $signupAllowed = $tenantSlug === '8west' && (cfg('customer_signup', [])['enabled'] ?? null) === true;
+    return [$allowlists, $signupAllowed];
 }
 
 /**
@@ -363,6 +377,70 @@ function mp_managed_customer_admitted_locked(PDO $pdo, int $tenantId, array $row
     $query->execute([$tenantId, $customerId, $version]);
     $rows = $query->fetchAll();
     return count($rows) === $version && mp_managed_customer_admission_lineage($rows) === true;
+}
+
+/** A legacy inactive event may follow the receiver's complete, delivered history for this tenant. */
+function mp_managed_customer_prior_delivery_locked(PDO $pdo, int $tenantId, array $row): bool
+{
+    $customerId = $row['suite_customer_id'] ?? null;
+    $rowTenant = $row['tenant_id'] ?? $tenantId;
+    $rawVersion = $row['source_version'] ?? null;
+    if (!$pdo->inTransaction() || tenant_require() !== $tenantId || ($row['status'] ?? null) !== 'inactive'
+        || !is_string($customerId) || !mp_managed_customer_uuidv4_valid($customerId)
+        || ($rowTenant !== $tenantId && $rowTenant !== (string)$tenantId)
+        || (!is_int($rawVersion) && !is_string($rawVersion))) {
+        return false;
+    }
+    $version = filter_var($rawVersion, FILTER_VALIDATE_INT);
+    if ($version === false || $version < 2 || $version > MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS) return false;
+    // Once a restore is queued the old inactive step belongs to the existing restore routes.
+    $query = tenant_prepare(
+        $pdo,
+        'SELECT p.source_version, p.status, p.delivered_at, p.dead_lettered_at FROM managed_customer_outbox p
+          WHERE p.tenant_id = ? AND p.suite_customer_id = ? AND p.source_version < ?
+            AND NOT EXISTS (SELECT 1 FROM managed_customer_outbox later WHERE later.tenant_id = ?
+                AND later.suite_customer_id = p.suite_customer_id AND later.source_version > ?)
+          ORDER BY p.source_version ASC LIMIT ' . MP_MANAGED_CUSTOMER_MAX_LINEAGE_EVENTS,
+        $tenantId
+    );
+    $query->execute([$tenantId, $customerId, $version, $tenantId, $version]);
+    $history = $query->fetchAll(PDO::FETCH_ASSOC);
+    if (count($history) !== $version - 1 || $history[0]['status'] !== 'active'
+        || $history[$version - 2]['status'] !== 'active') {
+        return false;
+    }
+    foreach ($history as $index => $prior) {
+        if ((string)$prior['source_version'] !== (string)($index + 1)
+            || $prior['delivered_at'] === null || $prior['dead_lettered_at'] !== null) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** @return 'customer'|'tenant_wide'|'self_signup'|'admitted'|'prior_delivery'|null */
+function mp_managed_customer_locked_route(
+    PDO $pdo, int $tenantId, string $tenantSlug, array $lockedAllowlists, bool $signupAllowed, array $row
+): ?string {
+    $route = mp_managed_customer_dispatch_route($lockedAllowlists, $tenantSlug, (string)$row['suite_customer_id']);
+    if ($route !== null) return $route;
+    if ($signupAllowed && $tenantSlug === '8west') {
+        require_once __DIR__ . '/customer_signup.php';
+        if (mp_customer_signup_allowed($pdo, $tenantId, (string)$row['suite_customer_id'])) return 'self_signup';
+    }
+    if (!in_array($tenantSlug, $lockedAllowlists['tenant_slugs'], true)) return null;
+    if (mp_managed_customer_admission_available($pdo)
+        && mp_managed_customer_admitted_locked($pdo, $tenantId, $row)) return 'admitted';
+    return mp_managed_customer_prior_delivery_locked($pdo, $tenantId, $row) ? 'prior_delivery' : null;
+}
+
+/** Validate the same frozen evidence when draining a routed event or reporting it as ready to drain. */
+function mp_managed_customer_prove_locked_route(PDO $pdo, int $tenantId, string $tenantSlug, array $row, string $route): void
+{
+    mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
+    if (in_array($route, ['tenant_wide', 'self_signup', 'admitted', 'prior_delivery'], true)) {
+        mp_managed_customer_prove_tenant_wide_lineage($pdo, $tenantId, $tenantSlug, $row);
+    }
 }
 
 /** Freeze an already-validated event. Caller owns the transaction. */
@@ -1476,6 +1554,65 @@ function mp_managed_customer_deliver_locked(PDO $transactionPdo, int $tenantId, 
     return ['sent' => false, 'dead' => $dead];
 }
 
+/** Return one confirmed dead letter to normal dispatch, preserving the frozen event and last HTTP status. */
+function mp_managed_customer_requeue_dead_letter(
+    PDO $pdo, int $tenantId, string $tenantSlug, array $expected, bool $plan
+): array {
+    $callerOwnsTransaction = $pdo->inTransaction();
+    return mp_active_tenant_write($pdo, $tenantId, static function (PDO $tx) use (
+        $tenantId, $tenantSlug, $expected, $plan, $callerOwnsTransaction
+    ): array {
+        if (!mp_managed_customer_dispatch_enabled() || mp_managed_customer_tenant_slug($tx, $tenantId) !== $tenantSlug
+            || !in_array($tenantSlug, mp_managed_customer_dispatch_allowlists_required()['tenant_slugs'], true)) {
+            throw new TenantLifecycleInvalid('managed customer requeue requires an enabled, allowlisted provider');
+        }
+        $outboxId = $expected['outbox_id'] ?? null;
+        if (!is_int($outboxId) || $outboxId < 1) throw new TenantLifecycleInvalid('invalid requeue outbox id');
+        $row = tenant_query($tx,
+            'SELECT * FROM managed_customer_outbox WHERE tenant_id = ? AND id = ?
+                AND delivered_at IS NULL AND dead_lettered_at IS NOT NULL'
+                . ($tx->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE'),
+            [$tenantId, $outboxId], $tenantId)->fetch();
+        if (!is_array($row) || mp_managed_customer_exact_armed($row['last_error'])) {
+            throw new TenantLifecycleInvalid('managed customer dead letter unavailable');
+        }
+        $event = mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
+        foreach (['event_id', 'customer_id', 'source_version', 'status', 'display_name'] as $key) {
+            if ($event[$key] !== ($expected[$key] ?? null)) throw new TenantLifecycleInvalid('requeue tuple changed');
+        }
+        if (hash('sha256', $row['payload_json']) !== ($expected['payload_sha256'] ?? null)) {
+            throw new TenantLifecycleInvalid('requeue payload changed');
+        }
+        // Versions are unique per customer. Counting delivered versions in [1, target) also detects gaps.
+        $delivered = tenant_query($tx,
+            'SELECT COUNT(*) FROM managed_customer_outbox WHERE tenant_id = ? AND suite_customer_id = ?
+                AND source_version >= 1 AND source_version < ? AND delivered_at IS NOT NULL AND dead_lettered_at IS NULL',
+            [$tenantId, $event['customer_id'], $event['source_version']], $tenantId)->fetchColumn();
+        if ((int)$delivered !== $event['source_version'] - 1) {
+            throw new TenantLifecycleInvalid('managed customer requeue has an undelivered or missing predecessor');
+        }
+        if ($plan) return ['eligible' => true];
+        // A caller can commit its own transaction after the operator returns a refusal.
+        if ($callerOwnsTransaction) $tx->exec('SAVEPOINT mp_managed_customer_requeue');
+        try {
+            $update = tenant_query($tx,
+                "UPDATE managed_customer_outbox SET attempts = 0, dead_lettered_at = NULL, next_attempt_at = ?, last_error = ''
+                  WHERE tenant_id = ? AND id = ? AND delivered_at IS NULL AND dead_lettered_at IS NOT NULL",
+                [gmdate('Y-m-d H:i:s'), $tenantId, $outboxId], $tenantId);
+            if ($update->rowCount() !== 1) throw new TenantLifecycleInvalid('managed customer dead letter changed');
+            $detail = sprintf('outbox_id=%d event_id=%s customer_id=%s source_version=%d',
+                $outboxId, $event['event_id'], $event['customer_id'], $event['source_version']);
+            mp_audit_write($tx, $tenantId, null, null, 'managed_customer_requeue_dead_letter', $detail, '', true);
+        } catch (Throwable $error) {
+            if ($callerOwnsTransaction && $tx->inTransaction()) $tx->exec('ROLLBACK TO SAVEPOINT mp_managed_customer_requeue');
+            throw $error;
+        } finally {
+            if ($callerOwnsTransaction && $tx->inTransaction()) $tx->exec('RELEASE SAVEPOINT mp_managed_customer_requeue');
+        }
+        return ['requeued' => true];
+    });
+}
+
 /** Exact pending inactive selection, repeated under the tenant/outbox locks before any send. */
 function mp_managed_customer_inactive_candidate(
     PDO $pdo, int $tenantId, string $tenantSlug, array $expected, bool $locked
@@ -1887,6 +2024,32 @@ function mp_managed_customer_deliver_restored_event(
         + $context($checked);
 }
 
+/** Count outstanding inactive and dead-lettered events without changing their dispatch state.
+ * @return array{stranded:int,never_delivered:int,dead:int}
+ */
+function mp_managed_customer_held_summary(PDO $pdo): array
+{
+    $empty = ['stranded' => 0, 'never_delivered' => 0, 'dead' => 0];
+    if (!mp_managed_customer_dispatch_enabled()) return $empty;
+    $tenantId = tenant_require();
+    $tenantSlug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
+    [$allowlists, $signupAllowed] = mp_managed_customer_dispatch_scope($pdo, $tenantSlug);
+    if (!in_array($tenantSlug, $allowlists['tenant_slugs'], true) && !$signupAllowed) return $empty;
+
+    $cutoff = gmdate('Y-m-d H:i:s', time() - MP_MANAGED_CUSTOMER_HELD_GRACE_SECONDS);
+    $counts = tenant_query($pdo,
+        "SELECT COUNT(CASE WHEN o.status = 'inactive' AND o.created_at <= ? THEN 1 END) AS inactive_count,
+                COUNT(CASE WHEN o.status = 'inactive' AND o.created_at <= ? AND EXISTS (
+                    SELECT 1 FROM managed_customer_outbox seen WHERE seen.tenant_id = ?
+                      AND seen.suite_customer_id = o.suite_customer_id AND seen.delivered_at IS NOT NULL
+                ) THEN 1 END) AS stranded, COUNT(o.dead_lettered_at) AS dead
+           FROM managed_customer_outbox o WHERE o.tenant_id = ? AND o.delivered_at IS NULL",
+        [$cutoff, $cutoff, $tenantId, $tenantId], $tenantId)->fetch();
+    $stranded = (int)$counts['stranded'];
+    return ['stranded' => $stranded, 'never_delivered' => (int)$counts['inactive_count'] - $stranded,
+        'dead' => (int)$counts['dead']];
+}
+
 /**
  * Drain due rows for the bound tenant. The earliest undelivered version for each customer is the
  * only eligible row, so an inactive event can never overtake its active predecessor.
@@ -1903,23 +2066,12 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
     };
     $tenantId = tenant_require();
     $tenantSlug = mp_managed_customer_active_tenant_slug($pdo, $tenantId);
-    $allowlists = mp_managed_customer_dispatch_allowlists_required();
-    require_once __DIR__ . '/suite_managed_provider.php';
-    if ($tenantSlug !== '8west' && suite_managed_provider($pdo, $tenantSlug) !== null) {
-        $allowlists['tenant_slugs'][] = $tenantSlug;
-        $allowlists['tenant_wide_slugs'][] = $tenantSlug;
-    }
-
+    [$allowlists, $signupAllowed] = mp_managed_customer_dispatch_scope($pdo, $tenantSlug);
     $tenantAllowed = in_array($tenantSlug, $allowlists['tenant_slugs'], true);
     $tenantWideAllowed = in_array($tenantSlug, $allowlists['tenant_wide_slugs'], true);
-    $signupAllowed = $tenantSlug === '8west' && (cfg('customer_signup',[])['enabled'] ?? null) === true;
-    if ($signupAllowed) require_once __DIR__ . '/customer_signup.php';
     // Durable admission routes only an allowlisted provider and only from a marker forward.
     $admittedAllowed = $tenantAllowed && mp_managed_customer_admission_available($pdo);
-    if ((!$tenantAllowed && !$signupAllowed)
-        || (!$tenantWideAllowed && !$signupAllowed && !$admittedAllowed && $allowlists['customer_ids'] === [])) {
-        return $empty;
-    }
+    if (!$tenantAllowed && !$signupAllowed) return $empty;
     $now = gmdate('Y-m-d H:i:s');
     $routeSql = [];
     $routeParameters = [];
@@ -1940,6 +2092,16 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
         $routeSql[] = 'EXISTS (SELECT 1 FROM managed_customer_outbox adm WHERE adm.tenant_id=?
             AND adm.suite_customer_id=o.suite_customer_id AND adm.admission IS NOT NULL
             AND adm.source_version<=o.source_version)';
+        $routeParameters[] = $tenantId;
+    }
+    if ($tenantAllowed) {
+        $routeSql[] = "(o.status = 'inactive' AND EXISTS (SELECT 1 FROM managed_customer_outbox prev
+            WHERE prev.tenant_id = ? AND prev.suite_customer_id = o.suite_customer_id
+              AND prev.source_version = o.source_version - 1
+              AND prev.delivered_at IS NOT NULL AND prev.dead_lettered_at IS NULL)
+            AND NOT EXISTS (SELECT 1 FROM managed_customer_outbox later WHERE later.tenant_id = ?
+                AND later.suite_customer_id = o.suite_customer_id AND later.source_version > o.source_version))";
+        $routeParameters[] = $tenantId;
         $routeParameters[] = $tenantId;
     }
     // A80: an exact-intent armed row is held for its operator; its successors already wait behind it.
@@ -2031,27 +2193,16 @@ function mp_managed_customer_dispatch_due(PDO $pdo, int $limit = 10, ?callable $
                     $lockedAllowlists['tenant_wide_slugs'][] = $tenantSlug;
                 }
 
-                $route = mp_managed_customer_dispatch_route(
-                    $lockedAllowlists,
-                    $tenantSlug,
-                    (string)$row['suite_customer_id']
+                $route = mp_managed_customer_locked_route(
+                    $transactionPdo, $tenantId, $tenantSlug, $lockedAllowlists, $signupAllowed, $row
                 );
-                if ($route === null && $signupAllowed && $tenantSlug === '8west'
-                    && mp_customer_signup_allowed($transactionPdo,$tenantId,(string)$row['suite_customer_id'])) $route = 'self_signup';
-                if ($route === null && in_array($tenantSlug, $lockedAllowlists['tenant_slugs'], true)
-                    && mp_managed_customer_admission_available($transactionPdo)
-                    && mp_managed_customer_admitted_locked($transactionPdo, $tenantId, $row)) $route = 'admitted';
-                if ($route === null) {
-                    return null;
-                }
-                mp_managed_customer_event_from_outbox_row($row, $tenantId, $tenantSlug);
-                if ($route === 'tenant_wide' || $route === 'self_signup' || $route === 'admitted') {
-                    mp_managed_customer_prove_tenant_wide_lineage(
-                        $transactionPdo,
-                        $tenantId,
-                        $tenantSlug,
-                        $row
-                    );
+                if ($route === null) return null;
+                try {
+                    mp_managed_customer_prove_locked_route($transactionPdo, $tenantId, $tenantSlug, $row, $route);
+                } catch (TenantLifecycleInvalid $error) {
+                    // A malformed legacy chain stays held while other customers in this tick can drain.
+                    if ($route === 'prior_delivery') return null;
+                    throw $error;
                 }
 
                 return mp_managed_customer_deliver_locked($transactionPdo, $tenantId, $row, $sender);

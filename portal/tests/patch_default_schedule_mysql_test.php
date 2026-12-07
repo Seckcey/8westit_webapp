@@ -16,6 +16,7 @@ $q = static function (string $sql, array $params = []) use ($p): PDOStatement {
 $p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
 $p->exec("ALTER TABLE clients ADD name VARCHAR(128) NOT NULL DEFAULT '', ADD UNIQUE KEY uq_fixture_client(tenant_id,id)");
 $p->exec('ALTER TABLE agents ADD heartbeat_secs INT NOT NULL DEFAULT 60, ADD display_name VARCHAR(128), ADD hostname VARCHAR(128)');
+$p->exec('CREATE TABLE agent_metrics_latest (agent_id INT UNSIGNED PRIMARY KEY,uptime_secs BIGINT UNSIGNED,sampled_at DATETIME) ENGINE=InnoDB');
 $p->exec("CREATE TABLE sites(id INT UNSIGNED PRIMARY KEY,client_id INT UNSIGNED NOT NULL,name VARCHAR(128) NOT NULL DEFAULT '')");
 $p->exec("CREATE TABLE device_groups(id INT UNSIGNED PRIMARY KEY,client_id INT UNSIGNED NOT NULL,site_id INT UNSIGNED,name VARCHAR(128) NOT NULL DEFAULT '')");
 $p->exec("ALTER TABLE maintenance_windows ADD name VARCHAR(128) NOT NULL DEFAULT ''");

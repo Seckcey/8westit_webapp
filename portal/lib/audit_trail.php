@@ -205,6 +205,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'security_action_denied' => 'Refused a security action',
     'customer_auto_access_used' => 'Used automatic staff access to a client',
     'customer_staff_pairing_scope' => 'Connected Westy for a client as staff',
+    'managed_customer_requeue_dead_letter' => 'Queued a failed client directory update for another delivery attempt',
     'tenants_page_denied'   => 'Refused access to Platform operations',
     'sso_mfa_report'        => 'Recorded a sign-in without two-step verification (report only)',
     // adding computers
@@ -280,6 +281,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'tool_action'           => 'Ran a tool',
     'tool_action_denied'    => 'Refused a tool',
     'tool_action_toggle'    => 'Turned a tool on or off',
+    'tool_action_toggle_failed' => 'Could not turn a quick action on or off',
     // updates
     'patch_scan'            => 'Checked for Windows updates',
     'patch_install'         => 'Installed Windows updates',
@@ -316,6 +318,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'alert_mute'            => 'Muted an alert',
     'alert_unmute'          => 'Unmuted an alert',
     'alert_ignore_ignore'   => 'Ignored an alert',
+    'alert_ignore_denied'   => 'Refused to ignore an alert for an entire client',
     'alert_ignore_restore'  => 'Stopped ignoring an alert',
     'alert_rule_save'       => 'Saved a monitoring rule',
     'alert_rule_delete'     => 'Deleted a monitoring rule',
@@ -493,9 +496,15 @@ const MP_AUDIT_ACTION_LABELS = [
     'onboarding_tutorial_state' => 'Saved their place in the setup tour',
     // security software
     'bitdefender_deploy_request' => 'Asked to install Bitdefender',
+    'bitdefender_deploy_refused' => 'Was refused a Bitdefender install',
     'bitdefender_match_confirm'  => 'Confirmed a Bitdefender match',
     'bitdefender_company_create' => 'Asked Bitdefender to create a company for a client',
     'bitdefender_package_create' => 'Asked Bitdefender to create an install package for a client',
+    'bitdefender_auto_setup'     => 'Started automatic Bitdefender setup for a client',
+    'bitdefender_auto_retry'     => 'Retried automatic Bitdefender setup for a client',
+    'bitdefender_auto_backfill'  => 'Queued Bitdefender backfill setup for a client',
+    'bitdefender_auto_submit'    => 'Submitted automatic Bitdefender creation for a client',
+    'bitdefender_auto_result'    => 'Recorded an automatic Bitdefender setup result for a client',
     'bitdefender_benefit_request'              => 'Asked to install Bitdefender as part of a client\'s protection',
     'bitdefender_benefit_replacement_proposal' => 'Proposed replacing another antivirus with Bitdefender',
     'bitdefender_benefit_replacement_install'  => 'Started replacing another antivirus with Bitdefender',
@@ -602,6 +611,9 @@ const MP_AUDIT_SUBJECT_KEYS = [
     'snmp_client_disable_credential' => 'client#', 'snmp_client_create_profile' => 'client#',
     'snmp_client_bind_profile' => 'client#', 'snmp_client_test_credential' => 'client#', 'snmp_client_cancel_test' => 'client#',
     'snmp_client_retire_device' => 'client#', 'snmp_client_save_network_rule' => 'client#',
+    'bitdefender_auto_setup' => 'client=', 'bitdefender_auto_retry' => 'client=',
+    'bitdefender_auto_backfill' => 'client=', 'bitdefender_auto_submit' => 'client=',
+    'bitdefender_auto_result' => 'client=',
 ];
 
 /**

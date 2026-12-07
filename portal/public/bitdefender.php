@@ -5,6 +5,7 @@ require_once __DIR__ . '/../lib/bitdefender_workspace_store.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_view.php';
 require_once __DIR__ . '/../lib/bitdefender_customers.php';
 require_once __DIR__ . '/../lib/bitdefender_provisioning.php';
+require_once __DIR__ . '/../lib/bitdefender_auto_provision.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';   // client_dashboard_lead(), for one client's Protection
 
 enforce_https();
@@ -48,13 +49,21 @@ if (isset($query['agent_id'])) {
 // The three named replacement forms are installation posts of this computer too (admin or tech).
 $replacementPost = $method === 'POST' && in_array($_POST['action'] ?? '', MP_CPRP_ACTIONS, true);
 $installationPost = $method === 'POST' && (($_POST['action'] ?? '') === 'install_computer' || $replacementPost);
+$retryProvision = $method === 'POST' && in_array($_POST['action'] ?? '', ['retry_provision', 'setup_provision'], true);
 // Validate role, owned client and CSRF before any provider read or mapping request.
 if ($method === 'POST') {
     session_start_secure();
-    if (!in_array($user['role'] ?? '', $installationPost ? ['admin', 'tech'] : ['admin'], true) || $client === null || $query['tab'] !== 'computers'
-        || (!$installationPost && !mp_bd_customer_form_valid($_POST, $_SESSION))
+    if (!in_array($user['role'] ?? '', $installationPost ? ['admin', 'tech'] : ['admin'], true)
+        || $client === null || $query['tab'] !== 'computers') {
+        http_response_code(403); exit('Unavailable');
+    }
+    if ((!$installationPost && !$retryProvision && !mp_bd_customer_form_valid($_POST, $_SESSION))
+        || ($retryProvision && !mp_bd_auto_retry_form_valid($_POST, $_SESSION))
         || ($installationPost && ($installationAgent === null
             || !($replacementPost ? mp_cprp_form_valid($_POST, $_SESSION) : bd_customer_install_form_valid($_POST, $_SESSION))))) {
+        if ($installationPost && $installationAgent !== null) {
+            bd_deploy_refuse($user, $installationAgent, 'form_invalid', 'Unavailable');
+        }
         http_response_code(403); exit('Unavailable');
     }
     csrf_check();
@@ -68,6 +77,28 @@ $rawConfig = cfg('security_gateway', []);
 $rawConfig = is_array($rawConfig) ? $rawConfig : [];
 $config = mp_security_gateway_config($rawConfig);
 $slug = bd_deploy_tenant_slug(db(), $tenantId);
+$autoConfig = mp_bd_auto_config($rawConfig);
+$autoVisible = $client !== null && $autoConfig !== null && $slug !== null && mp_security_gateway_tenant_allowed($slug, $autoConfig);
+$autoRequests = [];
+if ($retryProvision) {
+    $setup = ($_POST['action'] ?? '') === 'setup_provision';
+    $ok = $autoVisible && ($setup
+        ? mp_bd_auto_setup(db(), $slug, $rawConfig, $clientId, $_POST['kind'], (int)$user['id'])
+        : mp_bd_auto_retry(db(), $slug, $rawConfig, $clientId, $_POST['kind'], (int)$user['id']));
+    if (!$ok) {
+        http_response_code(403); exit('This setup request is unavailable for retry.');
+    }
+    $_SESSION['bd_provision_notice'] = ['tenant_id' => $tenantId, 'client_id' => $clientId,
+        'message' => $setup ? 'Bitdefender setup is queued.' : 'Bitdefender setup is queued for another check.'];
+    header('Location: ' . mp_bd_workspace_url('computers', $clientId), true, 303); exit;
+}
+if ($autoVisible && $method === 'GET') {
+    try {
+        $autoRequests = mp_bd_auto_client_requests(db(), $clientId);
+    } catch (PDOException) {
+        $autoRequests = null;
+    }
+}
 $customerConfig = mp_bd_customer_config($rawConfig);
 $customerVisible = $customerConfig !== null && $slug !== null && mp_security_gateway_tenant_allowed($slug, $customerConfig);
 $customerWriteConfig = mp_bd_customer_config($rawConfig, true);
@@ -103,6 +134,13 @@ if ($method === 'POST') {
     $result = mp_bd_customer_connect($slug, $client, $user,
         ['company_ref' => $_POST['company_ref'], 'confirmation' => $_POST['confirmation']], $rawConfig);
     if ($result['ok']) {
+        if ($autoVisible) {
+            try {
+                mp_bd_auto_close_bound_company(db(), $clientId, (int)$user['id']);
+            } catch (Throwable) {
+                // Best effort: the company connection is already saved in the Gateway.
+            }
+        }
         $_SESSION['bd_customer_notice'] = ['tenant_id' => $tenantId, 'client_id' => $clientId];
         header('Location: ' . mp_bd_workspace_url('computers', $clientId), true, 303); exit;
     }
@@ -122,6 +160,8 @@ if ($customerVisible && ($clientId > 0 || in_array($query['tab'],['computers','p
     $result = mp_bd_customer_read($slug, $rawConfig);
     $customerCatalogue = $result['ok'] ? $result['data'] : null;
 }
+$autoOfferCompanySetup = $autoVisible && is_array($autoRequests) && is_array($customerCatalogue)
+    && !isset($customerCatalogue['bindings'][(string)($client['suite_customer_id'] ?? '')]);
 $connected = $config !== null && $slug !== null && mp_security_gateway_tenant_allowed($slug, $config);
 $summaryResult = $connected ? mp_security_gateway_read_summary($slug, $rawConfig) : ['ok' => false];
 $summary = $summaryResult['ok'] ? $summaryResult['data'] : null;
@@ -211,7 +251,7 @@ $model = compact('user', 'clientLead', 'query', 'clientId', 'client', 'clients',
     'visibleEndpoints', 'summary', 'connected', 'packages', 'deployEnabled', 'deployments',
     'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
     'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash',
-    'installationReplacement', 'canProvision','provisionNotice','provisionOperations','waitingRequests', 'unlinkedEndpoints');
+    'installationReplacement', 'canProvision','provisionNotice','provisionOperations','autoRequests','autoOfferCompanySetup','waitingRequests', 'unlinkedEndpoints');
 // While an install review is open, its one-time review_token is in the page's forms
 // (lib/bitdefender_customer_install_view.php prints them exactly when it is set), so the page draws the
 // secret-page shell: a self-only policy (no Westy script beside the token), no search, nothing cached.
