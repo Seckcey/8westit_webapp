@@ -2,8 +2,8 @@
   "label_review": {
     "status": "approved",
     "reviewer": "claude-family",
-    "date": "2026-12-06",
-    "sha256": "33911ebfea135e3c9bae61d8dd87cbe71d61c5ad32cdc698458e55b82d42419c"
+    "date": "2026-12-07",
+    "sha256": "557e3efdf5784054015e9ed5c73fca84e3bf10d78bac4b5259abb2b919b73875"
   },
   "rules": [
     {
