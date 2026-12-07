@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_deploy_store.php';
 require_once __DIR__ . '/bitdefender_workspace.php';
-require_once __DIR__ . '/bitdefender_customer_install_view.php';
+require_once __DIR__ . '/bitdefender_install_reason_view.php';
 
 function bd_deploy_panel_gate_open(PDO $pdo, ?array $rawConfig = null): bool
 {
