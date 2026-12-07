@@ -159,6 +159,17 @@ $names = ['companies' => [['display_name' => 'Straße']]];
 auto_check(mp_bd_auto_name_exists($names, 'STRAẞE') && !mp_bd_auto_name_exists($names, 'Strasse'),
     'company collision uses the simple Unicode fold used by the Gateway');
 $emptyLedger = static fn() => ['status' => 200, 'error' => '', 'body' => '{"operations":[]}'];
+$intentSecond = 1_800_000_000;
+$intentAt = $intentSecond * 1_000_000 + 123456;
+$stamp = gmdate('Y-m-d\TH:i:s', $intentSecond);
+foreach (['.123455999Z' => false, '.123456Z' => true, '.123456001Z' => true] as $fraction => $eligible) {
+    auto_check(mp_bd_auto_receipt_since_intent(['created_at' => $stamp . $fraction], $intentAt) === $eligible,
+        'receipt time respects the inclusive microsecond boundary: ' . $fraction);
+}
+$legacy = mp_bd_auto_unpack_request(['reason_code' => 'receipt_unavailable|fallback_intent', 'updated_at' => gmdate('Y-m-d H:i:s', $intentSecond)]);
+auto_check(!mp_bd_auto_receipt_since_intent(['created_at' => $stamp . '.999999Z'], mp_bd_auto_fallback_intent_at($legacy))
+    && mp_bd_auto_receipt_since_intent(['created_at' => gmdate('c', $intentSecond + 1)], mp_bd_auto_fallback_intent_at($legacy)),
+    'legacy second-precision intents cannot establish the ordering of receipts within the same second');
 $unknown = ['kind' => 'package', 'reason_code' => 'outcome_unknown', 'operation_ref' => null, 'state' => 'queued', 'attempts' => 0] + $client;
 auto_check(!mp_bd_auto_receipt('tenant-a', $unknown, mp_bd_provision_config($raw), $emptyLedger)['ok'], 'an unknown backfill receipt cannot become a fresh submission after a rename');
 auto_check(!mp_bd_auto_receipt('tenant-a', ['reason_code' => 'checking_receipt'] + $unknown, mp_bd_provision_config($raw), $emptyLedger)['ok'],
@@ -240,8 +251,10 @@ auto_check(str_contains($cron, 'bd_worker_run_tenant(') && str_contains($cron, '
 $page = file_get_contents($portal . '/public/bitdefender.php');
 $retry = strpos($page, 'mp_bd_auto_retry(');
 $setup = strpos($page, 'mp_bd_auto_setup(');
-auto_check($retry !== false && $setup !== false && strpos($page, 'csrf_check();') < $setup
-    && strpos($page, 'csrf_check();') < $retry && $retry < strpos($page, 'mp_security_gateway_request('),
+$csrfCheck = strpos($page, 'csrf_check();');
+$historyRead = strpos($page, 'mp_bd_provision_operations(');
+auto_check($retry !== false && $setup !== false && $csrfCheck !== false && $historyRead !== false
+    && $csrfCheck < $setup && $csrfCheck < $retry && max($retry, $setup) < $historyRead,
     'retry and setup are handled after CSRF and before page Gateway reads');
 auto_check(preg_match('/mp_bd_auto_close_bound_company\([^;]+;\s*\}\s*catch\s*\([^}]*Throwable\b/s', $page) === 1,
     'manual connect closeout catches Throwable so a best-effort failure never fails connect');

@@ -118,15 +118,8 @@ if (is_array($provisionFlash) && ($provisionFlash['tenant_id'] ?? null)===$tenan
     $provisionNotice=$provisionFlash['message'];unset($_SESSION['bd_provision_notice']);
 }
 if ($canProvision) {
-    $result=mp_security_gateway_request($slug,'customer_provisions',$provisionConfig,null,null,null,$client['suite_customer_id']);
-    if ($result['ok'] && is_array($result['data']['operations'] ?? null) && count($result['data']['operations'])<=100) {
-        $provisionOperations=[];
-        foreach($result['data']['operations'] as $operation) {
-            $validated=mp_bd_provision_operation($operation,$client['suite_customer_id']);
-            if ($validated===null) {$provisionOperations=null;break;}
-            $provisionOperations[]=$validated;
-        }
-    }
+    $result = mp_bd_provision_operations($slug, $client['suite_customer_id'], $provisionConfig);
+    $provisionOperations = $result['data']['operations'] ?? null;
 }
 if ($installationPost) {
     $_SESSION['bd_install_notice'] = ['tenant' => $tenantId, 'client' => $clientId, 'agent' => (int)$installationAgent['id'],

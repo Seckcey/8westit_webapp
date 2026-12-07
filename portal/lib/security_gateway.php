@@ -471,7 +471,7 @@ function mp_security_gateway_reference_valid(mixed $value, string $kind): bool
 }
 
 /**
- * Perform one signed request against the closed normalized gateway route set.
+ * Sign a request against the closed gateway routes. Older gateways reject the detail query before authentication.
  *
  * @param callable|null $transport fn(string,array,int,int,string,string):array{status:int,body:string,error:string}
  * @param array<string,mixed>|null $payload
@@ -509,10 +509,10 @@ function mp_security_gateway_request(
     if (preg_match('/^[A-Za-z0-9][A-Za-z0-9._:-]{15,127}$/D', $nonce) !== 1) {
         return ['ok' => false, 'error' => 'request_identity_invalid'];
     }
-    $path = $route['path'];
-    if (in_array($resource, ['customer_provisions', 'customer_package_create'], true)) {
-        $path .= '?rejection_detail=1';
-    }
+    static $legacyGateways = [];
+    $withDetail = in_array($resource, ['customer_provisions', 'customer_package_create'], true)
+        && !isset($legacyGateways[$config['base_url']]);
+    $path = $route['path'] . ($withDetail ? '?rejection_detail=1' : '');
     try {
         $requestBody = $payload === null
             ? ''
@@ -555,6 +555,11 @@ function mp_security_gateway_request(
         return ['ok' => false, 'error' => 'transport_error'];
     }
     if ($response['error'] !== '') return ['ok' => false, 'error' => $response['error']];
+    if ($withDetail && $response['status'] === 400) {
+        $legacyGateways[$config['base_url']] = true;
+        // Keep the original payload and correlation ID. Sign the bare path with a fresh nonce.
+        return mp_security_gateway_request($tenant, $resource, $config, $transport, $now, null, $reference, $payload);
+    }
     if (!in_array($response['status'], $route['success_statuses'], true)) {
         $error = match ($response['status']) {
             400 => 'invalid_request',

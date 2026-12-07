@@ -67,8 +67,7 @@ function mp_bd_provision_operation(mixed $raw,string $customer): ?array
     if (array_key_exists('rejection_code', $raw) && ($raw['kind'] !== 'package' || $raw['state'] !== 'failed'
         || !in_array($raw['rejection_code'], ['provider_rejected_parameters', 'provider_rejected_access',
             'provider_rejected_request', 'provider_rejected_rate_limit', 'provider_rejected_creation'], true))) return null;
-    if (isset($raw['error_code']) && !in_array($raw['error_code'],['creation_outcome_unknown','provider_rejected_creation','audit_unavailable','package_verification_pending'],true)
-        && !($raw['error_code'] === 'provider_rejected_parameters' && $raw['kind'] === 'package' && $raw['state'] === 'failed')) return null;
+    if (isset($raw['error_code']) && !in_array($raw['error_code'],['creation_outcome_unknown','provider_rejected_creation','audit_unavailable','package_verification_pending'],true)) return null;
     if (($raw['error_code'] ?? '')==='package_verification_pending' && ($raw['kind']!=='package' || $raw['state']!=='created' || !isset($raw['object_ref']))) return null;
     return $raw;
 }
@@ -83,6 +82,29 @@ function mp_bd_provision_status(string $state, string $errorCode = ''): string
         'failed'=>'Creation was not accepted. Review the connection and product, then submit the form again to retry',
         default=>'Outcome unknown; review existing companies or packages before any further creation',
     };
+}
+
+/** Return the validated history for this customer to both Protection and the worker. */
+function mp_bd_provision_operations(string $slug, string $customer, array $config, ?callable $transport = null): array
+{
+    $result = mp_security_gateway_request($slug, 'customer_provisions', $config, $transport, null, null, $customer);
+    if (!$result['ok']) return $result;
+    $ops = $result['data']['operations'] ?? null;
+    if (!is_array($ops) || !array_is_list($ops) || count($ops) > 100) return ['ok' => false, 'error' => 'receipt_unavailable'];
+    foreach ($ops as $op) {
+        if (mp_bd_provision_operation($op, $customer) === null) return ['ok' => false, 'error' => 'receipt_unavailable'];
+    }
+    return $result;
+}
+
+function mp_bd_provision_create(string $slug, string $customer, string $kind, array $config, array $payload, ?callable $transport = null): array
+{
+    if (!in_array($kind, ['company', 'package'], true)) return ['ok' => false, 'error' => 'invalid_request'];
+    $route = $kind === 'company' ? 'customer_create' : 'customer_package_create';
+    $result = mp_security_gateway_request($slug, $route, $config, $transport, null, null, $customer, $payload);
+    if (!$result['ok']) return $result;
+    $op = mp_bd_provision_operation($result['data']['operation'] ?? null, $customer);
+    return ($op['kind'] ?? null) === $kind ? $result : ['ok' => false, 'error' => 'receipt_unavailable'];
 }
 
 function mp_bd_provision_review(mixed $raw, string $tenant, string $customer, string $operation, ?int $now = null): ?array

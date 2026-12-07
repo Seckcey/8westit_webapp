@@ -64,22 +64,41 @@ function mp_bd_auto_reason_text(string $code): string
     };
 }
 
-/** The existing reason column holds the public reason and, for packages, evidence about the current attempt. */
+/** The 48-character reason column also holds the fallback reservation's epoch microseconds until its receipt arrives. */
 function mp_bd_auto_unpack_request(array $row): array
 {
     [$row['reason_code'], $row['edr_attempt']] = array_pad(explode('|', $row['reason_code'], 2), 2, '');
+    if (preg_match('/^fallback@([0-9]{1,17})$/D', $row['edr_attempt'], $match)) {
+        $row['edr_attempt'] = 'fallback_intent';
+        $row['fallback_intent_at'] = (int)$match[1];
+    }
     return $row;
 }
 
-function mp_bd_auto_stored_reason(string $reason, string $edrAttempt): string
+function mp_bd_auto_stored_reason(string $reason, string $edrAttempt, ?int $intentAt = null): string
 {
+    if ($edrAttempt === 'fallback_intent' && $intentAt !== null) $edrAttempt = 'fallback@' . $intentAt;
     return $edrAttempt === '' ? $reason : $reason . '|' . $edrAttempt;
+}
+
+/** Epoch microseconds of the reservation. Legacy rows only establish the second of their last update. */
+function mp_bd_auto_fallback_intent_at(array $row): ?int
+{
+    if (($row['edr_attempt'] ?? '') !== 'fallback_intent') return null;
+    if (isset($row['fallback_intent_at'])) return $row['fallback_intent_at'];
+    $lastUpdate = empty($row['updated_at']) ? false : strtotime($row['updated_at'] . ' UTC');
+    return $lastUpdate === false ? null : ($lastUpdate + 1) * 1_000_000;
+}
+
+function mp_bd_auto_receipt_since_intent(array $operation, ?int $intentAt): bool
+{
+    return $intentAt !== null && (int)(new DateTimeImmutable($operation['created_at']))->format('Uu') >= $intentAt;
 }
 
 /** An EDR-on marker belongs only to the validated receipt returned by our own package POST. */
 function mp_bd_auto_can_fallback(array $row, ?array $op): bool
 {
-    return $row['kind'] === 'package' && ($row['edr_attempt'] ?? '') === 'edr_on'
+    return $row['kind'] === 'package' && in_array($row['edr_attempt'] ?? '', ['edr_on', 'fallback_retry'], true)
         && $op !== null && $op['state'] === 'failed' && ($op['rejection_code'] ?? null) === 'provider_rejected_parameters'
         && $row['operation_ref'] === $op['operation_ref'] && $op['name'] === mp_bd_auto_package_name($row['name']);
 }
@@ -113,6 +132,9 @@ function mp_bd_auto_next(array $row, array $gatewayResult, ?array $catalogue, in
     };
     if (($gatewayResult['ok'] ?? false) !== true) {
         $error = $gatewayResult['error'] ?? '';
+        if (($row['edr_attempt'] ?? '') === 'fallback_retry' && in_array($error, ['unauthorized', 'forbidden', 'not_found'], true)) {
+            $error = 'gateway_unavailable';
+        }
         if ($error === 'conflict') {
             if ($row['kind'] === 'package') {
                 if ($catalogue !== null) {
@@ -251,7 +273,7 @@ function mp_bd_auto_client_requests(PDO $pdo, int $clientId): array
     return array_map(static function (array $request): array {
         $request = mp_bd_auto_unpack_request($request);
         if ($request['kind'] === 'package' && $request['edr_attempt'] === 'fallback_created') $request['template_reason'] = 'edr_off_license';
-        unset($request['edr_attempt']);
+        unset($request['edr_attempt'], $request['fallback_intent_at']);
         return $request;
     }, $requests);
 }
@@ -280,7 +302,7 @@ function mp_bd_auto_retry(PDO $pdo, string $slug, array $raw, int $clientId, str
     $storedReason = $row['reason_code'];
     $row = mp_bd_auto_unpack_request($row);
     if ($kind === 'package' && $row['reason_code'] === 'outcome_unknown') {
-        $outcome = mp_bd_auto_check_unknown_package($pdo, $slug, $raw, $config, $row, $adminId, $transport);
+        $outcome = mp_bd_auto_check_held_package($pdo, $slug, $raw, $config, $row, $adminId, $transport);
         if ($outcome !== 'checking_receipt') return $outcome === 'package_available';
     }
     // Keep the old ref until the worker verifies a definitive rejection and persists the new create intent.
@@ -295,7 +317,8 @@ function mp_bd_auto_retry(PDO $pdo, string $slug, array $raw, int $clientId, str
             r.state = 'queued', r.next_attempt_at = UTC_TIMESTAMP(), r.updated_at = UTC_TIMESTAMP()
         WHERE r.tenant_id = ? AND r.id = ? AND r.state = 'needs_admin' AND r.reason_code = ?
           AND r.operation_ref <=> ? AND r.attempts = ? AND c.suite_customer_id <=> ? AND BINARY c.name = ?",
-        [$adminId, $attempts, mp_bd_auto_stored_reason($reason, $edrAttempt), tenant_require(), $row['id'], $storedReason, $row['operation_ref'],
+        [$adminId, $attempts, mp_bd_auto_stored_reason($reason, $edrAttempt, mp_bd_auto_fallback_intent_at($row)),
+         tenant_require(), $row['id'], $storedReason, $row['operation_ref'],
          $row['attempts'], $row['suite_customer_id'], $row['name']])->rowCount() === 1;
     $outcome = $updated ? 'queued' : null;
     if ($updated && $recordAudit && function_exists('mp_audit_write')) {
@@ -365,12 +388,14 @@ function mp_bd_auto_admin_transport(PDO $pdo, int $id, ?callable $transport, ?fl
         if ($row !== null) {
             $held = $row['state'] === 'needs_admin';
             $claim = $held
-                ? "r.state = 'needs_admin' AND r.kind = 'package' AND SUBSTRING_INDEX(r.reason_code, '|', 1) = 'outcome_unknown' AND r.operation_ref <=> ?"
+                ? "r.state = 'needs_admin' AND r.kind = 'package' AND r.reason_code = ? AND r.operation_ref <=> ?"
                 : "r.state IN ('queued','submitted') AND r.requested_by = ?";
+            $claimArgs = $held ? [mp_bd_auto_stored_reason($row['reason_code'], $row['edr_attempt'], $row['fallback_intent_at'] ?? null),
+                $row['operation_ref']] : [$id];
             $owned = tenant_query($pdo, "SELECT 1 FROM bitdefender_provision_requests r
                 JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
                 WHERE r.tenant_id = ? AND r.id = ? AND $claim AND c.suite_customer_id = ? AND BINARY c.name = ?",
-                [tenant_require(), $row['id'], $held ? $row['operation_ref'] : $id, $row['suite_customer_id'], $row['name']]);
+                [tenant_require(), $row['id'], ...$claimArgs, $row['suite_customer_id'], $row['name']]);
             if (!$owned->fetchColumn()) return ['status' => 0, 'body' => '', 'error' => 'client_changed'];
         }
         if ($deadline !== null && $method === 'GET' && $now() >= $deadline) {
@@ -385,22 +410,21 @@ function mp_bd_auto_admin_transport(PDO $pdo, int $id, ?callable $transport, ?fl
 function mp_bd_auto_receipt(string $slug, array $row, array $config, ?callable $transport): array
 {
     $customer = $row['suite_customer_id'];
-    $result = mp_security_gateway_request($slug, 'customer_provisions', ['timeout_seconds' => 15] + $config, $transport, null, null, $customer);
+    $result = mp_bd_provision_operations($slug, $customer, ['timeout_seconds' => 15] + $config, $transport);
     if (!$result['ok']) return $result;
-    $operations = $result['data']['operations'] ?? null;
-    if (!is_array($operations) || !array_is_list($operations) || count($operations) > 100) return ['ok' => false, 'error' => 'receipt_unavailable'];
+    $operations = $result['data']['operations'];
     $name = mb_convert_case(mp_bd_auto_package_name($row['name']), MB_CASE_LOWER_SIMPLE, 'UTF-8');
     $fallbackIntent = ($row['edr_attempt'] ?? '') === 'fallback_intent';
+    $intentAt = mp_bd_auto_fallback_intent_at($row);
     $found = null;
     $otherPackage = false;
-    foreach ($operations as $raw) {
-        $op = mp_bd_provision_operation($raw, $customer);
-        if ($op === null) return ['ok' => false, 'error' => 'receipt_unavailable'];
+    foreach ($operations as $op) {
         if ($op['kind'] !== $row['kind']) continue;
         $sameSubject = $op['kind'] === 'company' || mb_convert_case($op['name'], MB_CASE_LOWER_SIMPLE, 'UTF-8') === $name;
         if ($fallbackIntent) {
             // The stored ref is the EDR-on rejection. Only a new receipt can describe the fallback.
-            if ($op['operation_ref'] === $row['operation_ref'] || $op['name'] !== mp_bd_auto_package_name($row['name'])) continue;
+            if (!mp_bd_auto_receipt_since_intent($op, $intentAt) || $op['operation_ref'] === $row['operation_ref']
+                || $op['name'] !== mp_bd_auto_package_name($row['name'])) continue;
         } elseif ($row['operation_ref'] !== null) {
             if ($op['operation_ref'] !== $row['operation_ref']) continue;
         } elseif (!$sameSubject) {
@@ -418,29 +442,35 @@ function mp_bd_auto_receipt(string $slug, array $row, array $config, ?callable $
     return ['ok' => true, 'data' => ['operation' => $found]];
 }
 
-/** Only availability can be established here. The gateway's unknown operation remains its own receipt. */
-function mp_bd_auto_check_unknown_package(PDO $pdo, string $slug, array $raw, array $config, array $row, int $adminId,
+/** A live catalogue can establish package availability even when the fallback receipt is missing. */
+function mp_bd_auto_check_held_package(PDO $pdo, string $slug, array $raw, array $config, array $row, int $adminId,
     ?callable $transport, ?float $deadline = null, ?callable $clock = null): string
 {
-    if (mp_bd_auto_client_issue($row, 'package') !== null) return 'outcome_unknown';
+    $reason = $row['reason_code'];
+    $missingFallback = $reason === 'receipt_unavailable' && $row['edr_attempt'] === 'fallback_intent';
+    if ((!$missingFallback && $reason !== 'outcome_unknown') || mp_bd_auto_client_issue($row, 'package') !== null) return $reason;
     $read = mp_bd_auto_admin_transport($pdo, $adminId, $transport, $deadline, $row, $clock);
-    $history = mp_bd_auto_receipt($slug, $row, $config, $read);
-    $op = $history['data']['operation'] ?? null;
     $wanted = mp_bd_auto_package_name($row['name']);
-    if (($op['name'] ?? null) !== $wanted) return 'outcome_unknown';
-    // Manual recovery may already have linked the receipt. Retry may resume its normal verification.
-    if (in_array($op['state'], ['created','succeeded'], true)) return 'checking_receipt';
-    if ($op['state'] !== 'unknown') return 'outcome_unknown';
+    $operationRef = $row['operation_ref'];
+    if (!$missingFallback) {
+        $history = mp_bd_auto_receipt($slug, $row, $config, $read);
+        $op = $history['data']['operation'] ?? null;
+        if (($op['name'] ?? null) !== $wanted) return $reason;
+        // Manual recovery may already have linked the receipt. Retry may resume its normal verification.
+        if (in_array($op['state'], ['created','succeeded'], true)) return 'checking_receipt';
+        if ($op['state'] !== 'unknown') return $reason;
+        $operationRef = $op['operation_ref'];
+    }
 
     $customer = $row['suite_customer_id'];
     $packages = bd_customer_read($slug, $customer, 'packages', $raw, $read);
-    if (!$packages['ok']) return 'outcome_unknown';
+    if (!$packages['ok']) return $reason;
     $matches = array_filter($packages['data'], static fn(array $package): bool => $package['name'] === $wanted);
-    if (count($matches) !== 1) return 'outcome_unknown';
+    if (count($matches) !== 1) return $reason;
     $companies = mp_bd_customer_read($slug, $raw, $read);
     $binding = $companies['data']['bindings'][$customer] ?? null;
     if (!$companies['ok'] || $binding === null || $binding['company_ref'] !== $packages['binding']['company_ref']
-        || $binding['mapping_revision'] !== $packages['binding']['mapping_revision']) return 'outcome_unknown';
+        || $binding['mapping_revision'] !== $packages['binding']['mapping_revision']) return $reason;
 
     $ownTx = !$pdo->inTransaction();
     if ($ownTx) $pdo->beginTransaction();
@@ -453,15 +483,16 @@ function mp_bd_auto_check_unknown_package(PDO $pdo, string $slug, array $raw, ar
             WHERE r.tenant_id = ? AND r.id = ? AND c.suite_customer_id = ? AND BINARY c.name = ?
               AND r.kind = 'package' AND r.state = 'needs_admin' AND r.reason_code = ?
               AND r.operation_ref <=> ? AND r.requested_by <=> ?",
-            [$adminId, mp_bd_auto_stored_reason('package_available', $row['edr_attempt']), $op['operation_ref'],
-             tenant_require(), $row['id'], $customer, $row['name'], mp_bd_auto_stored_reason('outcome_unknown', $row['edr_attempt']),
+            [$adminId, mp_bd_auto_stored_reason('package_available', $missingFallback ? '' : $row['edr_attempt']), $operationRef,
+             tenant_require(), $row['id'], $customer, $row['name'],
+             mp_bd_auto_stored_reason($reason, $row['edr_attempt'], $row['fallback_intent_at'] ?? null),
              $row['operation_ref'], $row['requested_by']])->rowCount() === 1;
         if ($closed && function_exists('mp_audit_write')) {
             mp_audit_write($pdo, tenant_require(), $adminId, null, 'bitdefender_auto_result',
                 'client=' . (int)$row['client_id'] . ' kind=package state=done reason=package_available');
         }
         if ($ownTx) $pdo->commit();
-        return $closed ? 'package_available' : 'outcome_unknown';
+        return $closed ? 'package_available' : $reason;
     } catch (Throwable $e) {
         if ($ownTx && $pdo->inTransaction()) $pdo->rollBack();
         throw $e;
@@ -581,7 +612,7 @@ function mp_bd_auto_process(
     $history = mp_bd_auto_receipt($slug, $row, $config, $transport);
     if (!$history['ok']) {
         if (($history['error'] ?? '') === 'budget_exceeded') return ['budget_exceeded' => true];
-        if (($history['error'] ?? '') === 'receipt_unavailable' && $row['operation_ref'] === null) {
+        if (($history['error'] ?? '') === 'receipt_unavailable' && $row['operation_ref'] === null && $row['edr_attempt'] !== 'fallback_intent') {
             if ($outOfBudget()) return ['budget_exceeded' => true];
             if ($row['kind'] === 'company') {
                 $catalogue = mp_bd_customer_read($slug, $raw, $transport);
@@ -660,7 +691,6 @@ function mp_bd_auto_process(
         } elseif ($model === 'mspSecureEssentials') {
             $templateReason = 'edr_off_essentials';
         }
-        $route = 'customer_package_create';
     } else {
         $catalogue = mp_bd_customer_read($slug, $raw, $transport);
         if (!$catalogue['ok']) {
@@ -672,27 +702,38 @@ function mp_bd_auto_process(
             return mp_bd_auto_next($row, ['ok' => false, 'error' => 'conflict'], $data, time());
         }
         $payload = mp_bd_auto_company_payload($row, $admin, $config['protection_model']);
-        $route = 'customer_create';
     }
     if ($payload === null) return $next(['ok' => false, 'error' => 'name_invalid']);
     if ($outOfBudget()) return ['budget_exceeded' => true];
     // An interrupted send with no Gateway receipt retries the same subject and attempt.
     $sameAttempt = $op === null && $row['state'] === 'submitted' && $row['operation_ref'] === null;
     $attempts = (int)$row['attempts'] + ($sameAttempt ? 0 : 1);
-    // Record consumption and the rejected ref in the same write, before the fresh EDR-off POST.
+    // Reserve the fallback and retain its rejected EDR-on ref before sending.
     $intentMode = $useFallback ? 'fallback_intent' : ($row['edr_attempt'] === 'fallback_used' ? 'fallback_used' : '');
     $previousRef = $op['operation_ref'] ?? null;
+    $intentReason = $useFallback ? $row['reason_code'] . '|fallback@' : mp_bd_auto_stored_reason($row['reason_code'], $intentMode);
     $intent = tenant_query($pdo, "UPDATE bitdefender_provision_requests r
         JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
-        SET r.state = 'submitted', r.attempts = ?, r.operation_ref = ?, r.reason_code = ?,
+        SET r.state = 'submitted', r.attempts = ?, r.operation_ref = ?,
+            r.reason_code = CONCAT(?, IF(?, CAST(UNIX_TIMESTAMP(CURRENT_TIMESTAMP(6)) * 1000000 AS UNSIGNED), '')),
             r.next_attempt_at = UTC_TIMESTAMP() + INTERVAL 5 MINUTE, r.updated_at = UTC_TIMESTAMP()
         WHERE r.tenant_id = ? AND r.id = ? AND r.requested_by = ? AND c.suite_customer_id = ? AND BINARY c.name = ?
           AND r.state = ? AND r.operation_ref <=> ? AND r.reason_code = ? AND r.attempts = ?",
-        [$attempts, $useFallback ? $previousRef : null, mp_bd_auto_stored_reason($row['reason_code'], $intentMode),
+        [$attempts, $useFallback ? $previousRef : null, $intentReason, (int)$useFallback,
          tenant_require(), $row['id'], $admin['id'], $customer, $row['name'], $row['state'], $row['operation_ref'],
-         mp_bd_auto_stored_reason($row['reason_code'], $row['edr_attempt']), $row['attempts']]);
+         mp_bd_auto_stored_reason($row['reason_code'], $row['edr_attempt'], $row['fallback_intent_at'] ?? null), $row['attempts']]);
     if ($intent->rowCount() !== 1) {
         return $useFallback ? ['claim_lost' => true] : $next(['ok' => false, 'error' => 'client_changed']);
+    }
+    $fallbackIntentAt = null;
+    if ($useFallback) {
+        $reservation = tenant_query($pdo, "SELECT r.reason_code FROM bitdefender_provision_requests r
+            JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
+            WHERE r.tenant_id = ? AND r.id = ? AND c.suite_customer_id = ? AND BINARY c.name = ?
+              AND r.state = 'submitted' AND r.operation_ref = ?",
+            [tenant_require(), $row['id'], $customer, $row['name'], $previousRef])->fetch(PDO::FETCH_ASSOC);
+        $fallbackIntentAt = $reservation ? (mp_bd_auto_unpack_request($reservation)['fallback_intent_at'] ?? null) : null;
+        if ($fallbackIntentAt === null) return ['claim_lost' => true];
     }
     $row['attempts'] = $attempts;
     $row['state'] = 'submitted';
@@ -704,25 +745,30 @@ function mp_bd_auto_process(
                 . ($templateReason === null ? '' : ' reason=' . $templateReason));
     }
     // Replaying a persisted intent can return a receipt for a different configured product.
-    $companyPost = $route === 'customer_create' && !$sameAttempt
+    $companyPost = $row['kind'] === 'company' && !$sameAttempt
         ? ['protection_model' => $payload['protection_model'], 'sent_at' => time(), 'previous_ref' => $previousRef]
         : null;
-    $result = mp_security_gateway_request($slug, $route, $config, $afterWrite, null, null, $customer, $payload);
+    $result = mp_bd_provision_create($slug, $customer, $row['kind'], $config, $payload, $afterWrite);
     if (($result['error'] ?? '') === 'conflict') {
         $decision = mp_bd_auto_conflict($slug, $row, $raw, $afterWrite);
-        // A 409 refused the create. Resume the normal catalogue/administrator path with the fallback spent.
-        return $decision + ['edr_attempt' => $useFallback ? 'fallback_used' : $intentMode, 'operation_ref' => null];
+        // A conflict follows the normal catalogue and administrator path without a provider receipt.
+        if ($useFallback) return $decision + ['edr_attempt' => '', 'operation_ref' => null, 'attempts' => $attempts - 1];
+        return $decision + ['edr_attempt' => $intentMode, 'operation_ref' => null];
     }
-    if ($useFallback && in_array($result['error'] ?? '', ['admin_required', 'client_changed', 'invalid_request',
-        'unauthorized', 'forbidden', 'not_found', 'rejected', 'rate_limited'], true)) {
-        return mp_bd_auto_next($row, $result, null, time()) + ['edr_attempt' => 'fallback_used', 'operation_ref' => null];
+    if ($useFallback && in_array($result['error'] ?? '', ['rate_limited', 'unauthorized', 'forbidden', 'not_found',
+        'admin_required', 'client_changed', 'invalid_request'], true)) {
+        // A confirmed refusal before the provider call releases only this reservation. Recheck the original receipt on retry.
+        $retry = ['state' => 'queued', 'edr_attempt' => 'fallback_retry', 'operation_ref' => $previousRef] + $row;
+        return mp_bd_auto_next($retry, $result, null, time())
+            + ['edr_attempt' => 'fallback_retry', 'operation_ref' => $previousRef, 'attempts' => $attempts - 1];
     }
     if (($result['ok'] ?? false) && ($result['data']['operation']['name'] ?? null) !== $payload['name']) {
         $result = ['ok' => false, 'error' => 'receipt_unavailable'];
     }
-    if ($route === 'customer_package_create' && ($result['ok'] ?? false)) {
-        $posted = mp_bd_provision_operation($result['data']['operation'] ?? null, $customer);
-        if ($posted !== null && $posted['kind'] === 'package' && $posted['operation_ref'] !== $previousRef) {
+    if ($row['kind'] === 'package' && $result['ok']) {
+        $posted = $result['data']['operation'];
+        if ($posted['operation_ref'] !== $previousRef
+            && (!$useFallback || mp_bd_auto_receipt_since_intent($posted, $fallbackIntentAt))) {
             $row['operation_ref'] = $posted['operation_ref'];
             if ($useFallback) $row['edr_attempt'] = 'fallback';
             elseif ($intentMode === '' && $payload['modules']['edrSensor'] === true) {
@@ -733,7 +779,7 @@ function mp_bd_auto_process(
         }
     }
     return mp_bd_auto_finish_receipt($slug, $row, $result, $raw, $afterWrite, $companyPost)
-        + ['edr_attempt' => $row['edr_attempt']];
+        + ['edr_attempt' => $row['edr_attempt'], 'fallback_intent_at' => $fallbackIntentAt];
 }
 
 function mp_bd_auto_run_tenant(PDO $pdo, string $slug, array $raw, int $budgetSeconds = 40, ?callable $transport = null, ?callable $clock = null): array
@@ -772,19 +818,25 @@ function mp_bd_auto_run_tenant(PDO $pdo, string $slug, array $raw, int $budgetSe
                     $pdo->commit();
                     continue;
                 }
+                $mode = $decision['edr_attempt'] ?? $row['edr_attempt'];
                 if ($current['suite_customer_id'] !== $row['suite_customer_id']) {
-                    $mode = $decision['edr_attempt'] ?? $row['edr_attempt'];
-                    $decision = ['state' => 'needs_admin', 'reason_code' => 'client_changed', 'next_attempt_at' => null,
-                        'edr_attempt' => str_starts_with($mode, 'fallback') ? 'fallback_used' : ''] + $decision;
+                    $mode = match ($mode) {
+                        'fallback_intent', 'fallback_used' => $mode,
+                        'fallback', 'fallback_created', 'fallback_unconfirmed' => 'fallback_unconfirmed',
+                        default => '',
+                    };
+                    $decision = ['state' => 'needs_admin', 'reason_code' => 'client_changed', 'next_attempt_at' => null] + $decision;
                 }
+                $intentAt = $decision['fallback_intent_at'] ?? mp_bd_auto_fallback_intent_at($row);
                 $saved = tenant_query($pdo, 'UPDATE bitdefender_provision_requests r
                     JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
                     SET r.state = ?, r.reason_code = ?, r.next_attempt_at = ?,
-                        r.operation_ref = IF(?, ?, r.operation_ref), r.updated_at = UTC_TIMESTAMP()
+                        r.operation_ref = IF(?, ?, r.operation_ref), r.attempts = COALESCE(?, r.attempts),
+                        r.updated_at = UTC_TIMESTAMP()
                     WHERE r.tenant_id = ? AND r.id = ?',
-                    [$decision['state'], mp_bd_auto_stored_reason($decision['reason_code'], $decision['edr_attempt'] ?? $row['edr_attempt']),
+                    [$decision['state'], mp_bd_auto_stored_reason($decision['reason_code'], $mode, $intentAt),
                      $decision['next_attempt_at'], (int)array_key_exists('operation_ref', $decision), $decision['operation_ref'] ?? null,
-                     $tenantId, $row['id']]);
+                     $decision['attempts'] ?? null, $tenantId, $row['id']]);
                 if ($saved->rowCount() === 1) {
                     if (in_array($decision['state'], ['done', 'needs_admin'], true) && function_exists('mp_audit_write')) {
                         $actorId = (int)$row['requested_by'] > 0 ? (int)$row['requested_by'] : null;
@@ -811,13 +863,15 @@ function mp_bd_auto_run_tenant(PDO $pdo, string $slug, array $raw, int $budgetSe
             $held = tenant_query($pdo, "SELECT r.*, c.name, c.suite_customer_id FROM bitdefender_provision_requests r
                 JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
                 JOIN users u ON u.tenant_id = r.tenant_id AND u.id = r.requested_by AND u.role = 'admin' AND u.is_active = 1
-                WHERE r.tenant_id = ? AND r.kind = 'package' AND r.state = 'needs_admin' AND SUBSTRING_INDEX(r.reason_code, '|', 1) = 'outcome_unknown'",
+                WHERE r.tenant_id = ? AND r.kind = 'package' AND r.state = 'needs_admin'
+                  AND (SUBSTRING_INDEX(r.reason_code, '|', 1) = 'outcome_unknown' OR r.reason_code = 'receipt_unavailable|fallback_intent'
+                       OR LOCATE('receipt_unavailable|fallback@', r.reason_code) = 1)",
                 [$tenantId])->fetchAll(PDO::FETCH_ASSOC);
             // Check each hold at most once per pass. Slow unresolved reads should not always go first.
             shuffle($held);
             foreach ($held as $row) {
                 if ($now() >= $deadline) break;
-                if (mp_bd_auto_check_unknown_package($pdo, $slug, $raw, $config, mp_bd_auto_unpack_request($row), (int)$row['requested_by'],
+                if (mp_bd_auto_check_held_package($pdo, $slug, $raw, $config, mp_bd_auto_unpack_request($row), (int)$row['requested_by'],
                     $transport, $deadline, $now) === 'package_available') {
                     ++$counts['processed'];
                     ++$counts['done'];

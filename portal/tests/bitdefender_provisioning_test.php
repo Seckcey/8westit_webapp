@@ -40,6 +40,10 @@ foreach (['other', 'Provider_rejected_parameters', '', null, false, 1, ['provide
     provision_check(mp_bd_provision_operation($failed + ['rejection_code' => $invalid], $uuid) === null, 'invalid rejection detail');
 }
 $detailed = $failed + ['rejection_code' => 'provider_rejected_parameters'];
+foreach ([$failed, $detailed] as $receipt) {
+    provision_check(mp_bd_provision_operation(array_replace($receipt, ['error_code' => 'provider_rejected_parameters']), $uuid) === null,
+        'the parameter rejection is never a valid error_code');
+}
 foreach (['creating', 'created', 'succeeded', 'unknown'] as $state) {
     provision_check(mp_bd_provision_operation(array_replace($detailed, ['state' => $state]), $uuid) === null,
         'rejection detail is invalid on ' . $state);
@@ -66,6 +70,76 @@ foreach (['customer_provisions' => ['GET', 'provisions', null], 'customer_packag
         && in_array('X-8West-Signature: ' . $signature, $sent[3], true)
         && $sent[2] === ($body === null ? '' : json_encode($body, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
         'signs the opt-in query on the provisions read and package create with their original bodies');
+}
+
+// Exercise Protection's history read and manual create in both orders, including a cold manual POST.
+$manualOp = array_replace($op, ['kind' => 'package', 'state' => 'created', 'name' => $package['name']]);
+foreach ([['GET', 'POST'], ['POST', 'GET']] as $order) {
+    $legacyConfig = ['base_url' => 'https://legacy-' . strtolower($order[0]) . '.example.test'] + $config;
+    $requests = []; $nonces = [];
+    $legacy = static function ($url, $headers, $timeout, $max, $method, $body) use (
+        $legacyConfig, $uuid, $p, $manualOp, &$requests, &$nonces
+    ): array {
+        $path = parse_url($url, PHP_URL_PATH);
+        $query = parse_url($url, PHP_URL_QUERY);
+        $target = $path . ($query === null ? '' : '?' . $query);
+        $requests[] = [$method, $query];
+        $fields = [];
+        foreach ($headers as $header) {
+            [$key, $value] = explode(': ', $header, 2);
+            $fields[$key] = $value;
+        }
+        $nonce = $fields['X-8West-Nonce'];
+        $signature = mp_security_gateway_sign($legacyConfig['hmac_secret'], $method, $target, $fields['X-8West-Timestamp'], $nonce, $body);
+        provision_check(!in_array($nonce, $nonces, true) && $signature === $fields['X-8West-Signature'], 'each target has its own signed request');
+        $nonces[] = $nonce;
+        provision_check($path === '/v1/tenants/tenant-a/customers/' . $uuid . ($method === 'GET' ? '/provisions' : '/packages')
+            && $body === ($method === 'GET' ? '' : json_encode($p, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)),
+            'legacy retry preserves method, customer and exact body including the manual correlation ID');
+        if ($query !== null) return ['status' => 400, 'body' => 'query strings are not accepted', 'error' => ''];
+        $data = $method === 'GET' ? ['operations' => [$manualOp]] : ['operation' => $manualOp];
+        return ['status' => 200, 'body' => json_encode($data, JSON_THROW_ON_ERROR), 'error' => ''];
+    };
+    foreach ($order as $method) {
+        if ($method === 'GET') {
+            $list = mp_bd_provision_operations('tenant-a', $uuid, $legacyConfig, $legacy);
+            provision_check($list['ok'] && $list['data']['operations'] === [$manualOp], 'Protection receives the validated creation list');
+        } else {
+            $create = mp_bd_provision_create('tenant-a', $uuid, 'package', $legacyConfig, $p, $legacy);
+            provision_check($create['ok'] && $create['data']['operation'] === $manualOp
+                && str_starts_with(mp_bd_provision_status($create['data']['operation']['state']), 'Created in Bitdefender'),
+                'manual package creation receives its creation notice on the old contract');
+        }
+    }
+    provision_check($requests === [[$order[0], 'rejection_detail=1'], [$order[0], null], [$order[1], null]],
+        'one 400 disables the query across both routes on this gateway');
+}
+require_once __DIR__ . '/../lib/bitdefender_workspace_view.php';
+require_once __DIR__ . '/page_head_standin.php';
+function e(string $value): string { return htmlspecialchars($value, ENT_QUOTES, 'UTF-8'); }
+function csrf_token(): string { return str_repeat('c', 64); }
+eval(tabs_source());
+$client = ['id' => 6, 'name' => 'New Client', 'suite_customer_id' => $uuid];
+$companyRef = 'cmp_' . str_repeat('b', 32);
+ob_start();
+mp_bd_workspace_render(['query' => ['tab' => 'products'], 'user' => $admin, 'clientId' => 6, 'client' => $client,
+    'clients' => [$client], 'summary' => null, 'connected' => true, 'packages' => [], 'canProvision' => true,
+    'customerCatalogue' => ['bindings' => [$uuid => ['company_ref' => $companyRef]],
+        'companies' => [$companyRef => ['display_name' => $client['name'], 'available' => true]]],
+    'provisionOperations' => $list['data']['operations'], 'provisionNotice' => mp_bd_provision_status($create['data']['operation']['state'])]);
+$html = ob_get_clean();
+provision_check(str_contains($html, '<summary>Creation results</summary>') && str_contains($html, '<strong>Client Windows</strong>')
+    && str_contains($html, 'role="status">Created in Bitdefender') && str_contains($html, 'placeholder="CREATE BITDEFENDER PACKAGE"')
+    && str_contains($html, 'action="bitdefender_provision.php"'),
+    'Protection renders legacy history, the manual creation notice and the package form');
+foreach ([400 => 2, 403 => 1, 429 => 1, 503 => 1] as $status => $expected) {
+    $attempts = 0;
+    $refuse = static function () use (&$attempts, $status): array {
+        ++$attempts;
+        return ['status' => $status, 'body' => '', 'error' => ''];
+    };
+    $failedCreate = mp_bd_provision_create('tenant-a', $uuid, 'package', ['base_url' => "https://refused-$status.example.test"] + $config, $p, $refuse);
+    provision_check(!$failedCreate['ok'] && $attempts === $expected, 'only the opted-in 400 repeats a create, once');
 }
 $now=time();
 $review=['operation_ref'=>'op_'.str_repeat('a',32),'binding'=>['tenant'=>'tenant-a','customer_id'=>$uuid,'company_ref'=>'cmp_'.str_repeat('b',32),'mapping_revision'=>1],

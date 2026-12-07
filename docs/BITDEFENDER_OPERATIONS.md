@@ -70,18 +70,29 @@ A receipt recovered from an earlier pass, a resumed submission or a manual conne
 the model unknown, even if the configured product has since changed. The submission audit and
 the client's **Protection** tab identify a template requested for confirmed Secure Essentials.
 
-Milepost requests `rejection_detail=1` on the provisions read and the package create. If the
-gateway confirms that an EDR-on package request failed with `rejection_code=provider_rejected_parameters`,
+Release the gateway first to enable rejection details. Milepost tolerates either release order.
+If the gateway returns HTTP 400 to a provisions read or package create with `rejection_detail=1`,
+Milepost retries once without the query and uses the older contract for that gateway for the
+rest of the worker process or web request.
+
+If the gateway confirms that an EDR-on package request failed with `rejection_code=provider_rejected_parameters`,
 the worker submits one fresh request with EDR off and the same package settings. It records the
-fallback on the queue row before sending. An unknown outcome, a different rejection, or a receipt
+fallback intent on the queue row before sending. A gateway 429, 401, 403 or 404 before the
+provider call leaves the fallback available. After the normal backoff, the worker checks the
+original rejection and package catalogue again. An unknown outcome, a different rejection, or a receipt
 without that detail follows the existing receipt and retry rules. Historical requests with no
 evidence of their EDR setting use the ordinary template. A failed fallback receipt requires
 **Retry now**. An administrator can retry the normal template, but the row has already used its fallback.
 
 The fallback submission has the fixed audit reason `edr_off_license`. Once its receipt reports
 creation, Protection shows “Created without EDR: Bitdefender rejected the EDR setting for this client's license.”
-If the create response was lost, that notice requires the client catalogue to confirm EDR is off
-on the package identified by the replacement receipt.
+If the create response was lost, the worker never resends it. It considers only replacement
+receipts created at or after the fallback intent. The notice requires the client catalogue to
+confirm EDR is off on the package identified by that receipt. For older intents recorded to
+the second, a receipt from that same second has ambiguous timing. If no receipt can be
+attributed, a single package whose name exactly matches the template in the live catalogue
+for the same client binding closes the request as `package_available`. The EDR setting
+remains unconfirmed.
 
 Operator-created clients queue in `needs_admin`. Signup and existing unmapped clients without a
 queue row are discovered on the client's **Protection** tab when automatic setup is enabled, where

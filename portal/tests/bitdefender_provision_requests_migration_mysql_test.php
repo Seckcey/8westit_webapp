@@ -51,6 +51,9 @@ try {
     $pdo->exec("INSERT INTO users VALUES (7,1,'admin',1),(8,2,'admin',1),(9,1,'tech',1),(10,1,'admin',0)");
     $uuid = static fn(int $id): string => sprintf('01234567-89ab-4def-8123-%012d', $id);
     $cmp = static fn(int $id): string => 'cmp_' . sprintf('%032x', $id);
+    $gatewayNow = static fn(): string => $pdo->query("SELECT DATE_FORMAT(UTC_TIMESTAMP(6), '%Y-%m-%dT%H:%i:%s.%fZ')")->fetchColumn();
+    $isoMicros = static fn(int $micros): string => gmdate('Y-m-d\TH:i:s', intdiv($micros, 1_000_000))
+        . sprintf('.%06dZ', $micros % 1_000_000);
     $insert = $pdo->prepare('INSERT INTO clients VALUES (?,?,?,?)');
     foreach ([1 => 'Harbor', 2 => 'Foreign', 3 => 'No identity', 4 => 'Mapped empty', 5 => 'Unread packages',
         6 => 'Pending', 7 => str_repeat('é', 65), 8 => 'Held signup', 9 => 'Manual company',
@@ -69,7 +72,7 @@ try {
     $extraCompanies = [9 => 'MANUAL COMPANY'];
     $calls = []; $timeouts = []; $ops = []; $packagePayloads = []; $packageReplies = []; $afterRead = null; $onRoute = null; $outcomes = []; $loseReply = null; $conflictReadFails = false;
     $transport = static function ($url, $headers, $timeout, $max, $method, $body)
-        use (&$calls, &$timeouts, &$ops, &$packagePayloads, &$packageReplies, &$bound, &$extraCompanies, &$afterRead, &$onRoute, &$outcomes, &$loseReply, &$conflictReadFails, $uuid, $cmp): array {
+        use (&$calls, &$timeouts, &$ops, &$packagePayloads, &$packageReplies, &$bound, &$extraCompanies, &$afterRead, &$onRoute, &$outcomes, &$loseReply, &$conflictReadFails, $uuid, $cmp, $gatewayNow): array {
         $path = parse_url($url, PHP_URL_PATH);
         $calls[] = [$method, $path];
         $timeouts[] = [$method, $path, $timeout];
@@ -125,6 +128,7 @@ try {
             return ['status' => 409, 'error' => '', 'body' => ''];
         }
         $state = $outcomes[$id] ?? 'succeeded';
+        $at = $gatewayNow();
         $op = ['operation_ref' => 'op_' . bin2hex(random_bytes(16)), 'customer_id' => $customer, 'kind' => $kind,
             'name' => $payload['name'], 'state' => $state, 'created_at' => $at, 'updated_at' => $at];
         if ($kind === 'company' && $state === 'succeeded') $op['object_ref'] = $cmp($id);
@@ -686,8 +690,9 @@ try {
         VALUES (1,?,'package','needs_admin',?,?,7,3)");
     $held->execute([39, 'attempts_exhausted', $oldRef]);
     bdq_check(mp_bd_auto_insert($pdo, 39, 'company', 7, 'done', 'verified', $ops[39]['company']['operation_ref']), 'historical company row');
-    foreach (['provider_rejected_creation', 'provider_rejected_parameters'] as $rejection) {
-        $ops[39]['package'] = array_replace($ops[39]['package'], ['state' => 'failed', 'error_code' => $rejection, 'operation_ref' => $oldRef]);
+    $oldRejection = $ops[39]['package'];
+    foreach ([[], ['rejection_code' => 'provider_rejected_parameters']] as $detail) {
+        $ops[39]['package'] = $oldRejection + $detail;
         $pdo->prepare("UPDATE bitdefender_provision_requests SET state='needs_admin', reason_code='attempts_exhausted',
             operation_ref=?, attempts=3 WHERE tenant_id=1 AND client_id=39 AND kind='package'")->execute([$oldRef]);
         $calls = []; $packagePayloads[39] = [];
@@ -699,7 +704,7 @@ try {
             'one fresh create for the rejected package, without reconcile or adoption');
         bdq_check(count($packagePayloads[39]) === 1 && $packagePayloads[39][0]['modules']['edrSensor'] === true
             && $retried['state'] === 'done' && $retried['operation_ref'] !== $oldRef && (int)$retried['attempts'] === 1,
-            'legacy error_code alone takes the ordinary EDR-on admin retry: ' . $rejection);
+            'a historical rejection without proof of an EDR-on POST takes the ordinary admin retry');
     }
 
     $insert->execute([40,1,'Held package',$uuid(40)]);
@@ -982,7 +987,7 @@ try {
             && json_decode($body, true, 32, JSON_THROW_ON_ERROR)['modules']['edrSensor'] === false) {
             $intent = $second->query("SELECT reason_code, operation_ref FROM bitdefender_provision_requests
                 WHERE tenant_id=1 AND client_id=64 AND kind='package'")->fetch();
-            $savedBeforeSend = str_ends_with($intent['reason_code'], '|fallback_intent')
+            $savedBeforeSend = isset(mp_bd_auto_unpack_request($intent)['fallback_intent_at'])
                 && $intent['operation_ref'] === $ops[64]['package']['operation_ref'];
             $loseReply = 64;
         }
@@ -991,8 +996,12 @@ try {
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
     $onRoute = null;
     $checkFallbackPosts(64);
-    bdq_check($savedBeforeSend, 'a separate database connection sees fallback consumption before the POST');
+    bdq_check($savedBeforeSend, 'a separate database connection sees the fallback reservation before the POST');
     $checkEdrReason(64, 'edr_off_license', false);
+    $intentAt = mp_bd_auto_unpack_request($row(64, 'package'))['fallback_intent_at'];
+    $ops[64]['package']['created_at'] = $isoMicros($intentAt);
+    $ops[64]['older'] = array_replace($ops[64]['package'], ['operation_ref' => 'op_' . sprintf('%032x', 640),
+        'created_at' => $isoMicros($intentAt - 1)]);
     $duePackage->execute([64]);
     $onRoute = static fn($method, $path): ?array => $method === 'GET' && $path === '/v1/tenants/tenant-a/customers/' . $uuid(64) . '/packages'
         ? $pkgEnvelope(64, [$catalogueItem]) : null;
@@ -1000,7 +1009,7 @@ try {
     $onRoute = null;
     bdq_check($row(64, 'package')['operation_ref'] === $ops[64]['package']['operation_ref']
         && $packageDisplay(64)['state'] === 'submitted' && count($packagePayloads[64]) === 2,
-        'a lost fallback reply recovers its new created receipt without replaying it');
+        'the receipt at the intent boundary is recovered even alongside an older exact-name operation');
     $checkEdrReason(64, 'edr_off_license');
 
     $queuePackage(65, [$parameters]);
@@ -1014,16 +1023,56 @@ try {
         return null;
     };
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    // The scheduling timestamps can move independently of the durable intent.
+    $pdo->exec("UPDATE bitdefender_provision_requests SET updated_at=UTC_TIMESTAMP() - INTERVAL 10 MINUTE
+        WHERE tenant_id=1 AND client_id=65 AND kind='package'");
+    $intent65 = mp_bd_auto_unpack_request($row(65, 'package'));
+    $ops[65]['older'] = array_replace($ops[65]['package'], ['operation_ref' => 'op_' . sprintf('%032x', 650),
+        'created_at' => $isoMicros($intent65['fallback_intent_at'] - 1)]);
     $duePackage->execute([65]);
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
-    bdq_check($offPosts === 1 && $packageDisplay(65)['reason_code'] === 'receipt_unavailable',
-        'seeing only the rejected original after a lost fallback never sends again');
+    $held65 = $row(65, 'package');
+    bdq_check($offPosts === 1 && $held65['reason_code'] === 'receipt_unavailable|fallback@' . $intent65['fallback_intent_at']
+        && $held65['operation_ref'] === $intent65['operation_ref'],
+        'neither the original nor an earlier same-name op is taken as the fallback receipt');
     $ops[65] = [];
     bdq_check(mp_bd_auto_retry($pdo, 'tenant-a', $raw, 65, 'package', 7), 'admin can recheck the missing fallback receipt');
+    bdq_check(mp_bd_auto_unpack_request($row(65, 'package'))['fallback_intent_at'] === $intent65['fallback_intent_at'],
+        'Retry keeps the time of the original intent');
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
     $onRoute = null;
     bdq_check($offPosts === 1 && count($packagePayloads[65]) === 1 && $packageDisplay(65)['state'] === 'needs_admin',
         'even an empty ledger and Retry cannot submit an uncertain fallback twice');
+    $held65 = $row(65, 'package');
+    $checkEdrReason(65, 'edr_off_license', false);
+
+    $exact65 = $pkgItem(65, $bound[65] . ' - Windows');
+    $wrongBinding = $pkgEnvelope(65, [$exact65]);
+    $data = json_decode($wrongBinding['body'], true, 32, JSON_THROW_ON_ERROR);
+    $stale = $wrongBinding;
+    $stale['body'] = json_encode(array_replace($data, ['observed_at' => gmdate('c', time() - 1800)]), JSON_THROW_ON_ERROR);
+    $data['binding']['company_ref'] = $cmp(66);
+    $wrongBinding['body'] = json_encode($data, JSON_THROW_ON_ERROR);
+    foreach (['unreadable' => ['status' => 503, 'body' => '', 'error' => ''], 'stale' => $stale, 'wrong company' => $wrongBinding,
+        'wrong customer' => $pkgEnvelope(66, [$exact65]), 'different case' => $pkgEnvelope(65, [$pkgItem(65, strtoupper($exact65['name']))]),
+        'duplicate' => $pkgEnvelope(65, [$exact65, $pkgItem(66, $exact65['name'])]),
+        'available' => $pkgEnvelope(65, [$pkgItem(66, 'Different package'), $exact65])] as $case => $reply) {
+        $calls = [];
+        $onRoute = static fn($method, $path): ?array => $method === 'GET' && $path === '/v1/tenants/tenant-a/customers/' . $uuid(65) . '/packages'
+            ? $reply : null;
+        mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+        $after = $row(65, 'package');
+        bdq_check(array_filter($calls, static fn(array $call): bool => $call[0] === 'POST' && str_contains($call[1], $uuid(65))) === []
+            && $after['operation_ref'] === $intent65['operation_ref'] && $after['attempts'] === $intent65['attempts'],
+            'catalogue-only recovery preserves the existing evidence without another POST: ' . $case);
+        if ($case === 'available') {
+            bdq_check($after['state'] === 'done' && $after['reason_code'] === 'package_available' && $after['next_attempt_at'] === null,
+                'one exact package in the current binding closes the held fallback even with an empty ledger');
+        } else {
+            bdq_check($after === $held65, 'a missing or ambiguous package leaves the fallback held: ' . $case);
+        }
+    }
+    $onRoute = null;
     $checkEdrReason(65, 'edr_off_license', false);
 
     $queuePackage(66, [$rejected, $rejected, $parameters]);
@@ -1066,8 +1115,8 @@ try {
     };
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
     $onRoute = null;
-    bdq_check($packageDisplay(69)['reason_code'] === 'gateway_refused' && $row(69, 'package')['operation_ref'] === null,
-        'a fallback create conflict retains its ordinary catalogue result');
+    bdq_check($row(69, 'package')['reason_code'] === 'gateway_refused' && $row(69, 'package')['operation_ref'] === null
+        && (int)$row(69, 'package')['attempts'] === 1, 'a create conflict retains its ordinary catalogue result without spending the fallback');
     $checkEdrReason(69, 'edr_off_license', false);
     bdq_check(mp_bd_auto_retry($pdo, 'tenant-a', $raw, 69, 'package', 7), 'admin can retry a gateway refusal');
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
@@ -1078,11 +1127,11 @@ try {
     $otherItem = $pkgItem(70, 'EDR fixture 70 - Windows');
     $otherItem['modules']['edr_sensor'] = 'enabled';
     $queuePackage(70, [$parameters]);
-    $onRoute = static function ($method, $path, $timeout, $body) use ($uuid, $otherItem, &$ops): ?array {
+    $onRoute = static function ($method, $path, $timeout, $body) use ($uuid, $otherItem, $gatewayNow, &$ops): ?array {
         if ($method === 'POST' && $path === '/v1/tenants/tenant-a/customers/' . $uuid(70) . '/packages'
             && json_decode($body, true)['modules']['edrSensor'] === false) {
             $ops[70]['package'] = array_replace($ops[70]['package'], ['operation_ref' => 'op_' . sprintf('%032x', 70),
-                'object_ref' => $otherItem['package_ref'], 'state' => 'succeeded']);
+                'object_ref' => $otherItem['package_ref'], 'state' => 'succeeded', 'created_at' => $gatewayNow(), 'updated_at' => $gatewayNow()]);
             unset($ops[70]['package']['error_code'], $ops[70]['package']['rejection_code']);
             return ['status' => 0, 'error' => 'transport_error', 'body' => ''];
         }
@@ -1096,6 +1145,97 @@ try {
     $onRoute = null;
     bdq_check($packageDisplay(70)['state'] === 'done', 'the replacement receipt verifies package availability');
     $checkEdrReason(70, 'edr_off_license', false);
+
+    $insert->execute([71, 1, 'Old gateway', $uuid(71)]);
+    $packageReplies[71] = [$rejected, ['state' => 'succeeded']];
+    $legacyRaw = ['base_url' => 'https://old-gateway.example.test'] + $raw;
+    $probes = [];
+    $legacyTransport = static function ($url, $headers, $timeout, $max, $method, $body) use (&$probes, $transport): array {
+        if (parse_url($url, PHP_URL_QUERY) !== null) {
+            $probes[] = [$method, parse_url($url, PHP_URL_PATH), parse_url($url, PHP_URL_QUERY)];
+            return ['status' => 400, 'body' => 'query strings are not accepted', 'error' => ''];
+        }
+        return $transport($url, $headers, $timeout, $max, $method, $body);
+    };
+    bdq_check(mp_bd_auto_enqueue($pdo, 1, 71, 'company', 7), 'queue company on an old gateway');
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $legacyRaw, 40, $legacyTransport);
+    bdq_check($row(71)['state'] === 'done' && $row(71, 'package')['state'] === 'queued'
+        && $packageDisplay(71)['reason_code'] === 'provider_rejected' && count($packagePayloads[71]) === 1,
+        'the old gateway binds the company and schedules an ordinary package retry without a hold');
+    $duePackage->execute([71]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $legacyRaw, 40, $legacyTransport);
+    bdq_check($probes === [['GET', '/v1/tenants/tenant-a/customers/' . $uuid(71) . '/provisions', 'rejection_detail=1']]
+        && $row(71, 'package')['state'] === 'done'
+        && array_column(array_column($packagePayloads[71], 'modules'), 'edrSensor') === [true, true],
+        'one compatibility probe covers both routes and later rows; a legacy receipt never triggers an EDR-off create');
+
+    foreach ([429, 401, 403, 404] as $i => $status) {
+        $id = 72 + $i;
+        $queuePackage($id, [$parameters, ['state' => 'succeeded']]);
+        $packagePath = '/v1/tenants/tenant-a/customers/' . $uuid($id) . '/packages';
+        $offCorrelations = [];
+        $onRoute = static function ($method, $path, $timeout, $body) use ($packagePath, $status, &$offCorrelations): ?array {
+            if ($method !== 'POST' || $path !== $packagePath) return null;
+            $payload = json_decode($body, true, 32, JSON_THROW_ON_ERROR);
+            if ($payload['modules']['edrSensor']) return null;
+            $offCorrelations[] = $payload['correlation_id'];
+            return ['status' => $status, 'body' => '', 'error' => ''];
+        };
+        mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+        $waiting = $row($id, 'package');
+        $delay = strtotime($waiting['next_attempt_at'] . ' UTC') - strtotime($waiting['updated_at'] . ' UTC');
+        bdq_check($waiting['state'] === 'queued' && $waiting['reason_code'] === 'gateway_unavailable|fallback_retry'
+            && $waiting['operation_ref'] === $ops[$id]['package']['operation_ref'] && (int)$waiting['attempts'] === 1
+            && abs($delay - 300) <= 2 && count($packagePayloads[$id]) === 1 && count($offCorrelations) === 1,
+            'a gateway ' . $status . ' preserves the original rejection and the unused fallback on normal backoff');
+        mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+        bdq_check($row($id, 'package') === $waiting && count($offCorrelations) === 1, 'no retry before the backoff expires');
+        if ($status === 429) {
+            $pdo->prepare("UPDATE bitdefender_provision_requests SET next_attempt_at=UTC_TIMESTAMP(), updated_at=UTC_TIMESTAMP() - INTERVAL 5 MINUTE
+                WHERE tenant_id=1 AND client_id=? AND kind='package'")->execute([$id]);
+            mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+            $again = $row($id, 'package');
+            $delay = strtotime($again['next_attempt_at'] . ' UTC') - strtotime($again['updated_at'] . ' UTC');
+            bdq_check(abs($delay - 600) <= 2 && (int)$again['attempts'] === 1 && count($offCorrelations) === 2
+                && count($packagePayloads[$id]) === 1, 'repeated pre-provider refusals double the backoff without spending another attempt');
+        }
+        $onRoute = null;
+        // Lose the reply to the first POST that actually reached Bitdefender.
+        $loseReply = $id;
+        $duePackage->execute([$id]);
+        mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+        $checkFallbackPosts($id);
+        bdq_check(mp_bd_auto_unpack_request($row($id, 'package'))['edr_attempt'] === 'fallback_intent'
+            && !in_array($packagePayloads[$id][1]['correlation_id'], $offCorrelations, true)
+            && count(array_unique($offCorrelations)) === count($offCorrelations), 'only a fresh reservation sends after a confirmed refusal');
+        $duePackage->execute([$id]);
+        mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+        $checkFallbackPosts($id);
+        bdq_check($row($id, 'package')['state'] === 'done' && (int)$row($id, 'package')['attempts'] === 2
+            && $row($id, 'package')['operation_ref'] === $ops[$id]['package']['operation_ref'],
+            'the accepted fallback is recovered after a lost reply and reaches the provider exactly once');
+    }
+
+    $queuePackage(76, [$parameters, ['state' => 'succeeded', 'created_at' => gmdate('c', time() - 3600)]]);
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $checkFallbackPosts(76);
+    $staleReply = mp_bd_auto_unpack_request($row(76, 'package'));
+    bdq_check($staleReply['state'] === 'needs_admin' && $staleReply['reason_code'] === 'receipt_unavailable' && isset($staleReply['fallback_intent_at'])
+        && $staleReply['operation_ref'] !== null && $staleReply['operation_ref'] !== $ops[76]['package']['operation_ref'],
+        'even a direct fallback POST response cannot supply a same-name receipt that predates its intent');
+
+    // Previously stored intents have no fractional timestamp or fallback receipt.
+    $insert->execute([77, 1, 'Legacy hold', $uuid(77)]);
+    $bound[77] = 'Legacy hold';
+    $held->execute([77, 'receipt_unavailable|fallback_intent', 'op_' . sprintf('%032x', 77)]);
+    $onRoute = static fn($method, $path): ?array => $method === 'GET' && $path === '/v1/tenants/tenant-a/customers/' . $uuid(77) . '/packages'
+        ? $pkgEnvelope(77, [$pkgItem(77, 'Legacy hold - Windows')]) : null;
+    $calls = [];
+    mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+    $onRoute = null;
+    bdq_check($row(77, 'package')['state'] === 'done' && $row(77, 'package')['reason_code'] === 'package_available'
+        && array_filter($calls, static fn(array $call): bool => $call[0] === 'POST' && str_contains($call[1], $uuid(77))) === [],
+        'an existing receipt_unavailable|fallback_intent hold closes on its verified catalogue without a write to the gateway');
 
     // Finding 4: audit trail covers setup, retry, backfill, submit and terminal results without refs, names or URLs.
     $auditRows = $pdo->query('SELECT tenant_id, user_id, agent_id, action, detail FROM audit_log ORDER BY id')->fetchAll();
