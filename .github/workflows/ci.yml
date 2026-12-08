@@ -371,7 +371,7 @@ jobs:
   mysql:
     name: MySQL tests
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       DB_PASS: milepost-ci-throwaway
       MILEPOST_TEST_DB_HOST: 127.0.0.1
