@@ -294,9 +294,24 @@ function westy_repair_step(PDO $pdo, array $session,?array $firstChoice=null,boo
     if ($session['status']!=='active') { $outcome='refused:session_closed'; return false; }
     $al=westy_workflow_alert($pdo,(int)$w['alert_id']);
     $rule=$al['rule_key']??'';
-    if ((westy_repair_recipe($rule)['value_kind']??null)==='service_startable' && !westy_repair_update_target($pdo,$w,$rule)) {
+    $recipe=westy_repair_recipe($rule);
+    if (($recipe['value_kind']??null)==='service_startable' && !westy_repair_update_target($pdo,$w,$rule)) {
         $outcome='refused:safety_blocked';
         return false;
+    }
+    // A prior no-action finding can only withhold this recipe on this computer.
+    require_once __DIR__.'/westy_lesson_sources.php';
+    if ($recipe && westy_no_action_hold_enabled()) {
+        $recent = westy_no_action_recent($pdo,tenant_require(),(int)$w['agent_id'],$rule,1);
+        if (($recent[0]['reason'] ?? null) !== null) {
+            static $bodies;
+            $bodies ??= array_column(mp_builtin_script_catalog(),'body','key');
+            $body = $bodies[$recipe['catalog_key']] ?? null;
+            if ($body !== null && westy_no_action_hold($recent,hash('sha256',$body),time()) !== null) {
+                $outcome='refused:didnt_work_here';
+                return false;
+            }
+        }
     }
     if($firstChoice!==null){
         if(!$al||!westy_queue_item_for_session($pdo,(int)$session['id']))return true;

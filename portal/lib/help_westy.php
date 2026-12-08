@@ -4,6 +4,13 @@ declare(strict_types=1);
 require_once __DIR__.'/help_page.php';
 require_once __DIR__.'/westy_untrusted.php';
 
+/** Ignore these words only when deciding whether an attached guide covers the question. */
+const MP_HELP_WESTY_FILLER = [
+    'about', 'any', 'be', 'by', 'going', 'has', 'have', 'hey', 'hi', 'if', 'into', 'just',
+    'our', 'please', 'should', 'so', 'some', 'someone', 'that', 'their', 'them', 'there',
+    'they', 'us', 'want', 'was', 'we', 'will', 'would',
+];
+
 function mp_help_westy_title_hit(string $title, array $keywords, array $tokens): bool
 {
     $words = help_catalog_search_tokens($title.' '.implode(' ', $keywords));
@@ -32,6 +39,53 @@ function mp_help_westy_runbooks(PDO $pdo, int $tenantId, array $tokens): array
     return $rows;
 }
 
+function mp_help_westy_coverage_weight(int $df): int
+{
+    return intdiv(1000, 1 + max(1, $df));
+}
+
+/** Mark the picked rows using prefix frequencies across all visible guides and matched runbooks. */
+function mp_help_westy_mark_covers(array $picked, array $set, array $tokens): array
+{
+    if (!$picked) return [];
+    $tokens = array_diff($tokens, MP_HELP_WESTY_FILLER);
+    $frequencies = array_fill_keys($tokens, 0);
+    $titleKeywords = static fn(array $row): string => $row['title'].' '.implode(' ', $row['keywords']);
+    $hitsByText = [];
+    foreach ($set as $row) {
+        $text = $titleKeywords($row);
+        $words = help_catalog_search_tokens($text);
+        $hits = [];
+        foreach ($tokens as $token) {
+            foreach ($words as $word) {
+                if (str_starts_with($word, $token)) {
+                    $hits[] = $token;
+                    $frequencies[$token]++;
+                    break;
+                }
+            }
+        }
+        $hitsByText[$text] = $hits;
+    }
+
+    $weights = array_map('mp_help_westy_coverage_weight', $frequencies);
+    $total = array_sum($weights);
+    foreach ($picked as $i => $row) {
+        $hit = 0;
+        foreach ($hitsByText[$titleKeywords($row)] as $token) $hit += $weights[$token];
+        $picked[$i]['covers'] = 2 * $hit > $total;
+    }
+    return $picked;
+}
+
+function mp_help_westy_pick(array $set, string $message, array $tokens): array
+{
+    $matches = help_catalog_search($set, $message, count($set));
+    $eligible = array_filter($matches, static fn(array $row): bool => $row['title_or_keyword_hit']
+        && mp_help_westy_title_hit($row['title'], $row['keywords'], $tokens));
+    return mp_help_westy_mark_covers(array_slice($eligible, 0, 3), $set, $tokens);
+}
+
 function mp_help_westy_matches(array $user, string $message, ?PDO $pdo = null, ?bool &$available = null): array
 {
     $available = true;
@@ -50,10 +104,7 @@ function mp_help_westy_matches(array $user, string $message, ?PDO $pdo = null, ?
         } catch (Throwable) {
             // Older installations and unavailable runbook storage retain their normal guide matches.
         }
-        $matches = help_catalog_search($set, $message, count($set));
-        $eligible = array_filter($matches, static fn(array $row): bool => $row['title_or_keyword_hit']
-            && mp_help_westy_title_hit($row['title'], $row['keywords'], $tokens));
-        return array_slice($eligible, 0, 3);
+        return mp_help_westy_pick($set, $message, $tokens);
     } catch (Throwable) {
         $available = false;
         return [];

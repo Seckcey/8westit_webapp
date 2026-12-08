@@ -442,6 +442,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'assistant_diag'        => 'Recorded a problem in a Westy diagnosis',
     'assistant_diag_exec'   => 'Ran a Westy check on a computer',
     'assistant_diag_recall' => 'Looked up similar past Westy diagnoses',
+    'assistant_diag_guides' => 'Included staff guides in a Westy diagnosis',
     'ai_generate'           => 'Asked Westy to draft a script',
     'ai_analyze'            => 'Asked Westy to explain a script',
     'client_autonomy_levels' => 'Changed a client autonomy level',

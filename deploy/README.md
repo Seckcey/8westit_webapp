@@ -41,6 +41,10 @@ A system grant prepared before the pause with its resume still unsent can contin
 
 If `php portal/cron/westy_eval_export.php` aborts on a malformed record, stdout stays empty. Stderr reports the affected `tenant_id` and a reason code. Standalone `--validate` reports only record and error counts.
 
+Run `php portal/cron/westy_lessons.php --dry-run` on the lab kit to see `diagnose_only_closed_candidates`, the number of handoffs eligible for a Safeharbor status check. [Hourly lessons job](../docs/WESTY_LESSONS.md#hourly-job)
+
+To disable the hold on repeat repair proposals after a no-action finding, set `westy_repairs.no_action_hold` to the boolean `false`. [Repair hold settings](../docs/WESTY_LESSONS.md#didnt-work-here)
+
 1. Packs `portal/lib`, `portal/public`, `portal/resources` and `portal/cron` for the commit straight
    from git. Only code that is on `main` can ship. `bash deploy/deploy.sh <commit>` ships an older
    commit from `main`, which is also how to go back more than one step. The server always runs

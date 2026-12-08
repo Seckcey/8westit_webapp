@@ -25,6 +25,7 @@ function health_check(bool $ok, string $label): void
     $checks++;
 }
 $files = ['lib/westy_help_health.php','lib/westy_feedback.php','lib/help_gap_questions.php','lib/westy_workflow_learning.php',
+    'lib/westy_lesson_sources.php','lib/westy_routes.php','lib/repair_recipes.php','lib/script_catalog.php',
     'lib/westy_workflow_policy.php','lib/endpoint_shell_policy.php','public/westy_help_health_action.php','public/westy_help_health_export.php'];
 $server->exec("CREATE DATABASE $schema CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci");
 try {
@@ -84,9 +85,17 @@ PHP, FILE_APPEND);
     $admin = ['id'=>11,'tenant_id'=>1,'role'=>'admin'];
     $second = ['id'=>21,'tenant_id'=>2,'role'=>'admin'];
     $gap = '=Where is the map?';
-    $record = static fn(array $user, string $question) => tenant_scope($user['tenant_id'], static fn()=>mp_help_gap_record($user,$question,[],$pdo));
+    $record = static fn(array $user, string $question, array $matches = []) =>
+        tenant_scope($user['tenant_id'], static fn()=>mp_help_gap_record($user,$question,$matches,$pdo));
     $waits = static fn()=>$pdo->query('SELECT @@SESSION.innodb_lock_wait_timeout,@@SESSION.lock_wait_timeout')->fetch(PDO::FETCH_NUM);
     $before = $waits();
+    $pdo->beginTransaction();
+    $record($admin,'How is a partial match recorded?', [['id'=>'x','covers'=>false]]);
+    $record($admin,'How is a covered match recorded?', [['id'=>'x','covers'=>true]]);
+    $record($admin,'How is a legacy match recorded?', [['id'=>'x']]);
+    health_check($pdo->query('SELECT question FROM help_gap_questions')->fetchAll(PDO::FETCH_COLUMN) === ['How is a partial match recorded?'],
+        'only the explicitly uncovered match inserts a gap');
+    $pdo->rollBack();
     for ($i=0; $i<4; $i++) $record($admin,$gap);
     $record($second,'Where is the foreign map?');
     $record(['id'=>21,'tenant_id'=>1,'role'=>'admin'],'How to forge membership?');

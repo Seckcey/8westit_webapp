@@ -375,6 +375,9 @@ $viewRow = ['id' => 1, 'label' => '<script>bad()</script>', 'console_id' => $uui
     'failure_code' => '', 'last_success_at' => '2020-01-01 00:00:00', 'local_site_id' => null, 'revision' => 1];
 check(str_starts_with(unifi_view_status($viewRow), 'Stale'), 'old successful data visibly stale');
 ob_start(); render_unifi_page(['id' => 11, 'name' => 'Customer'], [$viewRow], [], [], 'csrf', true, null); $html = ob_get_clean();
+check(str_contains($html, 'Client location'), 'connection settings show the Client location label');
+check(str_contains($html, 'Client-wide'), 'the location selector offers Client-wide');
+check(!str_contains($html, 'Customer location'), 'connection settings omit the retired location label');
 check(!str_contains($html, '<script>bad') && !str_contains($html, '<img src=x') && str_contains($html, '&lt;img'), 'provider names and labels escaped');
 check(!str_contains($html, $key) && !str_contains($html, 'key_enc'), 'page does not display credentials');
 $mapped = [['site' => $accountSites[0], 'last_success_at' => '2020-01-01 00:00:00', 'failure_code' => '']];
