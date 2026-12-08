@@ -27,6 +27,23 @@ foreach ([['fb_from'=>'2025-02-29'],['fb_from'=>'2026-11-01','fb_to'=>'2026-10-0
 $feedbackLink=mp_feedback_link($feedbackQuery,3);
 t('feedback paging preserves filters and carries no authority', str_contains($feedbackLink,'fb_page=3') && str_contains($feedbackLink,'fb_reaction=down') && str_ends_with($feedbackLink,'#westy-feedback') && !str_contains($feedbackLink,'token'));
 t('feedback export always restarts the filtered set', !str_contains(mp_feedback_link($feedbackQuery,1,true),'fb_page') && str_starts_with(mp_feedback_link($feedbackQuery,1,true),'westy_feedback_export.php?'));
+$feedbackQuickQuery=mp_feedback_query(['fb_model'=>'model-example','fb_from'=>'2024-02-29','fb_to'=>'2024-03-01','fb_sort'=>'model_asc',
+    'fb_page'=>'2','fb_reaction'=>'up','token'=>'SECRET','tenant_id'=>'foreign']);
+$feedbackQuickLink=mp_feedback_quick_link($feedbackQuickQuery,'down');
+parse_str((string)parse_url($feedbackQuickLink,PHP_URL_QUERY),$feedbackQuickParams);
+t('a quick reaction link changes only the reaction and page, preserving the filters and order',
+    $feedbackQuickParams==['fb_model'=>'model-example','fb_from'=>'2024-02-29','fb_to'=>'2024-03-01','fb_sort'=>'model_asc','fb_page'=>'1','fb_reaction'=>'down']
+    && substr_count($feedbackQuickLink,'fb_reaction=')===1 && str_starts_with($feedbackQuickLink,'westy.php?') && str_ends_with($feedbackQuickLink,'#westy-feedback'));
+$feedbackAllLink=mp_feedback_quick_link(mp_feedback_query(['fb_reaction'=>'up']),'');
+t('All reactions clears the reaction and still loads the table',!str_contains($feedbackAllLink,'fb_reaction=') && str_contains($feedbackAllLink,'fb_sort=date_desc'));
+try { mp_feedback_quick_link($feedbackQuickQuery,'none'); $refused=false; }
+catch (InvalidArgumentException) { $refused=true; }
+t('the Cleared dropdown value is not a quick-filter choice',$refused);
+foreach (['down'=>'westy-feedback-not-helpful-first-1000.csv','up'=>'westy-feedback-helpful-first-1000.csv',
+    'none'=>'westy-feedback-cleared-first-1000.csv',''=>'westy-feedback-first-1000.csv'] as $reaction=>$filename) {
+    $query=mp_feedback_query(['fb_reaction'=>$reaction,'fb_model'=>'../report"; filename=elsewhere.csv']);
+    t('only the reaction selects the export name '.$filename,mp_feedback_export_filename($query)===$filename);
+}
 foreach (['=HYPERLINK("https://invalid.example")',' +SUM(1,2)','-1+2','@SUM(1,2)',"\t=1+2","\r=1+2","\n=1+2","\u{00A0}=1+2","\u{FEFF}=1+2"] as $formula) {
     t('feedback CSV neutralizes formula input '.json_encode($formula),str_starts_with(mp_feedback_csv_cell($formula),"'"));
 }
@@ -102,6 +119,13 @@ try {
     mp_feedback_read($feedbackActor,mp_feedback_query(['fb_model'=>'another-model']),false,$feedbackTransport); $refused=false;
 } catch (MpFeedbackException) { $refused=true; }
 t('feedback cannot display rows outside the requested filters',$refused);
+$helpfulReply=array_replace($feedbackReply,['items'=>[array_replace($feedbackItem,['reaction'=>'up'])]]);
+try {
+    mp_feedback_read($feedbackActor,mp_feedback_query(['fb_reaction'=>'down']),false,
+        static fn()=>['status'=>200,'body'=>json_encode($helpfulReply,JSON_THROW_ON_ERROR)]);
+    $refused=false;
+} catch (MpFeedbackException $error) { $refused=$error->reason==='feedback_unavailable'; }
+t('a not-helpful read rejects a helpful row from the source',$refused);
 mp_feedback_check_customers($feedbackData,[$feedbackItem['customer_id']]);
 try { mp_feedback_check_customers($feedbackData,['22222222-2222-4222-8222-222222222222']); $refused=false; }
 catch (MpFeedbackException) { $refused=true; }
@@ -132,6 +156,34 @@ ob_start();mp_feedback_render($feedbackDefault,$feedbackData);$feedbackHtml=(str
 t('feedback renders useful safe context with truthful unknown model and unavailable text',str_contains($feedbackHtml,'recorded outcome complete') && str_contains($feedbackHtml,'no existing conversation access') && str_contains($feedbackHtml,'Build: Unknown') && str_contains($feedbackHtml,'4 MiB'));
 ob_start();mp_feedback_render($feedbackDefault,array_replace($feedbackData,['has_more'=>true]));$feedbackHtml=(string)ob_get_clean();
 t('feedback renderer offers filtered next-page navigation',str_contains($feedbackHtml,'fb_page=2') && str_contains($feedbackHtml,'Next page'));
+
+foreach ([
+    ['before loading','',null,null],
+    ['after a failed read','up',null,'Feedback is temporarily unavailable.'],
+    ['with no matches','none',['items'=>[],'has_more'=>false],null],
+    ['with matches','down',$feedbackData,null],
+] as [$state,$reaction,$data,$error]) {
+    $query=mp_feedback_query(['fb_reaction'=>$reaction]);
+    ob_start();mp_feedback_render($query,$data,$error);$feedbackHtml=(string)ob_get_clean();
+    $doc=new DOMDocument();
+    $doc->loadHTML($feedbackHtml,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING);
+    $links=[];
+    foreach ($doc->getElementsByTagName('a') as $link) $links[trim($link->textContent)]=$link;
+    foreach ([''=>'All reactions','down'=>'Not helpful','up'=>'Helpful'] as $choice=>$label) {
+        $link=$links[$label]??null;
+        t($label.' links to page one and marks the current reaction '.$state,$link!==null
+            && $link->getAttribute('href')===mp_feedback_quick_link($query,$choice)
+            && $link->getAttribute('aria-current')===($reaction===$choice?'true':''));
+    }
+    if (empty($data['items'])) {
+        t('feedback offers no export '.$state,!str_contains($feedbackHtml,'westy_feedback_export.php'));
+    } else {
+        $exportLink=$links['Export up to 1,000 not-helpful matches']??null;
+        t('the not-helpful export label and link match the active filter',
+            $exportLink!==null && $exportLink->getAttribute('href')===mp_feedback_link($query,1,true)
+            && str_contains($exportLink->getAttribute('href'),'fb_reaction=down'));
+    }
+}
 
 $feedbackScopeOutput=[]; $feedbackScopeStatus=0;
 exec(escapeshellarg(PHP_BINARY).' '.escapeshellarg(__DIR__.'/westy_feedback_scope_test.php'),$feedbackScopeOutput,$feedbackScopeStatus);

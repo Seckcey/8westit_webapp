@@ -73,11 +73,22 @@ function ai_tenant_runner_config(): ?array
     return is_array($runner) ? $runner : null;
 }
 
+/** Every Milepost completion asks the selected route for a structured reply. */
+function ai_tenant_answers(array $context): bool
+{
+    if (($context['status'] ?? '') !== 'active') return false;
+    try {
+        return in_array('structured', westy_tenant_ai_route($context)['capabilities'], true);
+    } catch (Throwable) {
+        return false;
+    }
+}
+
 /** An active selection this host can dispatch. A subscription runs only through the runner configured here;
  * without one it needs setup, and nothing falls back to another provider or a house key. */
 function ai_tenant_dispatch_ready(array $context): bool
 {
-    if (($context['status'] ?? '') !== 'active') return false;
+    if (!ai_tenant_answers($context)) return false;
     return westy_tenant_ai_auth($context) !== 'subscription' || westy_tenant_ai_runner_config(ai_tenant_runner_config());
 }
 
@@ -583,6 +594,10 @@ function ai_provider_complete(string $system, string $user, array $schema, ?arra
         // API key or subscription is part of the selection. A version 1 answer is always an API key.
         $auth = westy_tenant_ai_auth($context);
         if ($auth !== ($sel['_tenant_ai_auth'] ?? 'api_key')) return ['ok'=>false,'error'=>'The AI selection changed. Start a new request.','rejected_before_inference'=>true];
+        if (!ai_tenant_answers($context)) {
+            return ['ok'=>false,'reason'=>'model_unsupported','rejected_before_inference'=>true,
+                'error'=>'Your MSP’s AI connection needs setup. The selected model does not support structured replies.'];
+        }
         $result = westy_tenant_ai_complete($context,$system,
             [['role'=>'user','content'=>[['type'=>'text','text'=>$user]]]],
             ['schema'=>$schema,'max_output_tokens'=>ai_tenant_output_tokens($context['model_info']??null),
@@ -603,8 +618,11 @@ function ai_provider_complete(string $system, string $user, array $schema, ?arra
             // No subscription runner is configured on this host (or the reference is unusable). Nothing was sent.
             $result = ['ok'=>false,'reason'=>'needs_setup','error'=>'Your MSP’s AI connection needs setup or changed. Your other tools still work.']+$receipt;
         } else {
+            $error = ($result['reason']??null) === 'model_unavailable'
+                ? 'The selected model is no longer available from the provider. An administrator can choose another model in 8 West ID AI settings.'
+                : 'Your selected AI provider could not complete this request.';
             $result = is_array($data) ? ['ok'=>true,'data'=>$data]+$receipt
-                : ['ok'=>false,'error'=>'Your selected AI provider could not complete this request.']+$receipt;
+                : ['ok'=>false,'error'=>$error]+$receipt;
         }
     } else {
         $result = ai_legacy_complete($system,$user,$schema,$sel);
