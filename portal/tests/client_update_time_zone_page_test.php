@@ -90,7 +90,7 @@ register_shutdown_function(static function () use ($root): void {
 });
 copy(__DIR__.'/../public/client_autonomy.php', $root.'/public/client_autonomy.php');
 foreach (['client_autonomy','client_dashboard','patch_schedule','patch'] as $lib) copy(__DIR__.'/../lib/'.$lib.'.php', $root.'/lib/'.$lib.'.php');
-foreach (['render','help_page','westy_autonomy','bootstrap','tenancy','policy','winget','capabilities','patch_health_gate'] as $lib) {
+foreach (['render','help_page','westy_autonomy','bootstrap','tenancy','policy','winget','capabilities','patch_health_gate','patch_hold','patch_restart_gate'] as $lib) {
     file_put_contents($root.'/lib/'.$lib.'.php', '<?php');
 }
 $run = static function (string $query, string $role='admin', string $saved='America/New_York', string $method='GET', string $autonomy='installed') use ($root): array {

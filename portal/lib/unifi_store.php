@@ -20,7 +20,7 @@ function unifi_owner(PDO $pdo, int $clientId, bool $lock = false): void
 {
     $s = tenant_query($pdo, 'SELECT c.id FROM clients c JOIN tenants t ON t.id=c.tenant_id
         WHERE c.tenant_id=? AND c.id=? AND t.status=?' . ($lock ? ' FOR UPDATE' : ''), [tenant_require(), $clientId, 'active']);
-    if (!$s->fetch()) throw new DomainException('This customer is unavailable.');
+    if (!$s->fetch()) throw new DomainException('This client is unavailable.');
 }
 
 /** Browser projection explicitly excludes the encrypted credential. */
@@ -100,7 +100,7 @@ function unifi_enable(PDO $pdo, int $clientId, int $id, string $site, ?int $loca
         $sites = json_decode($row['available_sites_json'], true, 8, JSON_THROW_ON_ERROR);
         if (!unifi_uuid($site) || !in_array($site, array_column($sites, 'id'), true)) throw new DomainException('Choose one of the verified UniFi sites.');
         if ($localSite !== null && !in_array($localSite, array_map('intval', array_column(unifi_local_sites($pdo, $clientId), 'id')), true)) {
-            throw new DomainException('Choose a location belonging to this customer.');
+            throw new DomainException('Choose a location belonging to this client.');
         }
         // A site reassignment discards the old snapshot. Revision fencing rejects a concurrent old read.
         $changed = $row['unifi_site_id'] !== $site;

@@ -74,8 +74,8 @@ test('manual and automated dispatch enforce master switches and install capabili
 
 test('only app upgrades wait for a window on an online, pending target', () => {
   const pending = CRON.slice(CRON.indexOf("if ($state === 'pending')"), CRON.indexOf("if ($state === 'installing')"));
-  assert.match(pending, /if \(!rollout_online\(\$pdo, \$aid, \$nowTs\)\) return;/);
-  const appWindow = /if \(\$apps && !rollout_in_window\(\$pdo, \$ro, \$aid, \$nowTs\)\) \{\s*if \(!\$kbs\) return;\s*\$apps = \[\];\s*\}/;
+  assert.match(pending, /if \(!rollout_online\(\$pdo, \$aid, \$nowTs\)\) \{\s*\$hold = patch_hold_make\('offline'\);\s*return;\s*\}/);
+  const appWindow = /if \(\$apps && !rollout_in_window\(\$pdo, \$ro, \$aid, \$nowTs\)\) \{\s*if \(!\$kbs\) \{\s*\$hold = patch_hold_make\('apps_window'\);\s*return;\s*\}\s*\$apps = \[\];\s*\}/;
   assert.match(pending, appWindow, 'apps alone must wait, while a mixed target can send just its KBs');
   assert.doesNotMatch(pending.replace(appWindow, ''), /\b(?:\w*window\w*|maintenance_active_for_agent|mw_is_active_now)\s*\(/i,
     'a second window check must not block the Windows update job');
@@ -124,8 +124,12 @@ test('only a person-started rollout can select the server stage', () => {
 test('client update holds precede new installs and restarts on the target computer', () => {
   const target = CRON.slice(CRON.indexOf('function patch_target_step('), CRON.indexOf('function rollout_install_failed('));
   const pending = target.slice(target.indexOf("if ($state === 'pending')"), target.indexOf("if ($state === 'installing')"));
-  assert.match(pending, /if \(\$clientBlocked\(\(int\)\$t\['client_id'\]\)\) return;[\s\S]*mp_job_insert\(/);
-  assert.match(target, /if \(\$needBoot && \(int\)\$t\['reboot_job_id'\] === 0\) \{\s*[^]*?if \(\$clientBlocked\(\(int\)\$t\['client_id'\]\)\) return;[\s\S]*patch_restart_mint\(/);
+  assert.match(pending.slice(0, pending.indexOf('mp_job_insert(')), /if \(\(\$hold = \$clientBlocked\(\(int\)\$t\['client_id'\]\)\) !== null\) return;/);
+  assert.match(target.slice(0, target.indexOf('patch_restart_mint(')), /if \(\$needBoot && \(int\)\$t\['reboot_job_id'\] === 0\) \{\s*(?:\/\/[^\n]*\n\s*)?if \(\(\$hold = \$clientBlocked\(\(int\)\$t\['client_id'\]\)\) !== null\) return;/);
+  assert.ok(pending.includes('mp_job_insert(') && target.includes('patch_restart_mint('));
+  assert.doesNotMatch(target, /if \(\$clientBlocked\(/);
+  const tick = CRON.slice(CRON.indexOf('function patch_rollout_tick('), CRON.indexOf('function patch_target_step('));
+  assert.match(tick, /\$blocks = \[\];\s*\$clientBlocked = static function \(int \$clientId\) use \(\$pdo, \$nowTs, &\$blocks\): \?array \{\s*if \(!array_key_exists\(\$clientId, \$blocks\)\) \$blocks\[\$clientId\] = patch_client_block\(\$pdo, \$clientId, \$nowTs\);\s*return \$blocks\[\$clientId\];\s*\};/);
 });
 
 test('each new scheduled run replaces only its own running predecessors and keeps workstation rings', () => {
