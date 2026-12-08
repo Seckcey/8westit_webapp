@@ -39,8 +39,9 @@ $page=static function(int $uid,array $post=[]) use($root): string {
     if (proc_close($child)!==0 || trim($error)!=='') throw new RuntimeException('Autonomy page failed: '.$error);
     return $html;
 };
-$post=['catalog_key'=>$key,'revision'=>'0','reason'=>'A real form decision','csrf'=>'synthetic-s1-csrf'];
 $html=$page(71);
+$expect(preg_match('/name="revision" value="([0-9]+)"/',$html,$revision)===1,'the form includes the current client policy revision');
+$post=['catalog_key'=>$key,'revision'=>$revision[1]??'','reason'=>'A real form decision','csrf'=>'synthetic-s1-csrf'];
 $expect(str_contains($html,'Fixes that may run by themselves') && str_contains($html,'Not allowed')
     && str_contains($html,'value="recipe_stop"') && !str_contains($html,'value="recipe_allow"')
     && str_contains($html,'Runs of this fix that are waiting to start will be cancelled, including one you started yourself.'),
@@ -50,6 +51,7 @@ $expect(str_contains($page(71,['action'=>'recipe_allow']+$post),'Only a current 
 $expect(str_contains($page(1),'value="recipe_allow"'),'administrator has the allow control');
 $page(1,['action'=>'recipe_allow']+$post);
 $expect(westy_recipe_allowed($p,1,$key) && str_contains($page(71),'Allowed by Test &lt;Signer&gt; on '),'admin POST shows the escaped decision signer and date');
+$expect((int)westy_client_policy_row($p,1)['row']['revision']>(int)$post['revision'],'the original Stop form is stale after Allow');
 $page(71,['action'=>'recipe_stop','reason'=>'']+$post);
 $expect(westy_client_policy_row($p,1)['row']['reason']==='Stopped by signed-in staff','empty Stop reason records the staff decision');
 $expect(!westy_recipe_allowed($p,1,$key) && str_contains($page(71),'Not allowed'),'technician Stop POST works with a stale revision');

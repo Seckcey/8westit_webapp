@@ -4,6 +4,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 define('WESTY_QUEUE_TEST_BOOTSTRAP', true);
 define('WESTY_S4_TEST_BOOTSTRAP', true);
+$repairFixtureTenantSlug='8west';
 require __DIR__.'/repair_execution_mysql_test.php';
 require_once $root.'/lib/client_autonomy.php';
 require_once $root.'/lib/westy_recipe_allow.php';
@@ -23,6 +24,7 @@ $expect = static function (bool $ok, string $label) use (&$failures): void {
     echo ($ok ? 'PASS ' : 'FAIL ').$label."\n";
     if (!$ok) $failures++;
 };
+$expect(tenant_mode($p)==='pool','runtime accepts the recipe fixture registry in pool mode');
 /** Observe the competing connection waiting on a row held by the real Stop transaction. */
 function recipe_waits_on(PDO $observer,int $waiter,int $owner,string $schema,string $table): bool
 {

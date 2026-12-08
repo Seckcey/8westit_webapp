@@ -108,12 +108,14 @@ $repair=str_replace('westy_repair_window_open()',defined('WESTY_S4_TEST_BOOTSTRA
     ?'westy_repair_window_open((int)($GLOBALS["s4_restart_clock"]??1789614000))':'westy_repair_window_open(1789614000)',$repair);
 file_put_contents($root.'/lib/westy_repair.php',$repair);
 $customer='11111111-1111-4111-8111-111111111111';
+// Historical fixtures use a non-house slug to exercise the state without house-only migration seeds.
+$repairFixtureTenantSlug ??= 'test';
 $config=['db'=>['host'=>$host,'port'=>(int)(getenv('MILEPOST_TEST_DB_PORT')?:3306),'name'=>$schema,
     'user'=>getenv('MILEPOST_TEST_DB_USER'),'pass'=>getenv('MILEPOST_TEST_DB_PASS')?:'','charset'=>'utf8mb4'],
     'tenancy'=>['mode'=>'pool'],'repair_execution'=>['enabled'=>true],'westy_repairs'=>['enabled'=>true],
     'automation'=>['enabled'=>true,'scheduled_enabled'=>true],'ai'=>['enabled'=>true,'provider'=>'stub','allow_stub'=>true],
-    'westy_workflow'=>['enabled'=>true,'tenant_slugs'=>['test'],'customer_ids'=>[$customer],'agent_ids'=>[1],
-        'escalation_assignees'=>['test'=>1],'auto_start'=>[['enabled'=>true,'tenant_id'=>1,'sponsor_user_id'=>1,'rule_keys'=>['svc_running:Spooler']]]]];
+    'westy_workflow'=>['enabled'=>true,'tenant_slugs'=>[$repairFixtureTenantSlug],'customer_ids'=>[$customer],'agent_ids'=>[1],
+        'escalation_assignees'=>[$repairFixtureTenantSlug=>1],'auto_start'=>[['enabled'=>true,'tenant_id'=>1,'sponsor_user_id'=>1,'rule_keys'=>['svc_running:Spooler']]]]];
 if(defined('WESTY_REAL_TENANT_AI_TEST'))$config['tenant_ai']=['enabled'=>true,'service_secret'=>str_repeat('a',64)];
 file_put_contents($root.'/config/config.php',"<?php\nreturn ".var_export($config,true).';');
 $options=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false];
@@ -173,7 +175,7 @@ mp_test_execute_sql_file($p,mp_test_migration('2026-11-16_cron_heartbeats.sql'))
 mp_test_execute_sql_file($p,mp_test_migration('2026-09-17_repair_execution.sql'));
 if ((int)$p->query('SELECT (SELECT COUNT(*) FROM repair_executions)+(SELECT COUNT(*) FROM repair_observations)+(SELECT COUNT(*) FROM westy_repair_attempts)')->fetchColumn()!==0) throw new RuntimeException('Repair tables must start empty');
 echo "PASS repair execution migration creates empty repair tables\n";
-$p->exec("INSERT INTO tenants VALUES (1,'active','test'),(2,'active','other')");
+$p->prepare("INSERT INTO tenants (id,status,slug) VALUES (1,'active',?),(2,'active','other')")->execute([$repairFixtureTenantSlug]);
 $p->exec("INSERT INTO users VALUES (1,1,1,'admin','auto')");
 $p->prepare('INSERT INTO clients VALUES (1,1,?)')->execute([$customer]);
 $p->exec("INSERT INTO agents (id,tenant_id,client_id,os_name,capabilities_json,agent_version,last_seen_at,presence) VALUES (1,1,1,'Windows 11','[\"powershell_jobs\"]','1.24.0',UTC_TIMESTAMP(),'online'),(2,2,NULL,'Windows 11','[\"powershell_jobs\"]','1.24.0',UTC_TIMESTAMP(),'online')");
@@ -188,7 +190,7 @@ $p->exec("INSERT INTO policies VALUES (1,1,'{\"thresholds\":{\"svc_running:Spool
 $p->exec("INSERT INTO policy_assignments VALUES (1,1,1,'device',1,100,1)");
 $wf='22222222-2222-4222-8222-222222222222';
 $p->prepare("INSERT INTO westy_diag_sessions (id,tenant_id,user_id,agent_id,status,workflow_key) VALUES (1,1,1,1,'active',?)")->execute([$wf]);
-$p->prepare("INSERT INTO westy_alert_workflows (id,tenant_id,alert_id,agent_id,session_id,tenant_slug,customer_id,remote_state,ticket_id) VALUES (?,1,1,1,1,'test',?,'working',10)")->execute([$wf,$customer]);
+$p->prepare("INSERT INTO westy_alert_workflows (id,tenant_id,alert_id,agent_id,session_id,tenant_slug,customer_id,remote_state,ticket_id) VALUES (?,1,1,1,1,?,?,'working',10)")->execute([$wf,$repairFixtureTenantSlug,$customer]);
 $remote='working';
 function repair_test_receiver(string $body): array {
     global $remote; $q=json_decode($body,true);

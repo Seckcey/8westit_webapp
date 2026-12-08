@@ -71,8 +71,11 @@ if (in_array($mode,['manual','probes','legacy-probes'],true)) {
         $expect(ai_staff_scope($db,ai_staff_member($db,'l1_tech'),fn()=>$denied(fn()=>$mint($marker))),
             'an AI scope cannot mint using a person marker');
         $expect($count()===0, 'all bad markers left the queue empty');
-        mp_job_dispatch_rt($db,4,71,'powershell',$body,['person_act'=>$marker,'execution'=>['kind'=>'operator','subject_id'=>71]],fn()=>false);
-        $expect($count()===1 && !westy_recipe_allowed($db,1,$key),'marked queue_job mints exactly once without an allow');
+        $queued=mp_job_dispatch_rt($db,4,71,'powershell',$body,['person_act'=>$marker,'execution'=>['kind'=>'operator','subject_id'=>71]],fn()=>false);
+        $expect($queued['path']==='poll' && $queued['job_id']>0 && $count()===1 && !westy_recipe_allowed($db,1,$key),
+            'marked queue_job mints exactly one polling job without an allow');
+        $expect(mp_agent_tenant_lineage($db,4)===1 && mp_agent_tenant_lineage($db,2)===2,
+            'pool dispatch resolves each device owner while tenant 1 is bound');
         $GLOBALS['s1_fixture_user']=['id'=>1,'tenant_id'=>1,'role'=>'admin'];
         $expect(script_run_on_agent(1,4,1)>0 && $count()===2 && !westy_recipe_allowed($db,1,$key),
             'manual library run mints exactly once without an allow');
@@ -148,12 +151,34 @@ if (in_array($mode,['sessionless','mixed','lone','copies'],true)) {
     }
     if ($mode==='copies') {
         $p->exec('DELETE FROM automation_v2_policies WHERE automation_id=1');
-        foreach (['other_script',''] as $otherKey) {
-            $p->prepare('UPDATE scripts SET catalog_key=? WHERE id=1')->execute([$otherKey]);
-            approve('script',1); approve('automation',1);
-            $expect(($dispatch()['reason']??'')==='recipe_not_allowed' && $history()===$before,
-                'personally approved tenant copy cannot authorize unattended execution under another or empty key');
+        $assertCopy=static function(string $source) use($dispatch,$history,$before,$expect,$body): void {
+            approve('script',1);
+            approve('automation',1);
+            $approval=automation_approval_guarded('automation',1,
+                static fn(array $ctx): array=>['ok'=>$ctx['script']['body']===$body],true);
+            $expect(($approval['reason']??'')==='approved' && !isset($approval['standing_approval']),
+                "$source copy has personal approval for the script and automation");
+            $result=$dispatch();
+            $reason=$result['reason']??'missing reason';
+            $expect(empty($result['ok']) && $reason==='recipe_not_allowed' && $history()===$before,
+                "$source copy cannot authorize unattended cleanup (dispatch returned $reason)");
+        };
+        // Cover the original unknown alias and an edited import of another real catalog entry.
+        $setImport=$p->prepare('UPDATE scripts SET catalog_key=?,catalog_revision=? WHERE tenant_id=? AND id=?');
+        foreach (['other_script'=>$entry,'fix_restart_spooler'=>$entries['fix_restart_spooler']] as $otherKey=>$origin) {
+            $setImport->execute([$otherKey,mp_catalog_revision($origin),1,1]);
+            $assertCopy($otherKey);
         }
+
+        $p->prepare('UPDATE scripts SET catalog_key=? WHERE tenant_id=? AND id=?')->execute(['',1,1]);
+        $malformed=$dispatch();
+        $expect(($malformed['reason']??'')==='malformed' && ($malformed['script_state']??'')===MP_APPROVAL_MALFORMED
+            && $history()===$before,
+            'empty-string key with import metadata is refused by approval');
+
+        // Tenant-authored scripts have no catalog provenance.
+        $p->exec('UPDATE scripts SET catalog_key=NULL,catalog_revision=NULL,catalog_imported_at=NULL WHERE tenant_id=1 AND id=1');
+        $assertCopy('Unkeyed tenant');
         return;
     }
     $lf=str_replace(["\r\n","\r"],"\n",$body);
@@ -223,8 +248,11 @@ PHP);
 
 repair_test_queue_policy($p,$customer);
 $queue=repair_test_selected_queue($p,$customer,1,$rule,'Synthetic disk pressure');
-$p->exec("INSERT INTO client_autonomy_policies(tenant_id,client_id,level_c0,level_c1,level_c2_updates,level_c2,level_c3,level_c4,revision,reason,updated_at)
-    VALUES(1,1,'auto','auto','propose','propose','propose','propose',1,'Client permits reviewed low-risk fixes',UTC_TIMESTAMP())");
+$policy=$p->prepare("UPDATE client_autonomy_policies SET level_c0='auto',level_c1='auto',level_c2_updates='propose',
+    level_c2='propose',level_c3='propose',level_c4='propose',reason='Client permits reviewed low-risk fixes'
+    WHERE tenant_id=? AND client_id=?");
+$policy->execute([1,1]);
+$expect($policy->rowCount()===1,'the session policy uses the house client row seeded by the migration');
 $session=westy_diag_session_get($p,1,1);
 $recipe=westy_repair_recipe($rule);
 $before=$history();
