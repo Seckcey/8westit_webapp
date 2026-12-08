@@ -129,6 +129,7 @@ jobs:
           php portal/tests/work_queue_page_test.php
           php portal/tests/bitdefender_provisioning_test.php
           php portal/tests/bitdefender_auto_provision_test.php
+          php portal/tests/bitdefender_edr_choice_test.php
           php portal/tests/bitdefender_customer_deployment_test.php
           php portal/tests/customer_benefit_protection_test.php
           php portal/tests/customer_protection_replacements_test.php
@@ -418,6 +419,7 @@ jobs:
           php portal/tests/bitdefender_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_customer_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_provision_requests_migration_mysql_test.php
+          php portal/tests/bitdefender_client_protection_migration_mysql_test.php
           php portal/tests/self_healing_v2_migration_mysql_test.php
           php portal/tests/central_devices_migration_mysql_test.php
           php portal/tests/self_healing_v2_runtime_mysql_test.php

@@ -115,6 +115,12 @@ panel_check(str_contains($html, 'href="bitdefender.php?tab=computers&amp;client_
     && $noControls($html), 'a customer installation links to the right computer in Protection');
 
 $html = $render([]);
+$currentPanel = $render(['customer' => ['client_id' => 23], 'current_package_name' => $packageName]);
+panel_check(str_contains($currentPanel, 'Current package for this client') && str_contains($currentPanel, e($packageName))
+    && !str_contains($currentPanel, $packageName) && !str_contains($currentPanel, 'name="package_ref"'), 'agent panel identifies the current client package beside its review link');
+foreach ([$render(['package_preparing' => true]), $renderInstallation(['package_preparing' => true])] as $pending) {
+    panel_check(str_contains($pending, 'A new package is being prepared. Until it is ready, the earlier package is still offered.'), 'both install views explain a pending choice');
+}
 panel_check(str_contains($html, $formTarget) && str_contains($html, $token)
     && str_contains($html, 'name="action" value="bitdefender_deploy"'), 'install posts to the computer with its CSRF token');
 panel_check(str_contains($html, 'value="pkg_first"') && str_contains($html, 'value="pkg_second"')
