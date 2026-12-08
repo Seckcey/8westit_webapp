@@ -188,6 +188,7 @@
   .upd-t-plans td:nth-child(3){--fs-label:"Stage"}
   .upd-t-plans td:nth-child(4){--fs-label:"Status"}
   .upd-t-plans td:nth-child(5){--fs-label:"Progress"}
+  .upd-t-plans .upd-waiting-table td[data-label]::before{content:attr(data-label);white-space:normal}
   .upd-t-sched td:nth-child(2){--fs-label:"Applies to"}
   .upd-t-sched td:nth-child(3){--fs-label:"Schedule"}
   .upd-t-sched td:nth-child(4){--fs-label:"Last run"}

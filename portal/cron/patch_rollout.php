@@ -183,15 +183,27 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
         WHERE r.tenant_id=? AND r.id=? AND (t.ring=? OR (? AND t.state IN ('pending','installing','installed')))
         FOR UPDATE OF t", [tenant_require(), $roId, $ring, (int)$recurring]);
     $blocks = [];
-    $clientBlocked = static function (int $clientId) use ($pdo, $nowTs, &$blocks): bool {
-        return $blocks[$clientId] ??= patch_client_block_reason($pdo, $clientId, $nowTs) !== null;
+    $clientBlocked = static function (int $clientId) use ($pdo, $nowTs, &$blocks): ?array {
+        if (!array_key_exists($clientId, $blocks)) $blocks[$clientId] = patch_client_block($pdo, $clientId, $nowTs);
+        return $blocks[$clientId];
     };
+    try { $latest = patch_rollout_hold_latest($pdo, $roId); }
+    catch (Throwable $e) {
+        patch_rollout_hold_error($pdo, $e);
+        $latest = null; // Unknown history cannot establish a new episode or a release.
+    }
     foreach ($ts->fetchAll() as $t) {
-        try { patch_target_step($pdo, $ro, $t, $nowTs, $failedInstallAgents, $clientBlocked); }
-        catch (Throwable $e) {
+        try {
+            patch_target_step($pdo, $ro, $t, $nowTs, $failedInstallAgents, $clientBlocked, $hold);
+        } catch (PatchHoldObservationUnavailable $e) {
+            patch_rollout_hold_error($pdo, $e->getPrevious() ?? $e);
+            continue;
+        } catch (Throwable $e) {
             if (!$pdo->inTransaction() || ($e instanceof PDOException && patch_restart_serialization_failure($e))) throw $e;
             if ($tenantFailures < 9999) $tenantFailures++;
+            continue;
         }
+        if ($latest !== null) patch_rollout_hold_observe($pdo, $ro, $t, $latest[(int)$t['agent_id']] ?? null, $hold, $now);
     }
 
     // 3) Check failures in each enrolled ring and across the run before advancing the baked ring.
@@ -259,28 +271,40 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     }
 }
 
-function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$failedInstallAgents, callable $clientBlocked): void
+function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$failedInstallAgents, callable $clientBlocked,
+                           ?array &$hold = null): void
 {
+    $hold = null;
     $aid   = (int)$t['agent_id'];
     $tid   = (int)$t['id'];
     $state = (string)$t['state'];
 
     if ($state === 'pending') {
         // A client hold leaves the computer pending before either install track can start.
-        if ($clientBlocked((int)$t['client_id'])) return;
-        if (!rollout_online($pdo, $aid, $nowTs)) return;
+        if (($hold = $clientBlocked((int)$t['client_id'])) !== null) return;
+        if (!rollout_online($pdo, $aid, $nowTs)) {
+            $hold = patch_hold_make('offline');
+            return;
+        }
         // Wait for an open install without blocking the worker that claims or finishes it.
         $open = $pdo->prepare("SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND a.id=?
             AND j.job_type IN ('patch_install','winget_install') AND j.status IN ('queued','running') LIMIT 1");
         $open->execute([tenant_require(), $aid]);
-        if ($open->fetchColumn() !== false) return;
+        if ($open->fetchColumn() !== false) {
+            $hold = patch_hold_make('install_open');
+            return;
+        }
         // Standard schedules install only the approved security and critical Windows updates.
         $appsKnown = true;
         $kbs  = array_slice(patch_auto_approve_kbs($aid, $ro['is_default'], $windowsKnown), 0, 100);
         $apps = $ro['is_default'] ? [] : array_slice(winget_auto_upgrade_ids($aid, $appsKnown), 0, 100);
         // A held computer can finish without a job when every applicable scan confirms no work.
         if ($kbs || $apps || !$windowsKnown || !$appsKnown) {
-            if (repair_execution_expired_hold($pdo, $aid, null, null, false) !== null) return;
+            $expired = repair_execution_expired_hold($pdo, $aid, null, null, false);
+            if ($expired !== null) {
+                $hold = ['reason'=>'earlier_command', 'until'=>$expired['releases_at']];
+                return;
+            }
         }
         if (!$kbs && !$apps) {   // nothing auto-approvable pending → this device is already compliant
             $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=? AND state='pending'")->execute([$tid]);
@@ -288,7 +312,10 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         }
         // A vendor app installer can restart Windows. Outside a window, a mixed target leaves apps for the next plan.
         if ($apps && !rollout_in_window($pdo, $ro, $aid, $nowTs)) {
-            if (!$kbs) return;
+            if (!$kbs) {
+                $hold = patch_hold_make('apps_window');
+                return;
+            }
             $apps = [];
         }
         if ($kbs && !patch_agent_supports_action($pdo, $aid, 'action_patch_install')) {
@@ -356,6 +383,8 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
             if (!$fresh) {
                 if ($wu !== null && $wu['done'] !== null && ($nowTs - $wu['done']) >= PATCH_ROLLOUT_SCAN_TIMEOUT) {
                     rollout_install_failed($pdo, $t, 'no post-install scan received', $failedInstallAgents);
+                } else {
+                    $hold = patch_hold_make('scan_wait', isset($wu['done']) ? $wu['done'] + PATCH_ROLLOUT_SCAN_TIMEOUT : null);
                 }
                 return;   // keep waiting (bounded by the 6h-after-completion check above)
             }
@@ -373,6 +402,8 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
             if (!$fresh) {
                 if ($app !== null && $app['done'] !== null && ($nowTs - $app['done']) >= PATCH_ROLLOUT_SCAN_TIMEOUT) {
                     rollout_install_failed($pdo, $t, 'no post-install scan received', $failedInstallAgents);
+                } else {
+                    $hold = patch_hold_make('scan_wait', isset($app['done']) ? $app['done'] + PATCH_ROLLOUT_SCAN_TIMEOUT : null);
                 }
                 return;
             }
@@ -391,8 +422,11 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         $needBoot = $status && (int)$status['reboot_pending'] === 1 && in_array($policy, ['if_required', 'force'], true);
         if ($needBoot && (int)$t['reboot_job_id'] === 0) {
             // A hold prevents a new restart while results of a restart already sent still get collected.
-            if ($clientBlocked((int)$t['client_id'])) return;
-            if (!rollout_online($pdo, $aid, $nowTs)) return;
+            if (($hold = $clientBlocked((int)$t['client_id'])) !== null) return;
+            if (!rollout_online($pdo, $aid, $nowTs)) {
+                $hold = patch_hold_make('offline');
+                return;
+            }
             $installDone = max((int)($wu['done'] ?? 0), (int)($app['done'] ?? 0));
             if ($installDone > 0) {
                 $boot = patch_restart_boot_state($pdo, $aid, $installDone, $nowTs);
@@ -400,9 +434,22 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
                     rollout_rescan_after_restart($pdo, $t, $boot['boot_ts'], $nowTs);
                     return;
                 }
-                if (patch_restart_wait_for_sample($boot, $installDone, $nowTs)) return;
+                if (patch_restart_wait_for_sample($boot, $installDone, $nowTs)) {
+                    $hold = patch_hold_make('restart_boot_check', min($installDone, $boot['sample_ts']) + PATCH_RESTART_SAMPLE_WAIT);
+                    return;
+                }
             }
             patch_restart_mint($pdo, (int)$ro['id'], $tid, $aid, $policy, $installDone, $graceMin, $prompt, $nowTs);
+            // The mint also returns normally when it links a job or fails the target.
+            try { $updated = patch_rollout_hold_target($pdo, (int)$ro['id'], $t); }
+            catch (Throwable $e) {
+                throw new PatchHoldObservationUnavailable('Could not observe the restart decision', 0, $e);
+            }
+            if ($updated !== null && $updated['state'] === 'installed' && (int)$updated['reboot_job_id'] === 0) {
+                $earliest = $installDone + $graceMin * 60;
+                $hold = $installDone > 0 && $nowTs < $earliest
+                    ? patch_hold_make('restart_grace', $earliest) : patch_hold_make('restart_window');
+            }
             return;
         }
         if ($needBoot && (int)$t['reboot_job_id'] !== 0) {

@@ -14,6 +14,8 @@ require_once __DIR__ . '/winget.php';   // winget_status() for the rollout's win
 require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/patch_schedule.php';
 require_once __DIR__ . '/patch_health_gate.php';
+require_once __DIR__ . '/patch_hold.php';
+require_once __DIR__ . '/patch_restart_gate.php';
 
 function patch_enabled(): bool
 {
@@ -344,11 +346,19 @@ function patch_ring_for(string $policyRing, bool $explicit, bool $isServer): str
     return $policyRing;
 }
 
-function patch_client_block_reason(PDO $pdo, int $clientId, int $nowTs): ?string
+function patch_client_block(PDO $pdo, int $clientId, int $nowTs): ?array
 {
     require_once __DIR__.'/client_autonomy.php';
     $policy = westy_client_policy_row($pdo, $clientId ?: null, false);
-    return $policy['row'] === null ? null : client_updates_blocked($policy['row'], $nowTs);
+    $row = $policy['row'];
+    $reason = $row === null ? null : client_updates_blocked($row, $nowTs);
+    if ($reason === null) return null;
+    return ['reason'=>$reason, 'until'=>$reason === 'updates_paused' ? ($row['updates_paused_until'] ?? null) : null];
+}
+
+function patch_client_block_reason(PDO $pdo, int $clientId, int $nowTs): ?string
+{
+    return patch_client_block($pdo, $clientId, $nowTs)['reason'] ?? null;
 }
 
 /**
@@ -575,6 +585,70 @@ function patch_rollout_health_view(PDO $pdo, array $rollout, int $nowTs): array
     catch (Throwable $e) {
         return ['state' => 'unavailable', 'held' => false, 'started_at' => null, 'age_seconds' => null, 'reason' => '', 'action' => 'Hold history is unavailable. Check the rollout service and audit storage.', 'history' => []];
     }
+}
+
+/** Newest valid observation per computer, including resumes. audit_log requires its own tenant predicate. */
+function patch_rollout_hold_latest(PDO $pdo, int $rolloutId): array
+{
+    $tenantId = tenant_require();
+    $st = tenant_query($pdo, 'SELECT l.agent_id, l.detail FROM patch_rollouts r
+        JOIN patch_rollout_targets t ON t.rollout_id=r.id
+        JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+        JOIN audit_log l ON l.agent_id=t.agent_id AND l.created_at>=r.created_at
+        WHERE r.tenant_id=? AND r.id=? AND l.tenant_id=? AND l.action=? AND l.detail LIKE ? ORDER BY l.id DESC',
+        [$tenantId, $rolloutId, $tenantId, PATCH_HOLD_ACTION, "rollout#$rolloutId %"]);
+    $latest = [];
+    foreach ($st as $row) {
+        $id = (int)$row['agent_id'];
+        if (isset($latest[$id])) continue;
+        $event = patch_hold_event_decode($rolloutId, (string)$row['detail']);
+        if ($event !== null) $latest[$id] = $event;
+    }
+    return $latest;
+}
+
+/** Audit outages must not change rollout decisions. Tenant refusals and lost transactions still propagate. */
+function patch_rollout_hold_error(PDO $pdo, Throwable $error): void
+{
+    if ($error instanceof TenantScopeMissing || $error instanceof TenantNotScoped || !$pdo->inTransaction()
+        || ($error instanceof PDOException && patch_restart_serialization_failure($error))) throw $error;
+    error_log('patch rollout target hold observation unavailable');
+}
+
+/** Distinguish a failed post-mint observation from a failure of the restart decision itself. */
+class PatchHoldObservationUnavailable extends RuntimeException {}
+
+function patch_rollout_hold_target(PDO $pdo, int $rolloutId, array $target): ?array
+{
+    return tenant_query($pdo, 'SELECT t.state, t.last_error, t.reboot_job_id FROM patch_rollout_targets t
+        JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+        WHERE r.tenant_id=? AND r.id=? AND t.id=? AND t.agent_id=?',
+        [tenant_require(), $rolloutId, $target['id'], $target['agent_id']])->fetch(PDO::FETCH_ASSOC) ?: null;
+}
+
+function patch_rollout_hold_observe(PDO $pdo, array $rollout, array $target, ?array $previous, ?array $hold, string $observedAt): void
+{
+    $rolloutId = (int)$rollout['id'];
+    $targetId = (int)$target['id'];
+    $agentId = (int)$target['agent_id'];
+    try {
+        $wasHeld = ($previous['target'] ?? null) === $targetId && $previous['state'] === 'held';
+        if ($hold === null && !$wasHeld) return;
+        if ((int)$rollout['tenant_id'] !== tenant_require() || (int)$target['rollout_id'] !== $rolloutId) {
+            throw new TenantNotScoped('patch hold target is outside the bound rollout');
+        }
+        $result = '';
+        if ($hold === null) {
+            $row = patch_rollout_hold_target($pdo, $rolloutId, $target);
+            if ($row === null) return;
+            $result = patch_hold_result((string)$row['state'], (string)$row['last_error'], (int)$row['reboot_job_id'] > 0);
+        }
+        $event = patch_hold_event_next($previous, $targetId, $hold, $observedAt, $result);
+        if ($event === null) return;
+        $detail = "rollout#$rolloutId " . json_encode($event, PATCH_HOLD_JSON);
+        if (patch_hold_event_decode($rolloutId, $detail) !== $event) return;
+        mp_audit_write($pdo, tenant_require(), null, $agentId, PATCH_HOLD_ACTION, $detail, '', true);
+    } catch (Throwable $e) { patch_rollout_hold_error($pdo, $e); }
 }
 
 /**

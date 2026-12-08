@@ -311,6 +311,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'agent_update_hold'     => 'Held back Milepost updates for a computer',
     'agent_update_resume'   => 'Let Milepost updates continue for a computer',
     'patch_rollout_health_gate' => 'Checked an update rollout\'s health before it went on',
+    'patch_rollout_target_hold' => 'Recorded why a computer is waiting for updates',
     // alerts and monitoring
     'alert_ack'             => 'Acknowledged an alert',
     'alert_assign'          => 'Assigned an alert',

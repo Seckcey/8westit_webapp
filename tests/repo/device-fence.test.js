@@ -72,9 +72,10 @@ test('weekly plans wait before installing and keep the ring failure calculation 
   const installing = step.indexOf("if ($state === 'installing')");
   const check = step.search(hold);
   assert.ok(pending >= 0 && pending < online && online < check && check < mint && mint < installing);
-  assert.match(step.slice(online, mint), /if\s*\(repair_execution_expired_hold\([^)]*\)\s*!==\s*null\)\s*\{?\s*return;/,
+  assert.match(step.slice(online, mint), /\$expired = repair_execution_expired_hold\(\$pdo, \$aid, null, null, false\);\s*if \(\$expired !== null\) \{\s*\$hold = \['reason'=>'earlier_command', 'until'=>\$expired\['releases_at'\]\];\s*return;\s*\}/,
     'a held pending target returns before changing state or starting an install');
-  assert.match(step.slice(online, mint), /if \(\$kbs \|\| \$apps \|\| !\$windowsKnown \|\| !\$appsKnown\)\s*\{\s*if \(repair_execution_expired_hold/);
+  assert.match(step.slice(online, mint), /if \(\$kbs \|\| \$apps \|\| !\$windowsKnown \|\| !\$appsKnown\)\s*\{\s*\$expired = repair_execution_expired_hold\(\$pdo, \$aid, null, null, false\);/);
+  assert.equal((step.match(/\brepair_execution_expired_hold\s*\(/g) || []).length, 1);
   assert.ok(check < step.indexOf("SET state='verified'") && check < step.indexOf('rollout_install_failed('));
   assert.doesNotMatch(step.slice(installing), hold);
 

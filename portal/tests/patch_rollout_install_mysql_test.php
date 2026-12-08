@@ -46,15 +46,45 @@ file_put_contents($root . '/tick.php', <<<'PHP'
 require __DIR__ . '/lib/bootstrap.php';
 $GLOBALS['CONFIG']['patch'] = ['enabled' => true];
 $GLOBALS['CONFIG']['winget'] = ['enabled' => true];
+// Inject one named storage failure on the real cron connection. All other SQL and transactions run normally.
+if (($fault = $argv[1] ?? '') !== '') {
+    class HoldFixtureStatement extends PDOStatement {
+        public static bool $fired = false;
+        protected function __construct(private string $fault) {}
+        public function execute(?array $params = null): bool {
+            $args = $params ?? [];
+            $calls = array_column(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS), 'function');
+            $hit = match ($this->fault) {
+                'history_read' => in_array('patch_rollout_hold_latest', $calls, true) && in_array('rollout#3 %', $args, true),
+                'post_mint_read', 'post_mint_refusal' => in_array('patch_rollout_hold_target', $calls, true)
+                    && in_array('patch_target_step', $calls, true) && (int)end($args) === 11,
+                'observer_refusal' => in_array('patch_rollout_hold_observe', $calls, true)
+                    && in_array('patch_rollout_target_hold', $args, true) && (int)($args[2] ?? 0) === 52,
+                'step_refusal' => in_array('rollout_online', $calls, true) && (int)($args[0] ?? 0) === 52,
+            };
+            if ($hit) {
+                self::$fired = true;
+                if (str_ends_with($this->fault, '_refusal')) throw new TenantNotScoped($this->fault);
+                throw new PDOException($this->fault);
+            }
+            return parent::execute($params);
+        }
+    }
+    db()->setAttribute(PDO::ATTR_STATEMENT_CLASS, [HoldFixtureStatement::class, [$fault]]);
+    register_shutdown_function(static function () use ($fault): void {
+        if (!HoldFixtureStatement::$fired) { fwrite(STDERR, "Fixture did not exercise $fault\n"); exit(3); }
+    });
+}
 require __DIR__ . '/cron/patch_rollout.php';
 PHP);
 $failedTicks = 0;
-$tick = static function () use ($root, &$failedTicks): void {
-    $proc = proc_open([PHP_BINARY, $root . '/tick.php'], [STDIN, STDOUT, STDERR], $pipes);
+$tick = static function (string $fault = '', int $expectedExit = 0) use ($root, &$failedTicks): void {
+    $proc = proc_open([PHP_BINARY, $root . '/tick.php', $fault], [STDIN, STDOUT, STDERR], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Rollout cron could not start');
-    if (proc_close($proc) !== 0) {
-        ++$failedTicks;
-        throw new RuntimeException('Rollout cron failed');
+    $exit = proc_close($proc);
+    if ($exit !== $expectedExit) {
+        if ($exit !== 0) ++$failedTicks;
+        throw new RuntimeException("Rollout cron exited $exit, expected $expectedExit ($fault)");
     }
 };
 $target = static function (int $agentId) use ($p): array {
@@ -82,18 +112,40 @@ check($jobs(14) === [] && $target(14)['state'] === 'pending', 'an offline comput
 // A successful KB install and a fresh scan that requires a restart reach the real restart decision.
 $p->exec("UPDATE jobs SET status='done', picked_at=UTC_TIMESTAMP() - INTERVAL 3 MINUTE,
           finished_at=UTC_TIMESTAMP() - INTERVAL 2 MINUTE WHERE agent_id=11 AND job_type='patch_install'");
-$p->exec("UPDATE agent_patch_status SET pending_json='[]',last_scan_at=UTC_TIMESTAMP(),reboot_pending=1 WHERE agent_id=11");
+$p->exec("UPDATE agent_patch_status SET pending_json='[]',last_scan_at=UTC_TIMESTAMP() - INTERVAL 1 HOUR,reboot_pending=1 WHERE agent_id=11");
 $tick();
+$tick();
+require_once $root . '/lib/patch.php';
+$deadlines = $p->query("SELECT DATE_ADD(finished_at, INTERVAL 6 HOUR) AS scan_until, DATE_ADD(finished_at, INTERVAL 60 MINUTE) AS grace_until
+    FROM jobs WHERE agent_id=11 AND job_type='patch_install'")->fetch(PDO::FETCH_ASSOC);
+$wait = patch_rollout_hold_latest($p, 1)[11];
+check($wait['state'] === 'held' && $wait['reason'] === 'scan_wait' && $wait['until'] === $deadlines['scan_until'],
+    'a stale scan waits until six hours after the actual install completion');
+$p->exec('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP() WHERE agent_id=11');
+$p->exec("UPDATE policies SET doc_json=JSON_SET(doc_json,'$.patch_settings.reboot.grace_min',60) WHERE id=2 AND tenant_id=1");
+$tick();
+$wait = patch_rollout_hold_latest($p, 1)[11];
+check($wait['state'] === 'held' && $wait['reason'] === 'restart_grace' && $wait['until'] === $deadlines['grace_until'],
+    'the restart grace deadline uses the same completion and policy as the mint');
+$p->exec("UPDATE policies SET doc_json=JSON_SET(doc_json,'$.patch_settings.reboot.grace_min',0) WHERE id=2 AND tenant_id=1");
 $tick();
 $t = $target(11);
 check($t['state'] === 'installed' && $t['reboot_job_id'] === null && $t['last_error'] === '' && $jobs(11) === ['patch_install'],
     'the installed computer waits for a restart window even after a fresh scan and zero grace');
+$restartWait = patch_rollout_hold_latest($p, 1)[11];
+check($restartWait['state'] === 'held' && $restartWait['reason'] === 'restart_window', 'a declined mint is observed as a restart wait');
 
 $p->exec("INSERT INTO maintenance_windows(id,tenant_id,scope_type,scope_id,starts_at,ends_at,recurrence,is_enabled,purpose)
           VALUES(1,1,'client',3,UTC_TIMESTAMP() - INTERVAL 1 HOUR,UTC_TIMESTAMP() + INTERVAL 1 HOUR,'none',1,'restarts_only')");
 $p->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=3');
 $p->exec('DROP TABLE agent_metrics_latest');
-$tick();
+$tick('post_mint_refusal', 1);
+check($jobs(11) === ['patch_install'] && $target(11)['reboot_job_id'] === null,
+    'a tenant refusal during post-mint observation rolls the restart back');
+$tick('post_mint_read');
+check($jobs(11) === ['patch_install','restart'] && (int)$target(11)['reboot_job_id'] > 0
+    && patch_rollout_hold_latest($p, 1)[11] === $restartWait,
+    'an ordinary post-mint read failure commits the linked restart without inventing a release');
 $tick();
 $t = $target(14);
 check($jobs(14) === ['patch_install', 'winget_install'] && $t['state'] === 'installing'
@@ -103,6 +155,8 @@ check($jobs(14) === ['patch_install', 'winget_install'] && $t['state'] === 'inst
 check($jobs(13) === ['winget_install'] && $target(13)['state'] === 'installing', 'the apps-only computer proceeds in the window');
 check($jobs(11) === ['patch_install', 'restart'] && (int)$target(11)['reboot_job_id'] > 0 && $target(11)['app_list'] === '',
     'the window releases the restart without adding the skipped app to this plan');
+$restartResult = patch_rollout_hold_latest($p, 1)[11];
+check($restartResult['state'] === 'resumed' && $restartResult['result'] === 'restart sent', 'a linked restart ends the hold with its actual outcome');
 
 // Deliver that exact restart with the telemetry table still missing.
 require_once $root . '/lib/job_rt_claim.php';
@@ -207,5 +261,106 @@ foreach ([28 => ['patch_install','patch_scan','patch_scan'], 29 => ['patch_insta
         && $t['reboot_job_id'] === null && $t['reboot_scan_job_id'] === null && $jobs($id) === $expectedJobs,
         "a failed or expired rescan fails computer $id without requeuing it or counting an earlier boot's failure");
 }
-check($failedTicks === 1, 'the intentionally rejected rescan audit was the only nonzero cron exit');
+check($failedTicks === 1, 'the intentionally rejected rescan audit was the only nonzero exit outside the injected fault cases');
+
+// One plan crosses two clients. Each blocked computer has a real approved update to install.
+$p->exec('ALTER TABLE clients ADD UNIQUE KEY uq_hold_fixture_client(tenant_id,id)');
+$p->exec('INSERT INTO clients(id,tenant_id) VALUES(4,1),(5,1)');
+mp_test_execute_sql_file($p, mp_test_migration('2026-11-19_client_autonomy.sql'));
+$pauseUntil = gmdate('Y-m-d H:i:s', time() + 86400);
+$p->prepare('UPDATE client_autonomy_policies SET updates_paused_at=UTC_TIMESTAMP(),updates_paused_until=?
+    WHERE tenant_id=1 AND client_id=5')->execute([$pauseUntil]);
+$p->exec("INSERT INTO patch_rollouts(id,tenant_id,scope_type,scope_id,ring_order,status) VALUES(2,1,'group',501,'[\"broad\"]','running')");
+foreach ([41=>4, 42=>5, 43=>4] as $id => $client) {
+    $p->prepare("INSERT INTO agents(id,tenant_id,client_id,group_id,os_name,agent_version,last_seen_at,capabilities_json)
+        VALUES(?,1,?,501,'Windows 11','1.24.0',UTC_TIMESTAMP(),?)")->execute([$id, $client, json_encode($capabilities)]);
+    $scan->execute([$id, json_encode($kbs)]);
+}
+$p->exec('UPDATE agents SET last_seen_at=NULL WHERE id=41');
+repair_test_seed_unknown_job($p, 51000, 43, 'synthetic past delivery');
+$expiry = $p->prepare('SELECT DATE_ADD(finished_at, INTERVAL ? DAY) FROM jobs WHERE id=51000');
+$expiry->execute([repair_execution_hold_days()]);
+$expectedHolds = [41=>['offline',null], 42=>['updates_paused',$pauseUntil], 43=>['earlier_command',$expiry->fetchColumn()]];
+$events = static function () use ($p): array {
+    return $p->query("SELECT tenant_id,agent_id,detail FROM audit_log WHERE action='patch_rollout_target_hold'
+        AND detail LIKE 'rollout#2 %' ORDER BY agent_id,id")->fetchAll(PDO::FETCH_ASSOC);
+};
+$tick();
+$firstHolds = $events();
+check(count($firstHolds) === 3, 'exactly three computer holds recorded on the first tick');
+foreach ($firstHolds as $row) {
+    $id = (int)$row['agent_id'];
+    $event = json_decode(substr($row['detail'], strlen('rollout#2 ')), true, 512, JSON_THROW_ON_ERROR);
+    check((int)$row['tenant_id'] === 1 && $event['state'] === 'held' && [$event['reason'],$event['until']] === $expectedHolds[$id],
+        "computer $id records its actual gate and UTC deadline for tenant 1");
+    unset($expectedHolds[$id]);
+}
+check(!$expectedHolds, 'each computer has its own hold');
+$tick();
+check($events() === $firstHolds, 'an unchanged tick produces no additional hold events');
+$p->exec('UPDATE client_autonomy_policies SET updates_paused_at=NULL,updates_paused_until=NULL WHERE tenant_id=1 AND client_id=5');
+$p->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND group_id=501');
+$tick();
+$after = $events();
+check(count($after) === 5 && $jobs(43) === ['powershell'], 'the fenced computer stays held while its peers resume');
+foreach ([41=>1,42=>3] as $id=>$index) {
+    $event = json_decode(substr($after[$index]['detail'], strlen('rollout#2 ')), true, 512, JSON_THROW_ON_ERROR);
+    check((int)$after[$index]['agent_id'] === $id && (int)$after[$index]['tenant_id'] === 1
+        && $event['state'] === 'resumed' && $event['result'] === 'install started' && $jobs($id) === ['patch_install'],
+        "computer $id resumes with its actual install job");
+}
+// A transaction-losing error must roll back the job, while an ordinary audit outage must let it proceed.
+$p->exec('UPDATE jobs SET picked_at=UTC_TIMESTAMP()-INTERVAL 40 DAY, finished_at=UTC_TIMESTAMP()-INTERVAL 40 DAY WHERE id=51000');
+$p->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND id=43');
+$p->exec("CREATE TRIGGER hold_fixture_deadlock BEFORE INSERT ON audit_log FOR EACH ROW
+    BEGIN IF NEW.agent_id=43 AND NEW.action='patch_rollout_target_hold' THEN
+        SIGNAL SQLSTATE '40001' SET MESSAGE_TEXT='Synthetic serialization failure'; END IF; END");
+check(denied($tick) && $jobs(43) === ['powershell'], 'serialization failure propagates and rolls back the install');
+$p->exec('DROP TRIGGER hold_fixture_deadlock');
+$p->exec("CREATE TRIGGER hold_fixture_outage BEFORE INSERT ON audit_log FOR EACH ROW
+    BEGIN IF NEW.agent_id=43 AND NEW.action='patch_rollout_target_hold' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic audit outage'; END IF; END");
+$tick();
+check($jobs(43) === ['powershell','patch_install'] && $events() === $after, 'an ordinary audit failure neither blocks the install nor claims a release');
+$p->exec('DROP TRIGGER hold_fixture_outage');
+
+// Two equivalent fleets give a control for a failed history read. Each has work, an offline PC and a compliant PC.
+$p->exec("UPDATE patch_rollouts SET status='halted' WHERE tenant_id=1 AND id IN (1,2)");
+$caseAgent = $p->prepare("INSERT INTO agents(id,tenant_id,client_id,group_id,os_name,agent_version,last_seen_at,capabilities_json)
+    VALUES(?,1,4,?,'Windows 11','1.24.0',UTC_TIMESTAMP(),?)");
+foreach ([3=>51,4=>61] as $planId=>$base) {
+    $p->prepare("INSERT INTO patch_rollouts(id,tenant_id,scope_type,scope_id,ring_order,status)
+        VALUES(?,1,'group',?,'[\"broad\"]','running')")->execute([$planId,500 + $planId]);
+    foreach (range($base, $base + 2) as $id) {
+        $caseAgent->execute([$id,500 + $planId,json_encode($capabilities)]);
+        $scan->execute([$id,json_encode($id === $base + 2 ? [] : $kbs)]);
+        $appScan->execute([$id,'[]']);
+    }
+}
+$p->exec('UPDATE agents SET last_seen_at=NULL WHERE id IN (52,62)');
+$tick('history_read');
+$decisions = $p->prepare('SELECT t.state,t.kb_list,t.app_list,t.attempts,j.job_type,j.payload,j.status
+    FROM patch_rollout_targets t LEFT JOIN jobs j ON j.agent_id=t.agent_id WHERE t.rollout_id=? ORDER BY t.agent_id,j.id');
+$decisions->execute([3]);
+$withoutHistory = $decisions->fetchAll(PDO::FETCH_ASSOC);
+$decisions->execute([4]);
+check($withoutHistory === $decisions->fetchAll(PDO::FETCH_ASSOC)
+    && array_column($withoutHistory,'state') === ['installing','pending','verified'] && $jobs(51) === ['patch_install'],
+    'history read failure preserves the same targets, decisions and jobs as the healthy control');
+$holdCount = $p->prepare("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND action='patch_rollout_target_hold' AND detail LIKE ?");
+$holdCount->execute(['rollout#3 %']);
+check((int)$holdCount->fetchColumn() === 0 && (patch_rollout_hold_latest($p, 4)[62]['reason'] ?? null) === 'offline',
+    'unavailable history writes nothing even when the equivalent control observes a new hold');
+
+$caseAgent->execute([54,503,json_encode($capabilities)]);
+$scan->execute([54,json_encode($kbs)]);
+$tick('observer_refusal', 1);
+check($jobs(54) === [] && (int)$p->query('SELECT COUNT(*) FROM patch_rollout_targets WHERE rollout_id=3 AND agent_id=54')->fetchColumn() === 0
+    && patch_rollout_hold_latest($p, 3) === [], 'a tenant refusal from the observer fails and rolls back the rollout transaction');
+$p->exec("UPDATE patch_rollout_targets SET state='failed' WHERE rollout_id=3 AND agent_id=53");
+$p->exec('UPDATE patch_rollouts SET max_failure_pct=0 WHERE tenant_id=1 AND id=3');
+$tick('step_refusal', 1);
+check($jobs(52) === [] && $jobs(54) === ['patch_install']
+    && $p->query('SELECT status FROM patch_rollouts WHERE tenant_id=1 AND id=3')->fetchColumn() === 'halted',
+    'a tenant refusal in the step counts as a failure but commits the other computer and the halt verdict');
 echo "Patch rollout install MySQL checks passed\n";

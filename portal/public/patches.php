@@ -508,6 +508,8 @@ layout_header('Updates', $user);
   function renderRollouts() {
     // Display-only words for the stored plan status. "Held for health" is its own tag, below.
     const STATUS = { running: 'Running', draft: 'Not started', paused: 'Paused', halted: 'Stopped', completed: 'Finished' };
+    const previousPanels = new Map(waitingPanels);
+    waitingPanels.clear();
     const w = $('ro-list'); w.textContent = '';
     if (!data.rollouts.length) {
       const em = el('div', 'mp-empty');
@@ -586,6 +588,15 @@ layout_header('Updates', $user);
         const note = ro.restart_waiting + (ro.restart_waiting === 1 ? ' computer is' : ' computers are') + ' waiting for a maintenance window to restart.';
         progTd.appendChild(el('div', 'muted small', note));
       }
+      const rings = ro.ring_order || [];
+      // Even the last stage can be waiting for enrollment or its soak after all enrolled computers finish.
+      const stagesLeft = rings.length > 0 && (ro.status !== 'halted' || rings.indexOf(ro.current_ring) < rings.length - 1);
+      if (ro.id > 0 && ['running','paused','halted'].includes(ro.status) && (inprog > 0 || stagesLeft)) {
+        const panel = previousPanels.get(ro.id) || rolloutWaitingPanel(ro.id);
+        waitingPanels.set(ro.id, panel);
+        progTd.appendChild(panel.details);
+        if (previousPanels.has(ro.id)) panel.refresh();
+      }
       tr.appendChild(progTd);
       const actTd = el('td'), act = el('div', 'row-actions upd-row-actions'); actTd.appendChild(act);
       if (ADMIN) {
@@ -611,6 +622,89 @@ layout_header('Updates', $user);
       tr.appendChild(actTd); body.appendChild(tr);
     }
     tb.appendChild(body); w.appendChild(tb);
+  }
+
+  // Keep an open disclosure through the page's regular progress refresh.
+  const waitingPanels = new Map();
+  function rolloutWaitingPanel(id) {
+    const details = el('details', 'upd-safety');
+    details.appendChild(el('summary', null, 'Waiting computers'));
+    const content = details.appendChild(el('div'));
+    const notice = details.appendChild(el('div'));
+    notice.role = 'status';
+    let busy = false, loaded = false;
+    async function loadRows() {
+      if (busy || loaded) return;
+      busy = true;
+      if (!content.children.length) notice.textContent = 'Loading waiting computers…';
+      try {
+        const r = await fetch('patch_rollout_holds.php?id=' + encodeURIComponent(id), {headers: {'Accept': 'application/json'}});
+        if (!r.ok) throw new Error('Waiting computers unavailable');
+        const reply = await r.json();
+        if (reply.ok !== true || !Array.isArray(reply.computers)) throw new Error('Unexpected reply');
+        const next = el('div');
+        renderWaitingComputers(next, reply);
+        content.textContent = '';
+        content.appendChild(next);
+        notice.textContent = '';
+        loaded = true;
+      } catch (e) {
+        notice.textContent = content.children.length
+          ? 'Refresh failed. Showing the last update. ' : 'Waiting computers could not be loaded. ';
+        notice.appendChild(btn('Try again', 'btn-sm btn-ghost', loadRows));
+      } finally { busy = false; }
+    }
+    details.ontoggle = () => { if (details.open) loadRows(); };
+    return {details, refresh() { loaded = false; if (details.open) loadRows(); }};
+  }
+
+  function renderWaitingComputers(content, reply) {
+    const stamp = utc => localStamp(utc) + ' (' + utc + ' UTC)';
+    const times = text => text.replace(/\b(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC\b/g, (_, utc) => stamp(utc));
+    content.textContent = '';
+    if (reply.plan_hold) {
+      content.appendChild(el('p', null, times(reply.plan_hold.reason + ' ' + reply.plan_hold.release)));
+    }
+    if (!reply.computers.length) {
+      content.appendChild(el('p', 'muted small', 'No waiting computers or hold results to show.'));
+      return;
+    }
+    const table = el('table', 'grid mini upd-stack upd-waiting-table');
+    const header = table.appendChild(el('thead')).appendChild(el('tr'));
+    const headings = ['Computer', 'Stage', 'Why it is waiting', 'What releases it'];
+    for (const heading of headings) header.appendChild(el('th', null, heading)).scope = 'col';
+    const body = table.appendChild(el('tbody'));
+    const states = {pending: 'Pending', installing: 'Installing', installed: 'Installed', verified: 'Finished', failed: 'Failed'};
+    for (const pc of reply.computers) {
+      const row = body.appendChild(el('tr'));
+      const [name, stage, why, release] = headings.map(heading => {
+        const cell = row.appendChild(el('td'));
+        cell.dataset.label = heading;
+        return cell;
+      });
+      const link = name.appendChild(el('a', null, pc.name));
+      link.href = 'agent.php?id=' + encodeURIComponent(pc.agent_id);
+      stage.textContent = stageLbl(pc.stage);
+      if (pc.state === 'not_started') stage.appendChild(el('div', 'muted small', 'Not started yet'));
+      const h = pc.hold;
+      if (h) {
+        why.appendChild(el('div', null, times(h.reason)));
+        if (h.since && !h.reason.includes(h.since)) why.appendChild(el('div', 'muted small', 'Since ' + stamp(h.since)));
+        release.appendChild(el('div', null, times(h.release)));
+        if (h.until && !h.release.includes(h.until)) release.appendChild(el('div', 'muted small', 'Due by ' + stamp(h.until)));
+      }
+      if (pc.resumed) {
+        why.appendChild(el('div', 'muted small', 'Previous hold: ' + times(pc.resumed.reason)));
+        release.appendChild(el('div', null, 'Hold ended ' + stamp(pc.resumed.at) + '. Resume result: ' + pc.resumed.result));
+        release.appendChild(el('div', 'muted small', 'Current state: ' + (states[pc.state] || pc.state)));
+      }
+      if (!h && !pc.resumed) {
+        why.textContent = 'No hold has been recorded for this computer.';
+        release.textContent = '—';
+      }
+    }
+    content.appendChild(table);
+    if (reply.more > 0) content.appendChild(el('div', 'muted small', 'and ' + reply.more + ' more'));
   }
 
   function renderSchedules() {

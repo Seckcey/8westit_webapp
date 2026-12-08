@@ -20,6 +20,7 @@ class SmallFleetPDO extends PDO
         return parent::prepare(str_replace([' FOR UPDATE OF t', ' FOR UPDATE'], '', $query), $options);
     }
 }
+class TenantNotScoped extends RuntimeException {}
 function tenant_require(): int { return 1; }
 function tenant_query(PDO $pdo, string $sql, array $params): PDOStatement {
     $st = $pdo->prepare($sql);
@@ -28,13 +29,19 @@ function tenant_query(PDO $pdo, string $sql, array $params): PDOStatement {
 }
 function cfg(string $key, mixed $default): mixed { return $default; }
 function patch_rollout_health_observe(PDO $pdo, array $ro, string $ring, array $verdict, string $now): void {}
+function patch_rollout_hold_latest(PDO $pdo, int $rolloutId): array { return []; }
+function patch_rollout_hold_observe(PDO $pdo, array $ro, array $target, ?array $previous, ?array $hold, string $now): void {
+    if (($GLOBALS['refuseObservation'] ?? null) === (int)$target['agent_id']) throw new TenantNotScoped('fixture observation refusal');
+}
 function patch_ring_agents(array $ro, string $ring): array { return $GLOBALS['ringAgents'][$ring]; }
-function patch_target_step(PDO $pdo, array $ro, array $target, int $now, array &$failedInstallAgents, callable $clientBlocked): void
+function patch_target_step(PDO $pdo, array $ro, array $target, int $now, array &$failedInstallAgents, callable $clientBlocked, ?array &$hold): void
 {
+    $hold = null;
     if ($target['state'] !== 'pending') return;
     $agent = (int)$target['agent_id'];
     $GLOBALS['stepped'][] = $agent;
     $state = $GLOBALS['agentOutcomes'][$agent] ?? 'verified';
+    if ($state === 'refuse_step') throw new TenantNotScoped('fixture step refusal');
     if ($state !== 'pending') {
         $pdo->prepare('UPDATE patch_rollout_targets SET state=? WHERE id=?')->execute([$state, $target['id']]);
     }
@@ -94,6 +101,34 @@ fleet_check($pdo->query('SELECT state FROM patch_rollout_targets ORDER BY agent_
 $tried = array_values(array_unique($stepped));
 sort($tried);
 fleet_check($tried === [1, 2, 3], 'all three devices stepped');
+
+// Both paths use the same exception. Its origin determines whether the tick can commit.
+foreach (['step','observation'] as $origin) {
+    $outcomes = $origin === 'step' ? [1=>'refuse_step',2=>'failed'] : [1=>'failed',2=>'pending'];
+    $pdo = fleet(['broad'=>[1,2]], $outcomes, 0);
+    $refuseObservation = $origin === 'observation' ? 2 : null;
+    $ro = $pdo->query('SELECT * FROM patch_rollouts WHERE id=1')->fetch(PDO::FETCH_ASSOC);
+    $errors = 0;
+    $refusal = null;
+    $pdo->beginTransaction();
+    try {
+        patch_rollout_tick($pdo, $ro, '2026-12-02 18:00:00', strtotime('2026-12-02 18:00:00 UTC'), static function () {}, $errors);
+        $pdo->commit();
+    } catch (TenantNotScoped $e) {
+        $refusal = $e->getMessage();
+        $pdo->rollBack();
+    }
+    $status = $pdo->query('SELECT status FROM patch_rollouts')->fetchColumn();
+    $states = $pdo->query('SELECT state FROM patch_rollout_targets ORDER BY agent_id')->fetchAll(PDO::FETCH_COLUMN);
+    if ($origin === 'step') {
+        fleet_check($refusal === null && $errors === 1 && $status === 'halted' && $states === ['pending','failed'],
+            'a step tenant refusal counts exactly once and commits the other target and the halt');
+    } else {
+        fleet_check($refusal === 'fixture observation refusal' && $errors === 0 && $status === 'running' && $states === [],
+            'an observation tenant refusal propagates and rolls back the whole tick');
+    }
+}
+unset($refuseObservation);
 
 foreach ([[2,3,20,'halted'], [3,4,20,'halted'], [1,10,20,'running'], [2,10,20,'halted'],
           [3,10,20,'halted'], [5,20,20,'halted'], [2,11,20,'running'], [0,3,0,'running'],
