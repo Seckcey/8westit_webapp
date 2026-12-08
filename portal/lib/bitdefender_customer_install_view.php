@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_install_reason_view.php';
+require_once __DIR__ . '/bitdefender_edr_choice.php';
 
 function bd_customer_install_render(array $m): void
 {
@@ -21,6 +22,7 @@ function bd_customer_install_render(array $m): void
           <div><dt>Active protection</dt><dd><?= $detail === null ? 'Provider verification required' : e(mp_security_gateway_protection_label($detail['protection_state'])) ?></dd></div>
         </dl>
         <p class="bd-help">Package selection does not purchase a license. An installation receipt does not prove current protection or MDR monitoring.</p>
+        <?php if (!empty($context['package_preparing'])): ?><p class="bd-notice"><?= e(MP_BD_EDR_PREPARING) ?></p><?php endif; ?>
         <?php if (!$context['eligibility']['ok']): ?>
           <p><?php bd_customer_install_render_reason($context, (int)($m['clientId'] ?? 0)); ?></p>
         <?php elseif (!$context['may_request']): ?>
@@ -31,9 +33,9 @@ function bd_customer_install_render(array $m): void
             <input type="hidden" name="action" value="install_computer">
             <input type="hidden" name="review_token" value="<?= e($m['installationReview']) ?>">
             <fieldset><legend>Choose the exact installation package</legend>
-            <?php foreach ($context['packages'] as $package): ?>
+            <?php foreach ($context['packages'] as $package): $current = $package['name'] === ($context['current_package_name'] ?? null); ?>
               <div class="bd-package">
-                <label><input type="radio" name="package_ref" value="<?= e($package['package_ref']) ?>" required> <strong><?= e($package['name']) ?></strong></label>
+                <label><input type="radio" name="package_ref" value="<?= e($package['package_ref']) ?>" required<?= $current ? ' checked' : '' ?>> <strong><?= e($package['name']) ?></strong><?= $current ? ' — Current package for this client' : '' ?></label>
                 <dl class="bd-facts"><?php foreach (mp_bd_workspace_module_labels() as $key => $label): ?>
                   <div><dt><?= e($label) ?></dt><dd><?= e(ucfirst($package['modules'][$key])) ?></dd></div>
                 <?php endforeach; ?></dl>
@@ -109,8 +111,8 @@ function bd_customer_replacement_render(array $m, array $context): void
             <?php endforeach; ?>
           </select>
           <fieldset><legend>Package for the replacement</legend>
-          <?php foreach ($context['packages'] as $package): ?>
-            <label><input type="radio" name="package_ref" value="<?= e($package['package_ref']) ?>" required> <?= e($package['name']) ?></label>
+          <?php foreach ($context['packages'] as $package): $current = $package['name'] === ($context['current_package_name'] ?? null); ?>
+            <label><input type="radio" name="package_ref" value="<?= e($package['package_ref']) ?>" required<?= $current ? ' checked' : '' ?>> <?= e($package['name']) ?><?= $current ? ' — Current package for this client' : '' ?></label>
           <?php endforeach; ?></fieldset>
           <label for="bd-replacement-confirm">Type <strong>INSTALL BITDEFENDER</strong> to record this replacement.</label>
           <input id="bd-replacement-confirm" name="confirm" autocomplete="off" required>

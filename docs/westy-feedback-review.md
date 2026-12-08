@@ -16,6 +16,7 @@ Open **Westy → Reply feedback** in Milepost's existing operator hub. Apply the
 model, unknown model-build, task, outcome, reaction and inclusive UTC date
 filters. Choose an order and use the previous/next links to review up to 50
 responses per page. The Reply feedback table loads when its link or filters are used.
+Open **Westy → Not helpful replies** to see thumbs-down answers directly, or choose **All reactions**, **Not helpful** or **Helpful** above the table to return to page one with the other filters and sort order preserved.
 
 Each row shows the latest saved reaction to one response, including a cleared
 reaction and its revision. The original append-only reaction history remains in
@@ -44,6 +45,7 @@ using the same order and authorized projection as the review. It uses one
 bounded source read, avoiding row shifts between network requests when a user
 edits a reaction. Limits are disclosed before download: 1,000 rows and 4 MiB of
 CSV, whichever comes first. Narrow the filters when the export is truncated.
+The download is named `westy-feedback-first-1000.csv` for all reactions, with `not-helpful`, `helpful` or `cleared` inserted before `first-1000` when a reaction filter is active.
 
 The CSV includes the actual exported count, row cap, truncation flag, applied
 filters and order with each row. The response also provides

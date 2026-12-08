@@ -81,6 +81,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
       <?php endif; ?>
     <?php endif; ?>
 
+    <?php if (!empty($context['package_preparing'])): ?><p class="muted"><?= e(MP_BD_EDR_PREPARING) ?></p><?php endif; ?>
     <?php if (!$context['eligibility']['ok']): ?>
       <p class="muted"><?php bd_customer_install_render_reason($context, (int)($agent['client_id'] ?? 0)); ?></p>
     <?php elseif ($context['catalogue_error'] !== null): ?>
@@ -88,6 +89,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
     <?php elseif (!$context['may_request']): ?>
       <p class="muted">An admin or technician must confirm a Bitdefender installation on this computer.</p>
     <?php elseif (($context['customer'] ?? null) !== null): ?>
+      <?php if (($context['current_package_name'] ?? null) !== null): ?><p>Current package for this client: <strong><?= e($context['current_package_name']) ?></strong></p><?php endif; ?>
       <p><a class="btn" href="<?= e('bitdefender.php?tab=computers&client_id=' . (int)$agent['client_id'] . '&agent_id=' . (int)$agent['id'] . '#client-installation') ?>">Review client installation in Protection</a></p>
     <?php else: ?>
       <form method="post" action="<?= e($action) ?>" data-cp-confirm="Install Bitdefender on this computer?" data-cp-confirm-body="It installs the package chosen on the page on this one computer." data-cp-confirm-ok="Install Bitdefender">
@@ -95,9 +97,9 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
         <input type="hidden" name="action" value="bitdefender_deploy">
         <label class="lbl" for="bd-package">Installation package</label>
         <select id="bd-package" name="package_ref" required>
-          <?php foreach ($context['packages'] as $package): ?>
-            <option value="<?= e((string)$package['package_ref']) ?>">
-              <?= e((string)$package['name']) ?>
+          <?php foreach ($context['packages'] as $package): $current = $package['name'] === ($context['current_package_name'] ?? null); ?>
+            <option value="<?= e((string)$package['package_ref']) ?>"<?= $current ? ' selected' : '' ?>>
+              <?= e((string)$package['name']) ?><?= $current ? ' — Current package for this client' : '' ?>
             </option>
           <?php endforeach; ?>
         </select>

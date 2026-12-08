@@ -18,6 +18,7 @@ unknown, so this UI acceptance does not establish new endpoint protection.
 | Connect a Milepost client to a GravityZone company | Tenant admin | Exact verified company, stable suite customer identity, typed `CONNECT BITDEFENDER CLIENT` |
 | Create a GravityZone customer and connect it | Active tenant admin | Review monthly product, type `CREATE BITDEFENDER CLIENT`; durable result and verified automatic mapping |
 | Create a client-specific installer package | Active tenant admin | Explicit modules/settings, type `CREATE BITDEFENDER PACKAGE`; verified result, no installation |
+| Choose EDR for a client's automatic Windows packages | Active tenant admin | Choose **EDR on** or **EDR off** on the client's Protection page. Technicians can view the choice. |
 | Check a creation result | Active tenant admin | Read-back and pending mapping only; never repeats a creation mutation |
 | Install BEST on a selected managed Windows computer | Active tenant admin or tech | Review exact client/package/modules and removal behavior, then type `INSTALL BITDEFENDER` |
 | Resolve an ambiguous installed-computer match | Active tenant admin or tech | Choose only from freshly offered endpoints in the receipt's company |
@@ -59,16 +60,38 @@ When automatic setup is enabled, adding a client as an administrator queues its 
 company. After the company binds, Milepost checks that client's package catalogue and creates
 **&lt;client name&gt; - Windows** if the read succeeds and the catalogue is empty. The template
 enables Antimalware, Advanced Threat Control, Advanced Anti-Exploit and Network Attack Defense.
-EDR Sensor is on by default, including when the company model is unknown. The first request
-leaves EDR off only for confirmed `mspSecureEssentials`. Firewall, web protection, Device Control,
+EDR Sensor is on by default, including when the company model is unknown. With the default
+choice, a confirmed Secure Essentials plan leaves EDR off. Firewall, web protection, Device Control,
 competitor removal and pre-install scanning are off. Installation still requires reviewing
 a particular computer and its package.
 
-The worker learns the company model from its own fresh company POST in the same pass. The successful receipt,
-the verified client binding and the package catalogue must all identify the same company.
-A receipt recovered from an earlier pass, a resumed submission or a manual connection leaves
-the model unknown, even if the configured product has since changed. The submission audit and
-the client's **Protection** tab identify a template requested for confirmed Secure Essentials.
+Under **EDR for this client**, an administrator sees the plan for the bound company and can save a
+choice. Before an EDR-on submission the worker also reads the plan through the provisioning identity
+using `GET /v1/tenants/{tenant}/customers/{customer}/subscription`. A missing route, refusal, stale
+observation or different binding leaves the plan unknown. The worker can still use the plan from
+its own fresh, successful company creation in the same pass when the binding matches.
+
+- **EDR on** requires an EDR package. Confirmed Secure Essentials blocks this choice. Change the
+  plan in GravityZone or choose Off. If Bitdefender rejects the EDR parameters, setup waits for an
+  administrator. After a license correction, **Retry now** submits the EDR-on template again.
+- **EDR off** omits the sensor on new automatic packages. Choosing Off for an existing license
+  fallback keeps that package and records that the administrator chose Off.
+- Before the company is bound, Milepost stores the choice for initial setup. A queued or submitted
+  package must finish before another choice can be saved. For a bound client with no prior choice
+  or package request, saving On keeps the default and saving Off queues a new package.
+
+When a different package is needed, Milepost queues a new name, such as **Harbor - Windows - EDR
+off (2)** followed by **Harbor - Windows - EDR on (3)**. A confirmed successor is preselected
+when it appears in the live client catalogue. Until then the earlier packages are available.
+The install pages show the preparation notice only while that replacement is queued or submitted.
+Milepost retains up to 50 exact retired automatic names per client. Other manual and customer-order
+packages stay selectable. Installed computers keep their setup until reinstall, and installs already
+queued continue using their original package. GravityZone retains the earlier packages.
+
+The `bitdefender_edr_choice` audit entry records the actor, client, previous and new EDR mode,
+generation and whether a new package was queued. An explicit Off submission uses `edr_off_admin`.
+If a choice save overlaps a held-package update or a backfill refresh, MySQL can report deadlock
+error 1213 and roll back one transaction. Refresh the saved choice and queue state before retrying.
 
 Release the gateway first to enable rejection details. Milepost tolerates either release order.
 If a provisions read or package create with `rejection_detail=1` returns HTTP 400 with the
@@ -76,7 +99,7 @@ old gateway's exact JSON refusal `{"error":{"message":"query strings are not acc
 Milepost retries once without the query and uses the older contract for that gateway for the
 rest of the worker process or web request. Other HTTP 400 responses return `invalid_request` on the first send.
 
-If the gateway confirms that an EDR-on package request failed with `rejection_code=provider_rejected_parameters`,
+With the default choice, if the gateway confirms that an EDR-on package request failed with `rejection_code=provider_rejected_parameters`,
 the worker submits one fresh request with EDR off and the same package settings. It records the
 fallback intent on the queue row before sending. A gateway 429, 401, 403 or 404 before the
 provider call leaves the fallback available. After the normal backoff, the worker checks the
@@ -110,9 +133,12 @@ later backfill can pick it up.
 
 ### Release and backfill
 
-1. Apply `portal/db/migrations/2026-12-07_bitdefender_provision_requests.sql` through the normal
-   migration release. No database grant changes are needed; automatic signup does not write this
-   table.
+1. With migration approval, apply `2026-12-07_bitdefender_provision_requests.sql` and then
+   `2026-12-08_bitdefender_client_protection.sql` from `portal/db/migrations/` through the normal
+   migration release. The choice table starts empty. An administrator's first save creates its first
+   row for that client. Saving a choice requires MySQL 8.0.19 or later.
+   If the choice table is missing or unreadable, the install pages offer the bound client's full live
+   catalogue. Automatic provisioning stops before sending a request until the worker can read the table.
 2. Check the existing provisioning identity, customer-companies reader and tenant allowlists.
    Client package reads also require the existing deployment identity. Keep
    `security_gateway.customer_auto_provision_enabled` false during the first plan. From the
@@ -124,7 +150,7 @@ later backfill can pick it up.
 
 3. Review each client ID, name and action. `create_company` and `create_package` identify the
    setup needed. For an open creation receipt the worker checks the existing operation first.
-   `none` means this client's catalogue already has a package. A failed catalogue read is
+   `none` means the initial catalogue has a package, or the exact requested generation is already present. A failed catalogue read is
    `blocked:catalogue_unavailable`. Check that connection before treating the client as empty.
 4. After reviewing the plan, set `security_gateway.customer_auto_provision_enabled` to boolean
    `true` and `security_gateway.customer_auto_provision_protection_model` to the approved product.
@@ -164,6 +190,8 @@ later backfill can pick it up.
 | `outcome_unknown`, `receipt_unavailable` | Review Creation results and the client catalogue. An unknown creation is never replayed. |
 | `provider_rejected`, `attempts_exhausted` | After three definitive rejections, an active tenant admin can select **Retry now**. The worker checks the failed receipt and the client's catalogue before sending a fresh create with the current template. |
 | `edr_fallback_rejected` | Bitdefender also rejected the EDR-off request. Review the connection and product, then use **Retry now** for the normal template. |
+| `edr_needs_plan` | This client is on Secure Essentials. Change the plan in GravityZone or turn EDR off. |
+| `edr_not_licensed` | Bitdefender rejected an explicitly requested EDR-on package. Check the client's plan before using **Retry now**, or choose Off. |
 | `fallback_access_refused` | The gateway refused three fallback reservations. Check the provisioning identity and its access to this client, then use **Retry now**. |
 | `catalogue_unavailable`, `gateway_unavailable`, `gateway_refused` | Check the scoped connection, credentials and access. Temporary gateway failures are scheduled for another check. |
 | `verified`, `package_available` | Company or package setup is ready. Check computer installation separately. |

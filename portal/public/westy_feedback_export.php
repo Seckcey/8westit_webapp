@@ -20,7 +20,7 @@ try {
     mp_feedback_check_customers($data,mp_feedback_scope_customers(db(),$tenantId));
     $export=mp_feedback_csv($data,$query);
     header('Content-Type: text/csv; charset=UTF-8');
-    header('Content-Disposition: attachment; filename="westy-feedback-first-1000.csv"');
+    header('Content-Disposition: attachment; filename="'.mp_feedback_export_filename($query).'"');
     header('X-Feedback-Exported-Count: '.$export['count']);
     header('X-Feedback-Row-Cap: '.MP_FEEDBACK_EXPORT_ROWS);
     header('X-Feedback-Truncated: '.($export['truncated']?'true':'false'));

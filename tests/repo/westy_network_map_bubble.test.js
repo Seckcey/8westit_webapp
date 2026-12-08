@@ -115,7 +115,7 @@ function boot() {
   return { els, log, requests, replies, ask, settle };
 }
 
-test('Related guides renders local article links and leaves forged destinations as plain text', async () => {
+test('Related guides renders only valid guide and page links with literal titles', async () => {
   const { ask, log } = boot();
   await ask('First', { ok: true, reply: 'Ordinary reply.', help_sources: [] });
   assert.equal(log.children.at(-1).textContent, 'Ordinary reply.');
@@ -132,6 +132,32 @@ test('Related guides renders local article links and leaves forged destinations 
   const items = msg.all().filter((el) => el.tagName === 'li');
   assert.deepEqual(items.map((el) => el.textContent), sources.map((source) => source.title));
   assert.ok(items.slice(valid.length).every((el) => el.children.length === 0));
+
+  const unifiGuide = { href: 'help.php#mp-unifi-sites', title: 'Map UniFi sites' };
+  const validPageSources = [
+    { ...unifiGuide, page: { href: 'unifi_account.php', title: '<b>UniFi account sites</b>' } },
+    { href: 'help.php#mp-alert-emails', title: 'Choose who gets alert emails',
+      page: { href: 'msp_settings.php#alert-emails', title: 'Alert emails' } },
+  ];
+  const invalidPageHrefs = ['//x.invalid/a.php', 'javascript:void(0)', 'a.php?x=1', '../a.php',
+    'A.php', 'a.php\n', 'https://x/a.php'];
+  const invalidPages = invalidPageHrefs.map((href) => ({ href, title: 'Invalid destination' }));
+  invalidPages.push({ href: 'unifi_account.php', title: 42 });
+  const pageSources = [
+    ...validPageSources,
+    ...invalidPages.map((page) => ({ ...unifiGuide, page })),
+    { ...unifiGuide, href: '//x.invalid/help.php#guide', page: validPageSources[0].page },
+  ];
+
+  await ask('Open a setup page', { ok: true, reply: 'Answer.', help_sources: pageSources });
+  const pageItems = log.children.at(-1).all().filter((el) => el.tagName === 'li');
+  const linksByItem = pageItems.map((item) => item.all().filter((el) => el.tagName === 'a')
+    .map((link) => [link.getAttribute('href'), link.textContent]));
+  assert.deepEqual(linksByItem, [
+    ...validPageSources.map(({ href, title, page }) => [[href, title], [page.href, 'Open ' + page.title]]),
+    ...invalidPages.map(() => [[unifiGuide.href, unifiGuide.title]]),
+    [],
+  ]);
 });
 
 for (const submitMethod of ['requestSubmit', 'button click']) test('Enter preserves line breaks using ' + submitMethod, async () => {
