@@ -185,6 +185,18 @@ One old file is not plain SQL: `portal/db/migrations/2026-08-29_managed_customer
 has trigger bodies without `DELIMITER` lines, so `--migrate` cannot apply it. It keeps its own applier,
 `tools/deploy/apply_managed_customer_identity_outbox_migration.php`, for any database that does not have it yet.
 
+### Westy baseline helpers and restart signals
+
+Deploy the code for `2026-12-07_self_heal_baseline_trigger.sql` first with `bash deploy/deploy.sh <sha>` and check production. While both original `_v2` constraints are installed, threshold memory and CPU repairs are available and baseline cases hand off. Run the migration separately in the approved write window. A combined deploy applies the SQL before the files and restores the previous code on the new constraints if the health check fails.
+
+```bash
+bash deploy/deploy.sh --migrate portal/db/migrations/2026-12-07_self_heal_baseline_trigger.sql
+```
+
+Both tables are copied, outcomes first. Writes wait during each copy. Each ALTER commits independently. Rerun the same migration after an interruption. A mixed constraint pair suspends whole-computer repairs until the second ALTER succeeds. A complete `_v3` pair enables the new baseline forms. The previous PHP release looks only for `_v2` names. After migration, `--rollback` to that release suspends the memory and CPU threshold helpers until the code rolls forward or the inverse SQL in the migration header restores `_v2`. The inverse applies only while neither table contains rows using a new form.
+
+The lab checks are `self_heal_baseline_migration_mysql_test.php`, `repair_baseline_helper_mysql_test.php`, `westy_case_verdict_mysql_test.php` and the existing queue/native suites. Check that a baseline repair verifies from an hour of normal sweep readings after the sweep clears its alert, all within six hours of job completion. A catalog reboot-pending signal can close its own ticket with one read-only check. The restart-overdue case still owns any restart. Unattended alert cases require an active restart-eligible maintenance window with 15 minutes remaining to start installing updates. A window deferral is counted once per case in the outcome report.
+
 ## Rollback
 
 `bash deploy/deploy.sh --rollback` undoes the most recent deploy from its backup and records the

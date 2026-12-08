@@ -145,6 +145,9 @@ foreach(['unchanged','script','automatic_diagnostics','automatic_updates'] as $c
     [$q,$item,$session,$probe]=$seed($script,true,$install?$stage:null);$sid=(int)$session['id'];$pid=(int)$probe['id'];
     if($install){
         $policy=westy_policy_defaults();$policy['automatic_updates']=true;westy_policy_save($p,1,1,$policy);
+        s1_fixture_install_window($p);
+        check(westy_autonomy_unattended($p,$sid,true) && westy_adaptive_install_window($p,(int)$session['agent_id'],time()),
+            'EN-8 unattended install has a restart window covering the next 15 minutes');
         $saved=endpoint_terminal_alert_review($p,$session,$script,'Synthetic update',[],$ordinary,$stage);
         $p->prepare('UPDATE westy_diag_probes SET terminal_review_json=? WHERE id=?')->execute([json_encode($saved),$pid]);
     }

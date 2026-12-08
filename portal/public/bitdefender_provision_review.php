@@ -33,11 +33,11 @@ layout_header('Review existing Bitdefender package',$user,false,true);
 ]); ?>
 <section class="card">
   <?php if ($review===null): ?>
-    <p role="status">A single matching package could not be verified for this request. It may have changed, required settings may be unreported, or this result may already have been linked. Check the creation result and existing packages.</p>
-  <?php else: $evidence=$review['evidence']; ?>
+    <p role="status"><?= e(mp_bd_provision_review_message($result['reason'] ?? null)) ?></p>
+  <?php else: $evidence=$review['evidence']; $unknownSettings=$review['unknown_settings'] ?? []; ?>
     <h2><?= e($evidence['name']) ?></h2>
     <p>The original creation outcome is unknown. These are fresh facts from an existing package in this client's connected company. Linking it records your choice; it does not prove which request created it.</p>
-    <p>Description: <?= e($evidence['description']===''?'None':$evidence['description']) ?></p>
+    <p>Description: <?= e(in_array('description', $unknownSettings, true) ? 'Not reported by Bitdefender' : ($evidence['description']===''?'None':$evidence['description'])) ?></p>
     <p>Product: Detection and prevention</p>
     <table class="grid"><thead><tr><th>Module</th><th>Provider reports</th></tr></thead><tbody>
       <?php foreach (MP_BD_PROVISION_MODULES as $module=>$label): $value=$evidence['modules'][$module]; ?>
@@ -45,7 +45,7 @@ layout_header('Review existing Bitdefender package',$user,false,true);
       <?php endforeach; ?>
     </tbody></table>
     <p>Remove competing antivirus during installation: <strong><?= $evidence['remove_competitors']?'Yes':'No' ?></strong></p>
-    <p>Scan before installation: <strong><?= $evidence['scan_before_install']?'Yes':'No' ?></strong></p>
+    <p>Scan before installation: <strong><?= in_array('scan_before_install', $unknownSettings, true) ? 'Not reported by Bitdefender' : ($evidence['scan_before_install']?'Yes':'No') ?></strong></p>
     <p>All reported settings match the original request. Requested enabled modules must be reported as enabled. Any module shown as unknown was requested disabled, but the provider has not confirmed that setting.</p>
     <p>The package will remain pending full verification while any requested setting is unreported. Installation remains a separate action for a selected computer with its own package review.</p>
     <form method="post" action="bitdefender_provision.php">
@@ -54,7 +54,7 @@ layout_header('Review existing Bitdefender package',$user,false,true);
       <input type="hidden" name="kind" value="package">
       <input type="hidden" name="operation_ref" value="<?= e($ref) ?>">
       <input type="hidden" name="review_token" value="<?= e($token) ?>">
-      <?php if ($review['unknown_modules']!==[]): ?><label class="check"><input type="checkbox" name="acknowledge_unknown" value="1" required> I understand that the unreported modules remain unknown, not confirmed disabled.</label><?php endif; ?>
+      <?php if ($review['unknown_modules']!==[] || $unknownSettings!==[]): ?><label class="check"><input type="checkbox" name="acknowledge_unknown" value="1" required> I understand that Bitdefender has not verified the unreported modules or settings.</label><?php endif; ?>
       <label>Type LINK EXISTING BITDEFENDER PACKAGE to confirm<input name="confirmation" required autocomplete="off"></label>
       <button class="btn-primary" type="submit">Link this existing package</button>
     </form>

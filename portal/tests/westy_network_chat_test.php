@@ -38,7 +38,7 @@ $real = ['public/api/assistant_chat.php', 'lib/westy.php', 'lib/westy_admin_chat
     'lib/help_westy.php', 'lib/help_page.php', 'lib/help_catalog.php', 'lib/westy_untrusted.php',
     'lib/help_gap_questions.php','lib/westy_workflow_learning.php','lib/westy_workflow_policy.php','lib/endpoint_shell_policy.php',
     'lib/westy_lesson_sources.php','lib/westy_routes.php',
-    'lib/westy_runbook_read.php', 'lib/repair_recipes.php', 'lib/script_catalog.php', 'lib/automation_approval.php',
+    'lib/westy_runbook_read.php', 'lib/repair_recipes.php','lib/westy_case_check_parser.php', 'lib/script_catalog.php', 'lib/automation_approval.php',
     'lib/client_dashboard.php', 'lib/tenancy.php', 'lib/snmp_foundation.php', 'lib/capabilities.php', 'lib/snmp_collector_contract.php',
     'lib/snmp_polling.php', 'lib/snmp_network_alerts.php', 'lib/snmp_health_monitoring.php', 'lib/snmp_health_pilot_stop.php',
     'lib/snmp_health_pilot.php', 'lib/snmp_health_assignment.php', 'lib/snmp_interface_history.php', 'lib/snmp_network_rules.php',

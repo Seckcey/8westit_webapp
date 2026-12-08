@@ -43,10 +43,7 @@ try {
             if ($account && $requests <= 50 && microtime(true) < $deadline) {
                 $checked++;
                 try {
-                    unifi_account_refresh($pdo, $config, static function (string $cursor, string $key) use (&$requests, $deadline): array {
-                        if (++$requests > 80 || microtime(true) >= $deadline) throw new UnifiReadError('reader_budget');
-                        return unifi_account_http_get($key, $cursor);
-                    });
+                    unifi_account_refresh($pdo, $config, unifi_cron_account_reader($requests, $deadline));
                 } catch (UnifiReadError $e) { $failed++; }
             }
         } catch (PDOException $e) {

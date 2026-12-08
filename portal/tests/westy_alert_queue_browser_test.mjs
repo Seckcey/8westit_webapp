@@ -147,7 +147,7 @@ try {
  await copyWorkQueuePage(portal, root);
  for(const name of ['westy_queue_policy','script_runs','repair_execution','repair_settlement',
    'westy_case_log','westy_workflow_learning','westy_workflow_policy','endpoint_shell_policy',
-   'westy_lesson_sources','westy_routes','script_catalog','repair_recipes']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
+   'westy_lesson_sources','westy_routes','script_catalog','repair_recipes','westy_case_check_parser']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
  for(const name of ['westy_queue','westy_diag']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
  await copyFile(path.join(portal,'public','api','assistant_queue.php'),path.join(root,'public','api','assistant_queue.php'));
  await copyFile(path.join(portal,'public','api','assistant_diag.php'),path.join(root,'public','api','assistant_diag.php'));

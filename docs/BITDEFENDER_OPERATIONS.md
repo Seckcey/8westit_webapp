@@ -57,10 +57,48 @@ still needing setup in the September 14 nine-client directory.
 
 When automatic setup is enabled, adding a client as an administrator queues its GravityZone
 company. After the company binds, Milepost checks that client's package catalogue and creates
-**<client name> - Windows** if the read succeeds and the catalogue is empty. The template
-enables Antimalware, Advanced Threat Control, Advanced Anti-Exploit, Network Attack Defense
-and EDR Sensor. Firewall, web protection, Device Control, competitor removal and pre-install
-scanning are off. Installation still requires reviewing a particular computer and its package.
+**&lt;client name&gt; - Windows** if the read succeeds and the catalogue is empty. The template
+enables Antimalware, Advanced Threat Control, Advanced Anti-Exploit and Network Attack Defense.
+EDR Sensor is on by default, including when the company model is unknown. The first request
+leaves EDR off only for confirmed `mspSecureEssentials`. Firewall, web protection, Device Control,
+competitor removal and pre-install scanning are off. Installation still requires reviewing
+a particular computer and its package.
+
+The worker learns the company model from its own fresh company POST in the same pass. The successful receipt,
+the verified client binding and the package catalogue must all identify the same company.
+A receipt recovered from an earlier pass, a resumed submission or a manual connection leaves
+the model unknown, even if the configured product has since changed. The submission audit and
+the client's **Protection** tab identify a template requested for confirmed Secure Essentials.
+
+Release the gateway first to enable rejection details. Milepost tolerates either release order.
+If a provisions read or package create with `rejection_detail=1` returns HTTP 400 with the
+old gateway's exact JSON refusal `{"error":{"message":"query strings are not accepted"}}`,
+Milepost retries once without the query and uses the older contract for that gateway for the
+rest of the worker process or web request. Other HTTP 400 responses return `invalid_request` on the first send.
+
+If the gateway confirms that an EDR-on package request failed with `rejection_code=provider_rejected_parameters`,
+the worker submits one fresh request with EDR off and the same package settings. It records the
+fallback intent on the queue row before sending. A gateway 429, 401, 403 or 404 before the
+provider call leaves the fallback available. After the normal backoff, the worker checks the
+original rejection and package catalogue again. Three fallback reservations refused with 401, 403
+or 404 put the row in **Needs an administrator**. Only these three statuses count toward the limit.
+Older rows without a recorded count start at zero. **Retry now** resets the count.
+An unknown outcome, a different rejection, or a receipt
+without that detail follows the existing receipt and retry rules. Historical requests with no
+evidence of their EDR setting use the ordinary template. A failed fallback receipt requires
+**Retry now**. An administrator can retry the normal template, but the row has already used its fallback.
+
+The fallback submission has the fixed audit reason `edr_off_license`. Once its receipt reports
+creation, Protection shows “Created without EDR: Bitdefender rejected the EDR setting for this client's license.”
+After a lost response or an HTTP 409 on the fallback POST, the worker keeps the reservation and the
+original rejected request's reference. It checks for a replacement receipt without resending the POST.
+Milepost assumes the gateway and MySQL clocks are synchronized to within five seconds. A replacement
+receipt is eligible when its gateway creation time is at or after the MySQL intent time minus five seconds.
+For older intents recorded to the second, Milepost uses the start of the next second as the intent time.
+The notice requires the client catalogue to confirm EDR is off on the package identified by that receipt.
+If no receipt can be attributed, a single package whose name exactly matches the template in the live
+catalogue for the same client binding closes the request as `package_available`. The EDR setting remains
+unconfirmed.
 
 Operator-created clients queue in `needs_admin`. Signup and existing unmapped clients without a
 queue row are discovered on the client's **Protection** tab when automatic setup is enabled, where
@@ -91,8 +129,8 @@ later backfill can pick it up.
 4. After reviewing the plan, set `security_gateway.customer_auto_provision_enabled` to boolean
    `true` and `security_gateway.customer_auto_provision_protection_model` to the approved product.
    The sample and omitted-model default are `mspSecurePlus`. Other supported values are
-   `mspSecureEssentials`, `mspSecure` and `mspSecureExtra`. Check the chosen product's entitlement
-   for EDR. A false switch or an explicitly empty or unsupported model pauses automatic writes.
+   `mspSecureEssentials`, `mspSecure` and `mspSecureExtra`. This setting selects the product for a
+   new company. A false switch or an explicitly empty or unsupported model pauses automatic writes.
 5. Substitute the numeric ID of an active administrator of that tenant. Apply checks the
    catalogues again, enqueues work and runs one bounded worker pass. The existing five-minute
    reconcile cron picks up further work under its separate provisioning lock.
@@ -103,8 +141,14 @@ later backfill can pick it up.
 
 6. Review the clients in **Protection**. Confirm the company connection and the child company's
    available package. Transport failures back off from five minutes to an hour. Creating or
-   created receipts use gateway reconciliation. An unknown receipt needs manual review. To
-   pause enqueues and worker writes, set the automatic switch to false. Existing company,
+   created receipts use gateway reconciliation. A package receipt still in `created` after 24
+   hours moves to **Needs an administrator**. For an unknown package receipt, the worker and
+   **Retry now** require the operation's original name to match the current template exactly.
+   Exactly one package with that name in the connected company's catalogue closes the local
+   request as `package_available`. Other package names can be present. A rename, a missing or
+   duplicate match, a changed binding or a failed read leaves the hold in place. This check
+   only reads the gateway. The original creation outcome stays unknown.
+   To pause enqueues and worker writes, set the automatic switch to false. Existing company,
    package and receipt records remain available for review.
 
 | Queue or backfill reason | Operator action |
@@ -118,9 +162,17 @@ later backfill can pick it up.
 | `not_bound` | Verify and connect the client's GravityZone company. |
 | `checking_receipt` | Wait for the worker to check the existing operation. |
 | `outcome_unknown`, `receipt_unavailable` | Review Creation results and the client catalogue. An unknown creation is never replayed. |
-| `provider_rejected`, `attempts_exhausted` | The worker allows up to three creation attempts. At the limit, review access and product settings before authorizing another attempt. |
+| `provider_rejected`, `attempts_exhausted` | After three definitive rejections, an active tenant admin can select **Retry now**. The worker checks the failed receipt and the client's catalogue before sending a fresh create with the current template. |
+| `edr_fallback_rejected` | Bitdefender also rejected the EDR-off request. Review the connection and product, then use **Retry now** for the normal template. |
+| `fallback_access_refused` | The gateway refused three fallback reservations. Check the provisioning identity and its access to this client, then use **Retry now**. |
 | `catalogue_unavailable`, `gateway_unavailable`, `gateway_refused` | Check the scoped connection, credentials and access. Temporary gateway failures are scheduled for another check. |
 | `verified`, `package_available` | Company or package setup is ready. Check computer installation separately. |
+
+An administrator can separately choose **Review existing package** in Creation results. When
+Bitdefender omits a requested default description or pre-install scan setting, a gateway that
+supports this review marks it **Not reported by Bitdefender**. Acknowledgement is required for
+any unreported module or setting before linking a package. If the review is refused, the page
+shows the reason supplied by the gateway when it recognizes the code.
 
 ## Install and verify one computer
 

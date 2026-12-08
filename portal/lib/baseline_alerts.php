@@ -28,6 +28,15 @@ require_once __DIR__.'/alert_rule_keys.php';
 
 /** The metrics baseline alerting may watch — must stay a subset of what baselines.php profiles. */
 const MP_BASELINE_ALERT_METRICS = ['cpu', 'mem'];
+const MP_BASELINE_RECENT_WINDOW_MIN = 180;
+
+function mp_baseline_alert_metric(string $rule): ?string
+{
+    foreach (MP_BASELINE_ALERT_METRICS as $metric) {
+        if ($rule===MP_BASELINE_ALERT_PREFIX.$metric) return $metric;
+    }
+    return null;
+}
 
 /**
  * Parse `alerts.baseline` fail-closed. Returns null (OFF) unless the shape is fully valid:

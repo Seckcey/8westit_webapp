@@ -81,6 +81,16 @@ function unifi_account_save(PDO $pdo, int $userId, #[\SensitiveParameter] string
     }
 }
 
+/** Build the Site Manager reader that shares the cron run's request count and deadline. */
+function unifi_cron_account_reader(int &$requests, float $deadline, ?callable $get = null): callable
+{
+    $get ??= 'unifi_account_http_get';
+    return static function (string $cursor, #[\SensitiveParameter] string $key, string $resource) use (&$requests, $deadline, $get): array {
+        if (++$requests > 80 || microtime(true) >= $deadline) throw new UnifiReadError('reader_budget');
+        return $get($key, $cursor, $resource);
+    };
+}
+
 /** Failed refresh keeps the previous complete snapshot and its timestamp. */
 function unifi_account_refresh(PDO $pdo, #[\SensitiveParameter] array $config, ?callable $read = null): void
 {

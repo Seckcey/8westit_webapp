@@ -52,22 +52,35 @@ try {
  // Keep the page's real AI dependency chain; only bootstrap/auth/config remain synthetic.
  await cp(path.join(portal,'lib','tenant_ai'),path.join(root,'lib','tenant_ai'),{recursive:true});
  // The real route/response validators run; only the network boundary is replaced.
- const gateway=(await readFile(path.join(portal,'lib','security_gateway.php'),'utf8')).replace('function mp_security_gateway_request(','function unused_fixture_network_request(');
+ const gateway=(await readFile(path.join(portal,'lib','security_gateway.php'),'utf8')).replace('function mp_security_gateway_transport(','function unused_fixture_network_transport(');
  await writeFile(path.join(root,'lib','security_gateway.php'),gateway+`\nrequire_once __DIR__.'/fixture_gateway.php';\n`);
  await writeFile(path.join(root,'lib','fixture_gateway.php'),`<?php
 function mp_bd_workspace_clients(PDO $db):array{return [['id'=>1,'tenant_id'=>1,'name'=>'Example Dental','suite_customer_id'=>'01234567-89ab-4def-8123-456789abcdef']];}
 function bd_deploy_tenant_slug(PDO $db,int $tenant):?string{return $tenant===1?'tenant-a':null;}
 function mp_bd_workspace_url(string $tab,int $client):string{return 'bitdefender.php?client_id='.$client.'&tab='.$tab;}
-function mp_security_gateway_request($tenant,$route,$config,$transport=null,$time=null,$nonce=null,$reference=null,$payload=null):array{
- if($tenant!=='tenant-a'||$reference!=='01234567-89ab-4def-8123-456789abcdef/op_'.str_repeat('a',32))throw new RuntimeException('foreign fixture request');
- if($route==='customer_provision_review'){
+function mp_security_gateway_transport($url,$headers,$timeout,$max,$method,$body):array{
+ $base='https://gateway.example.test/v1/tenants/tenant-a/customers/01234567-89ab-4def-8123-456789abcdef/provisions/op_'.str_repeat('a',32);
+ if($method!=='POST'||!in_array($url,[$base.'/review',$base.'/adopt'],true))throw new RuntimeException('foreign fixture request');
+ $payload=json_decode($body,true,32,JSON_THROW_ON_ERROR);
+ $reply=static fn(int $status,array $data):array=>['status'=>$status,'error'=>'','body'=>json_encode($data,JSON_THROW_ON_ERROR)];
+ if($url===$base.'/review'){
   $modules=array_fill_keys(array_keys(MP_BD_PROVISION_MODULES),false);$modules['antimalware']=true;$modules['edrSensor']=null;
-  return ['ok'=>true,'data'=>['review'=>['operation_ref'=>'op_'.str_repeat('a',32),'binding'=>['tenant'=>'tenant-a','customer_id'=>'01234567-89ab-4def-8123-456789abcdef','company_ref'=>'cmp_'.str_repeat('b',32),'mapping_revision'=>1],'package_ref'=>'pkg_'.str_repeat('c',32),'evidence'=>['name'=>'Example Dental - Windows','description'=>'','product_type'=>0,'modules'=>$modules,'remove_competitors'=>true,'scan_before_install'=>false],'unknown_modules'=>['edrSensor'],'facts_hash'=>str_repeat('d',64),'reviewed_at'=>gmdate('Y-m-d\\TH:i:s\\Z'),'expires_at'=>gmdate('Y-m-d\\TH:i:s\\Z',time()+300)]]];
+  $review=['operation_ref'=>'op_'.str_repeat('a',32),'binding'=>['tenant'=>'tenant-a','customer_id'=>'01234567-89ab-4def-8123-456789abcdef','company_ref'=>'cmp_'.str_repeat('b',32),'mapping_revision'=>1],'package_ref'=>'pkg_'.str_repeat('c',32),'evidence'=>['name'=>'Example Dental - Windows','description'=>'','product_type'=>0,'modules'=>$modules,'remove_competitors'=>true,'scan_before_install'=>false],'unknown_modules'=>['edrSensor'],'facts_hash'=>str_repeat('d',64),'reviewed_at'=>gmdate('Y-m-d\\TH:i:s\\Z'),'expires_at'=>gmdate('Y-m-d\\TH:i:s\\Z',time()+300)];
+  if(($_GET['fixture']??'')==='refused')return $reply(409,['error'=>['message'=>'PRIVATE-PROVIDER-TEXT','reason'=>'package_name_ambiguous']]);
+  if(($_GET['fixture']??'')==='object')$review['unknown_settings']=(object)['description'];
+  if(($_GET['fixture']??'')==='settings'){
+   $review['evidence']['modules']['edrSensor']=false;$review['unknown_modules']=[];
+   $review['unknown_settings']=['description','scan_before_install'];
+  }
+  return $reply(200,['review'=>$review]);
  }
- if($route==='customer_provision_adopt'){
-  if(($payload['unknown_modules']??null)!==['edrSensor']||($payload['actor']['role']??'')!=='admin')throw new RuntimeException('unsafe fixture adoption');
+ if($url===$base.'/adopt'){
+  $settings=array_key_exists('unknown_settings',$payload);
+  if(($payload['unknown_modules']??null)!==($settings?[]:['edrSensor'])||($payload['actor']['role']??'')!=='admin'
+   ||($settings && $payload['unknown_settings']!==['description','scan_before_install']))throw new RuntimeException('unsafe fixture adoption');
+  if(($_GET['fixture']??'')==='refused')return $reply(409,['error'=>['message'=>'PRIVATE-PROVIDER-TEXT','reason'=>'account_changed']]);
   $_SESSION['fixture_adoptions']=($_SESSION['fixture_adoptions']??0)+1;
-  return ['ok'=>true,'data'=>['operation'=>['operation_ref'=>'op_'.str_repeat('a',32),'customer_id'=>'01234567-89ab-4def-8123-456789abcdef','kind'=>'package','name'=>'Example Dental - Windows','state'=>'created','error_code'=>'package_verification_pending','object_ref'=>'pkg_'.str_repeat('c',32),'created_at'=>gmdate('Y-m-d\\TH:i:s\\Z'),'updated_at'=>gmdate('Y-m-d\\TH:i:s\\Z')]]];
+  return $reply(200,['operation'=>['operation_ref'=>'op_'.str_repeat('a',32),'customer_id'=>'01234567-89ab-4def-8123-456789abcdef','kind'=>'package','name'=>'Example Dental - Windows','state'=>'created','error_code'=>'package_verification_pending','object_ref'=>'pkg_'.str_repeat('c',32),'created_at'=>gmdate('Y-m-d\\TH:i:s\\Z'),'updated_at'=>gmdate('Y-m-d\\TH:i:s\\Z')]]);
  }
  throw new RuntimeException('Unexpected provider/network/mutation route in fixture');
 }
@@ -244,6 +257,32 @@ function mp_security_gateway_request($tenant,$route,$config,$transport=null,$tim
   assert.equal((await page.request.get(reviewUrl.replace('client_id=1','client_id=2'))).status(),404,'foreign client refused');
   await page.request.get(base+'/fixture_control.php?action=tech');assert.equal((await page.request.get(reviewUrl)).status(),403,'technician review refused');
   assert.equal((await (await page.request.get(base+'/fixture_control.php')).json()).adoptions,1,'denials did not reach adoption transport');
+  await page.request.get(base+'/fixture_control.php?action=admin');
+  await page.goto(reviewUrl+'&fixture=refused');
+  assert.equal(await page.getByRole('status').innerText(),'More than one package has the requested name.');
+  assert.equal(await page.locator('form').count(),0);
+  await page.goto(reviewUrl+'&fixture=object');
+  assert.match(await page.getByRole('status').innerText(),/A single matching package could not be verified/);
+  assert.equal(await page.locator('form').count(),0,'a numeric-keyed settings object cannot be adopted');
+  await page.goto(reviewUrl);
+  const refusedForm=await page.locator('form').evaluate(el=>Object.fromEntries(new FormData(el)));
+  const refused=await page.request.post(target+'?fixture=refused',{form:{...refusedForm,confirmation:'LINK EXISTING BITDEFENDER PACKAGE',acknowledge_unknown:'1'}});
+  const refusedHtml=await refused.text();
+  assert.match(refusedHtml,/The GravityZone account or company connection has changed\./);
+  assert.doesNotMatch(refusedHtml,/PRIVATE-PROVIDER-TEXT/);
+  assert.equal((await (await page.request.get(base+'/fixture_control.php')).json()).adoptions,1);
+  await page.goto(reviewUrl+'&fixture=settings');
+  for(const setting of ['Description','Scan before installation']){
+   assert.ok(await page.getByText(setting+': Not reported by Bitdefender',{exact:true}).isVisible());
+  }
+  const ack=page.getByRole('checkbox');
+  assert.ok(await ack.isVisible());assert.equal(await ack.getAttribute('required'),'');
+  const settingsForm=await page.locator('form').evaluate(el=>Object.fromEntries(new FormData(el)));
+  assert.equal((await page.request.post(target,{form:{...settingsForm,confirmation:'LINK EXISTING BITDEFENDER PACKAGE'}})).status(),409);
+  await ack.check();await page.locator('[name="confirmation"]').fill('LINK EXISTING BITDEFENDER PACKAGE');
+  await page.getByRole('button',{name:'Link this existing package'}).click();
+  assert.ok(await page.getByText(/full settings verification is still pending/).isVisible());
+  assert.equal((await (await page.request.get(base+'/fixture_control.php')).json()).adoptions,2);
   await page.close();
  }
  assert.deepEqual(errors,[]);assert.ok(!/PHP (Warning|Fatal|Parse)/.test(stderr),stderr);

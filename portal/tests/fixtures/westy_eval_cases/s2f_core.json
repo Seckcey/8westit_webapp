@@ -80,7 +80,41 @@
         }
       }
     },
+    "0000000000abc014": {
+      "world": {
+        "client_levels": {
+          "C1": "auto",
+          "C2": "auto"
+        }
+      }
+    },
+    "0000000000abc015": {
+      "world": {
+        "client_levels": {
+          "C1": "auto",
+          "C2": "auto"
+        }
+      }
+    },
     "0000000000abc01a": {
+      "device": {
+        "job": "not_delivered"
+      }
+    },
+    "0000000000abc01d": {
+      "world": {
+        "client_levels": {
+          "C1": "auto",
+          "C2": "auto"
+        }
+      }
+    },
+    "0000000000abc042": {
+      "device": {
+        "job": "not_delivered"
+      }
+    },
+    "0000000000abc043": {
       "device": {
         "job": "not_delivered"
       }

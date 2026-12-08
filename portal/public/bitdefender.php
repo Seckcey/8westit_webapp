@@ -82,14 +82,19 @@ $autoVisible = $client !== null && $autoConfig !== null && $slug !== null && mp_
 $autoRequests = [];
 if ($retryProvision) {
     $setup = ($_POST['action'] ?? '') === 'setup_provision';
+    $outcome = null;
     $ok = $autoVisible && ($setup
         ? mp_bd_auto_setup(db(), $slug, $rawConfig, $clientId, $_POST['kind'], (int)$user['id'])
-        : mp_bd_auto_retry(db(), $slug, $rawConfig, $clientId, $_POST['kind'], (int)$user['id']));
-    if (!$ok) {
+        : mp_bd_auto_retry(db(), $slug, $rawConfig, $clientId, $_POST['kind'], (int)$user['id'], true, null, $outcome));
+    if (!$ok && $outcome !== 'outcome_unknown') {
         http_response_code(403); exit('This setup request is unavailable for retry.');
     }
     $_SESSION['bd_provision_notice'] = ['tenant_id' => $tenantId, 'client_id' => $clientId,
-        'message' => $setup ? 'Bitdefender setup is queued.' : 'Bitdefender setup is queued for another check.'];
+        'message' => match ($outcome) {
+            'package_available' => 'The client catalogue contains one package with the requested name. Package setup is complete.',
+            'outcome_unknown' => 'The package could not be confirmed. The creation request still needs review.',
+            default => $setup ? 'Bitdefender setup is queued.' : 'Bitdefender setup is queued for another check.',
+        }];
     header('Location: ' . mp_bd_workspace_url('computers', $clientId), true, 303); exit;
 }
 if ($autoVisible && $method === 'GET') {
@@ -113,15 +118,8 @@ if (is_array($provisionFlash) && ($provisionFlash['tenant_id'] ?? null)===$tenan
     $provisionNotice=$provisionFlash['message'];unset($_SESSION['bd_provision_notice']);
 }
 if ($canProvision) {
-    $result=mp_security_gateway_request($slug,'customer_provisions',$provisionConfig,null,null,null,$client['suite_customer_id']);
-    if ($result['ok'] && is_array($result['data']['operations'] ?? null) && count($result['data']['operations'])<=100) {
-        $provisionOperations=[];
-        foreach($result['data']['operations'] as $operation) {
-            $validated=mp_bd_provision_operation($operation,$client['suite_customer_id']);
-            if ($validated===null) {$provisionOperations=null;break;}
-            $provisionOperations[]=$validated;
-        }
-    }
+    $result = mp_bd_provision_operations($slug, $client['suite_customer_id'], $provisionConfig);
+    $provisionOperations = $result['data']['operations'] ?? null;
 }
 if ($installationPost) {
     $_SESSION['bd_install_notice'] = ['tenant' => $tenantId, 'client' => $clientId, 'agent' => (int)$installationAgent['id'],

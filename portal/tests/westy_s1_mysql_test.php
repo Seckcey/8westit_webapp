@@ -154,6 +154,7 @@ check(str_contains($audit,'"native_cancelled":2')&&str_contains($audit,'"items":
 // T4: running installs stay unknown, never become a synthetic or late success.
 foreach([[false,false],[true,false],[true,true]] as [$deferredCancel,$progressFirst]){
 $resetS1();$caps=westy_policy_read($p);$caps['capabilities']['automatic_updates']=true;westy_policy_save($p,1,$caps['revision'],$caps['capabilities']);
+s1_fixture_install_window($p);
 $q=$startS1();$stage=westy_adaptive_stage('install_updates',3600,'Synthetic scan',[['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>1,'type'=>'Driver']]);
 [$job]=$issueS1($q,true,$stage);$claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];$request=$identity($claim);
 $system(3,'terminal_start',$request+['approved'=>false]);

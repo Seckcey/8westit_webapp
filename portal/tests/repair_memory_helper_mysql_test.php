@@ -3,7 +3,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli' || getenv('CI') !== 'true' || getenv('MILEPOST_TEST_DB_ALLOW_DROP') !== 'YES'
     || !in_array(getenv('MILEPOST_TEST_DB_HOST'), ['127.0.0.1','localhost'], true)) exit(2);
-$scenarios = ['absent','server','rejected','verified','adaptive'];
+$scenarios = ['absent','server','rejected','verified','verified_v3','adaptive'];
 if ($argc === 1) {
     foreach ($scenarios as $scenario) {
         $child = proc_open([PHP_BINARY,__FILE__,$scenario],[STDIN,STDOUT,STDERR],$pipes);
@@ -77,6 +77,10 @@ if ($scenario!=='absent') {
         && !$snapshotAccepted('disk_pct','disk_pct','') && !$snapshotAccepted('svc_running','svc_running','')
         && !$snapshotAccepted('cpu','mem','') && !$snapshotAccepted('MEM','MEM','') && !$snapshotAccepted('mem ','mem','')
         && !$snapshotAccepted('mem','mem','',0),'the outcome CHECK preserves exact keys and timeout bounds');
+}
+if ($scenario==='verified_v3') {
+    mp_test_execute_sql_file($p,mp_test_migration('2026-12-07_self_heal_baseline_trigger.sql'));
+    check(self_healing_v2_device_wide_ready($p,3),'verify the original memory helper through setup, delivery and recovery on v3');
 }
 if ($scenario==='absent' || $scenario==='server') {
     if ($scenario==='server') $p->exec("UPDATE agents SET os_name='Windows Server 2022' WHERE tenant_id=1 AND id=1");
@@ -179,6 +183,11 @@ $p->beginTransaction();
 check(repair_execution_claim($p,$job,1),'the workstation claims its exact job');
 $p->commit();
 repair_test_recovered_job($p,$workflow,$job,'mem',52,'MP-PRESTATE-V1 '.$json."\nThe memory helper action completed.");
+require_once $root.'/lib/baseline_repair.php';
+$observations=static fn()=>$p->query('SELECT generation,observed_at,healthy FROM repair_observations ORDER BY generation,observed_at')->fetchAll();
+$thresholdRows=$observations();
+baseline_repair_observe($p,1,'mem','anomalous',99,gmdate('Y-m-d H:i:s'));
+check($observations()===$thresholdRows,'baseline assessments never write to a threshold helper receipt');
 $services=static fn()=>array_values(array_filter($caseLines(),static fn($r)=>str_contains((string)$r['milepost_ref'],';service:')));
 check(!$dispatch(1,true)['ok'] && westy_case_log_sync($p,$workflow) && $services()===[],
     'a resolved alert alone grants neither dispatch nor billing');

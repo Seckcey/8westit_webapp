@@ -37,7 +37,11 @@ $p->exec("CREATE TABLE westy_alert_queues(id INTEGER,tenant_id INTEGER,created_a
     INSERT INTO automation_runs VALUES(31,11,1,41);
     INSERT INTO reported_jobs VALUES(41,1,'error',1,CURRENT_TIMESTAMP),(42,1,'expired',NULL,CURRENT_TIMESTAMP);
     INSERT INTO repair_executions VALUES(1,1,21,41,'automation',1,CURRENT_TIMESTAMP,NULL),(1,1,21,42,'westy',51,CURRENT_TIMESTAMP,NULL);
-    INSERT INTO audit_log VALUES(1,1,'westy_queue_tick_error','item=1 class=PDOException',CURRENT_TIMESTAMP),
+    INSERT INTO audit_log VALUES(1,1,'westy_install_deferred','session=21 reason=outside_window',CURRENT_TIMESTAMP),
+        (2,1,'westy_install_deferred','session=21 reason=outside_window',CURRENT_TIMESTAMP),
+        (1,2,'westy_install_deferred','session=21 reason=outside_window',CURRENT_TIMESTAMP),
+        (1,1,'westy_install_deferred','session=23 reason=outside_window',CURRENT_TIMESTAMP),
+        (1,1,'westy_queue_tick_error','item=1 class=PDOException',CURRENT_TIMESTAMP),
         (2,1,'westy_queue_tick_error','item=1 class=PDOException',CURRENT_TIMESTAMP),
         (1,1,'westy_repair','workflow=11111111-1111-4111-8111-111111111111 alert=11 event=refused reason=approval_blocked',CURRENT_TIMESTAMP),
         (1,1,'westy_queue_tick_error','item=1 class=SENSITIVE',CURRENT_TIMESTAMP)");
@@ -46,7 +50,7 @@ $p->prepare('INSERT INTO westy_diag_probes VALUES(51,21,42,?)')->execute([json_e
 $facts=json_encode(['total_bytes'=>10000,'top_category'=>'none','helper'=>'none','helper_bytes'=>0,'action'=>'none','reason'=>'below_threshold']);
 $p->prepare("INSERT INTO westy_repair_attempts VALUES(1,'11111111-1111-4111-8111-111111111111',31,'failed','captured',?,?)")->execute([$facts,hash('sha256',$facts)]);
 $report=westy_outcome_funnel($p,1);
-$expected=['admitted'=>2,'session_started'=>1,'deferred.device_offline'=>1,'recipe_available'=>1,'recipe_refused.approval_blocked'=>1,
+$expected=['install_deferred.outside_window'=>1,'admitted'=>2,'session_started'=>1,'deferred.device_offline'=>1,'recipe_available'=>1,'recipe_refused.approval_blocked'=>1,
     'recipe_enabled_now'=>2,'recipe_no_action.below_threshold'=>1,'approval_expired'=>1,'probe_unknown.install_updates'=>1,
     'tick_error.PDOException'=>1,'tick_error.other'=>1,'needs_human.execution_unknown'=>1];
 foreach($expected as $key=>$count)funnel_check(($report['mem'][$key]??null)===$count,$key);

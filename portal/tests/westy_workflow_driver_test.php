@@ -36,7 +36,7 @@ copy(__DIR__.'/../lib/westy_autonomy.php',$root.'/westy_autonomy.php');
 copy(__DIR__.'/../lib/westy_routes.php',$root.'/westy_routes.php');
 copy(__DIR__.'/../lib/westy_sponsor.php',$root.'/westy_sponsor.php');
 copy(__DIR__.'/../lib/westy_stop.php',$root.'/westy_stop.php');
-foreach (['westy_case_verdict.php','repair_recipes.php','script_catalog.php'] as $file) copy(__DIR__.'/../lib/'.$file,$root.'/'.$file);
+foreach (['westy_case_verdict.php','repair_recipes.php','westy_case_check_parser.php','script_catalog.php','script_catalog_pins.php'] as $file) copy(__DIR__.'/../lib/'.$file,$root.'/'.$file);
 copy(__DIR__.'/../lib/westy_alert_guides.php',$root.'/westy_alert_guides.php');
 copy(__DIR__.'/../lib/help_catalog.php',$root.'/help_catalog.php');
 copy(__DIR__.'/../lib/westy.php',$root.'/westy.php');

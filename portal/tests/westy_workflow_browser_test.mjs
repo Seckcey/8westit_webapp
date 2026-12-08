@@ -288,7 +288,7 @@ try {
   await writeFile(path.join(fixtureRoot,'portal','lib','westy_workflow.php'),'<?php');
   await writeFile(path.join(fixtureRoot,'portal','lib','westy_alert_queue.php'),'<?php');
   for (const file of ['westy_case_log.php','westy_workflow_learning.php','westy_workflow_policy.php','endpoint_shell_policy.php',
-    'westy_lesson_sources.php','westy_routes.php','repair_recipes.php','script_catalog.php']) {
+    'westy_lesson_sources.php','westy_routes.php','repair_recipes.php','westy_case_check_parser.php','script_catalog.php']) {
     await writeFile(path.join(fixtureRoot,'portal','lib',file),await readFile(path.join(PORTAL,'lib',file)));
   }
   await writeFile(path.join(fixtureRoot,'portal','public','westy_diag.php'),await readFile(path.join(PUBLIC,'westy_diag.php')));
