@@ -162,6 +162,7 @@ foreach ([
     ['after a failed read','up',null,'Feedback is temporarily unavailable.'],
     ['with no matches','none',['items'=>[],'has_more'=>false],null],
     ['with matches','down',$feedbackData,null],
+    ['with helpful matches','up',$helpfulReply,null],
 ] as [$state,$reaction,$data,$error]) {
     $query=mp_feedback_query(['fb_reaction'=>$reaction]);
     ob_start();mp_feedback_render($query,$data,$error);$feedbackHtml=(string)ob_get_clean();
@@ -177,11 +178,16 @@ foreach ([
     }
     if (empty($data['items'])) {
         t('feedback offers no export '.$state,!str_contains($feedbackHtml,'westy_feedback_export.php'));
-    } else {
+    } elseif ($reaction==='down') {
         $exportLink=$links['Export up to 1,000 not-helpful matches']??null;
         t('the not-helpful export label and link match the active filter',
             $exportLink!==null && $exportLink->getAttribute('href')===mp_feedback_link($query,1,true)
             && str_contains($exportLink->getAttribute('href'),'fb_reaction=down'));
+    } else {
+        $exportLink=$links['Export up to 1,000 matches']??null;
+        t('helpful matches use the default export label and link to the filtered set',
+            $exportLink!==null && $exportLink->getAttribute('href')===mp_feedback_link($query,1,true)
+            && !str_contains($feedbackHtml,'Export up to 1,000 not-helpful matches'));
     }
 }
 

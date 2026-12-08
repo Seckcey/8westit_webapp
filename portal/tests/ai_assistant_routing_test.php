@@ -154,7 +154,7 @@ $s15_ai['change_reply'] = static function (array $answer, array $request): array
         $answer['version'] = 2;
         $answer['model_info'] = ['label' => 'Synthetic display name', 'efforts' => [$slot['effort']],
             'default_effort' => $slot['effort'], 'max_input_tokens' => 16000, 'max_output_tokens' => 4000,
-            'capabilities' => ['text'], 'rates' => null, 'rates_basis' => $slot['auth'] === 'subscription' ? 'subscription' : 'unknown'];
+            'capabilities' => ['text', 'structured'], 'rates' => null, 'rates_basis' => $slot['auth'] === 'subscription' ? 'subscription' : 'unknown'];
     }
     $change = $GLOBALS['routingChange'] ?? null;
     return $change === null ? $answer : $change($answer, $request);

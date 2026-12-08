@@ -865,6 +865,14 @@ tenant_scope(1,static function()use($p,$schema):void{
         && (int)$row['cost_micro_usd']===0 && $row['settled_at']!==null && $row['usage_json']===null
         && $f['lab']===[] && $f['runner']===[],'the AI staff hold is released at zero without inference');
 
+    v2_use('v1',V2_RUNNER);
+    $f['roles']=['reviewer'=>'no_structured'];
+    $reviewer=ai_resolve_selection([],'reviewer');
+    $r=$ask($reviewer);
+    v2_check(ai_provider_ready('openai') && $reviewer['_tenant_ai_role_source']==='override' && $reviewer['model']==='grok-text-only'
+        && $r['ok']===false && ($r['reason']??null)==='model_unsupported' && ($r['rejected_before_inference']??null)===true
+        && $f['lab']===[] && $f['runner']===[],'a reviewer without structured output is refused before dispatch even when the base model is ready');
+
     v2_use('xai',V2_RUNNER);
     $selection=ai_resolve_selection([]);
     v2_check(!ai_tenant_answers(['status'=>'active']) && !ai_tenant_answers(['status'=>'disabled']+ai_tenant_context()),
