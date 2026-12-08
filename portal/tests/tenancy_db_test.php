@@ -485,6 +485,8 @@ $ddl = [
         tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_repair_attempts (workflow_id CHAR(36) PRIMARY KEY,
         tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE bitdefender_client_protection (tenant_id INT UNSIGNED NOT NULL, client_id INT UNSIGNED NOT NULL,
+        PRIMARY KEY (tenant_id, client_id)) ENGINE=InnoDB",
     "CREATE TABLE bitdefender_customer_deployments (deployment_id BIGINT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE suite_managed_providers (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
@@ -641,6 +643,14 @@ $operationOwners=mp_pool_preflight_snapshot($pdo);
 t('pool preflight SQL: foreign customer operation authority prevents house rollback',
     mp_pool_preflight_decide($operationOwners,'single')['ok']===false && $operationOwners['foreign_owner_rows']>0);
 $pdo->exec('DELETE FROM customer_device_operations');
+$pdo->exec('INSERT INTO bitdefender_client_protection (tenant_id, client_id) VALUES (2, 21)');
+$edrDecision = mp_pool_preflight_decide(mp_pool_preflight_snapshot($pdo), 'single');
+t('pool preflight SQL: a foreign client EDR choice prevents house rollback',
+    $edrDecision['ok'] === false && $edrDecision['checks']['owner_table_set_complete']
+    && $edrDecision['counts']['foreign_owner_rows'] === 1);
+$pdo->exec('DELETE FROM bitdefender_client_protection WHERE tenant_id = 2 AND client_id = 21');
+t('pool preflight SQL: removing the foreign EDR choice restores the house baseline',
+    mp_pool_preflight_snapshot($pdo) === $houseSnapshot);
 foreach (['customer_security_orders', 'customer_security_installations', 'customer_security_agent_locks',
     'customer_benefit_owner_requests', 'customer_benefit_protection_events', 'customer_benefit_protection_intents',
     'customer_physical_binding_aliases', 'customer_physical_bindings', 'customer_physical_observations',
