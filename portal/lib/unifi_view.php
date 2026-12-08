@@ -116,7 +116,7 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
             <p class="unifi-meta">Console: <code><?= e($row['console_id']) ?></code>. Confirm the selected site belongs to <?= e((string)$client['name']) ?>.</p>
             <form method="post" class="unifi-form"><?php render_unifi_hidden($csrf, $id, 'enable'); ?><input type="hidden" name="revision" value="<?= (int)$row['revision'] ?>">
               <label>UniFi site<select name="unifi_site_id" required><option value="">Choose a verified site</option><?php foreach ($available as $site): ?><option value="<?= e($site['id']) ?>"<?= $site['id'] === $row['unifi_site_id'] ? ' selected' : '' ?>><?= e($site['name'] . ' · ' . $site['reference']) ?></option><?php endforeach; ?></select></label>
-              <label>Customer location<select name="local_site_id"><option value="">Customer-wide</option><?php foreach ($sites as $site): ?><option value="<?= (int)$site['id'] ?>"<?= (int)$site['id'] === (int)$row['local_site_id'] ? ' selected' : '' ?>><?= e($site['name']) ?></option><?php endforeach; ?></select></label>
+              <label>Client location<select name="local_site_id"><option value="">Client-wide</option><?php foreach ($sites as $site): ?><option value="<?= (int)$site['id'] ?>"<?= (int)$site['id'] === (int)$row['local_site_id'] ? ' selected' : '' ?>><?= e($site['name']) ?></option><?php endforeach; ?></select></label>
               <button class="btn-primary">Save and start monitoring</button>
             </form>
             <form method="post" class="unifi-form" autocomplete="off"><?php render_unifi_hidden($csrf, $id, 'rotate'); ?>
@@ -133,7 +133,7 @@ function render_unifi_page(array $client, array $rows, array $sites, array $matc
     <?php endforeach; ?>
     <?php if ($ready): ?>
       <details class="unifi-card"<?= $rows === [] ? ' open' : '' ?>><summary>Add a UniFi connection</summary>
-        <p>In <a href="https://unifi.ui.com/settings/api-keys" target="_blank" rel="noopener noreferrer">UniFi API settings</a>, create a key for Network and the customer’s site. Paste it here. Your UniFi account must own the console, or use an organization key with access to it.</p>
+        <p>In <a href="https://unifi.ui.com/settings/api-keys" target="_blank" rel="noopener noreferrer">UniFi API settings</a>, create a key for Network and the client’s site. Paste it here. Your UniFi account must own the console, or use an organization key with access to it.</p>
         <p class="unifi-meta">Use UniFi OS 5.0.3 or newer and a Network version with the Integration API. Expiring keys need replacement before they expire.</p>
         <form method="post" class="unifi-form" autocomplete="off"><?php render_unifi_hidden($csrf, 0, 'create'); ?>
           <label>Connection name<input name="label" required maxlength="120" placeholder="Main office"></label>

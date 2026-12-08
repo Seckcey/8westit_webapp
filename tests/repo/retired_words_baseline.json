@@ -217,12 +217,6 @@
   "portal/lib/unifi_account_view.php": {
     "workspace": 1
   },
-  "portal/lib/unifi_store.php": {
-    "customer": 2
-  },
-  "portal/lib/unifi_view.php": {
-    "customer": 1
-  },
   "portal/lib/westy_capability_policy.php": {
     "endpoint": 1,
     "tenant": 1,
@@ -372,9 +366,6 @@
   "portal/public/tenants.php": {
     "customer": 1,
     "tenant": 9
-  },
-  "portal/public/unifi_network.php": {
-    "customer": 4
   },
   "portal/public/westy_diag.php": {
     "tenant": 1,

@@ -12,7 +12,7 @@ $user = require_admin($clientId === null ? null : 'unifi_network.php?id=' . $cli
 $client = $clientId === null ? null : client_dashboard_find_client(db(), $clientId);
 if ($client === null) {
     http_response_code(404); layout_header('UniFi unavailable', $user, false);
-    echo '<p>This customer is unavailable.</p>'; layout_footer(); exit;
+    echo '<p>This client is unavailable.</p>'; layout_footer(); exit;
 }
 header('Cache-Control: no-store, private');
 $config = unifi_config(); $ready = unifi_ready($config);
@@ -25,7 +25,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $id = filter_var($_POST['connection_id'] ?? 0, FILTER_VALIDATE_INT) ?: 0;
         if ($action === 'create') {
             $id = unifi_create(db(), $clientId, (int)$user['id'], $_POST, $config);
-            $message = 'Key verified and saved. Choose the UniFi site for this customer to start monitoring.';
+            $message = 'Key verified and saved. Choose the UniFi site for this client to start monitoring.';
         } elseif ($action === 'rotate') {
             unifi_rotate(db(), $clientId, $id, unifi_api_key($_POST['api_key'] ?? null), $config);
             $message = 'Replacement key verified and saved. Review the site and start monitoring again.';
@@ -33,7 +33,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $localSite = ($_POST['local_site_id'] ?? '') === '' ? null : (filter_var($_POST['local_site_id'], FILTER_VALIDATE_INT) ?: 0);
             unifi_enable(db(), $clientId, $id, is_string($_POST['unifi_site_id'] ?? null) ? $_POST['unifi_site_id'] : '',
                 $localSite, filter_var($_POST['revision'] ?? 0, FILTER_VALIDATE_INT) ?: 0);
-            $message = 'Read-only monitoring enabled for this customer and UniFi site. The first refresh is queued.';
+            $message = 'Read-only monitoring enabled for this client and UniFi site. The first refresh is queued.';
         } elseif ($action === 'disable') {
             unifi_disable(db(), $clientId, $id); $message = 'Monitoring paused. The last saved inventory is retained.';
         } elseif ($action === 'remove') {
@@ -47,7 +47,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     catch (DomainException $e) { $_SESSION['unifi_flash'] = ['err', $e->getMessage()]; }
     catch (PDOException $e) {
         $_SESSION['unifi_flash'] = ['err', ($e->errorInfo[1] ?? 0) === 1062
-            ? 'That UniFi site is already assigned to a customer. Review and remove its existing connection before assigning it to another customer.'
+            ? 'That UniFi site is already assigned to a client. Review and remove its existing connection before assigning it to another client.'
             : 'UniFi setup could not be saved. Contact your administrator.'];
     } catch (Throwable $e) { $_SESSION['unifi_flash'] = ['err', 'UniFi setup could not be saved.']; }
     if (isset($_POST['api_key']) && is_string($_POST['api_key']) && function_exists('sodium_memzero')) sodium_memzero($_POST['api_key']);
