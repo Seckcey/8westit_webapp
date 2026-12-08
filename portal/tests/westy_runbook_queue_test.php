@@ -111,6 +111,15 @@ PHP);
     $seed->execute([21,2,'Foreign runbook','Foreign body','approved','other:reviewer','2026-11-23',99,50]);
     $html = $hub('tech');
     $dom = new DOMDocument();
+    $pdo->exec("INSERT INTO westy_recipe_requests VALUES(1,'broad-request',5,4,'2026-11-18'),
+        (1,'recent-request',5,2,'2026-11-29'),(1,'older-request',5,2,'2026-11-19'),
+        (1,'also-older-request',5,2,'2026-11-19')");
+    $ranked = $hub('tech');
+    $positions = array_map(static fn($name) => strpos($ranked,'>'.$name.'<'),
+        ['broad-request','recent-request','also-older-request','older-request','request-local']);
+    $ordered = $positions;
+    sort($ordered,SORT_NUMERIC);
+    queue_check(!in_array(false,$positions,true) && $ordered === $positions,'recipe requests rank by cases, clients, recency and cause');
     $dom->loadHTML($html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
     $xpath = new DOMXPath($dom);
     $section = '//section[@id="westy-runbooks"]';

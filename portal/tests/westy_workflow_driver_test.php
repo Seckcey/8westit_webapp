@@ -36,8 +36,14 @@ copy(__DIR__.'/../lib/westy_autonomy.php',$root.'/westy_autonomy.php');
 copy(__DIR__.'/../lib/westy_routes.php',$root.'/westy_routes.php');
 copy(__DIR__.'/../lib/westy_sponsor.php',$root.'/westy_sponsor.php');
 copy(__DIR__.'/../lib/westy_stop.php',$root.'/westy_stop.php');
-foreach (['westy_case_verdict.php','repair_recipes.php','westy_case_check_parser.php','script_catalog.php',
-    'script_catalog_pins.php'] as $file) copy(__DIR__.'/../lib/'.$file,$root.'/'.$file);
+foreach (['westy_case_verdict.php','repair_recipes.php','westy_case_check_parser.php','script_catalog.php','script_catalog_pins.php'] as $file) copy(__DIR__.'/../lib/'.$file,$root.'/'.$file);
+copy(__DIR__.'/../lib/westy_alert_guides.php',$root.'/westy_alert_guides.php');
+copy(__DIR__.'/../lib/help_catalog.php',$root.'/help_catalog.php');
+copy(__DIR__.'/../lib/westy.php',$root.'/westy.php');
+file_put_contents($root.'/westy_workflow_learning.php','<?php');
+require_once $root.'/westy_alert_guides.php';
+require_once __DIR__.'/fixtures/westy_alert_guide_catalog.php';
+help_catalog_use_dir(__DIR__.'/../resources/help');
 require_once __DIR__.'/../lib/capabilities.php';
 // This historical fixture has no AI staff registry (its PDO is a stand-in), so the registry seams are
 // the not-installed no-ops. The real registry runs in ai_staff_test.php and ai_staff_mysql_test.php.
@@ -164,6 +170,8 @@ function westy_workflow_alert(PDO $pdo,int $id): ?array {
     return $id===101 ? ['rule_key'=>$GLOBALS['fixture']['alert_rule']] : null;
 }
 function westy_case_recall(PDO $pdo, array $session): array { return ['cases'=>[],'context'=>'Synthetic historical outcomes (not permission)']; }
+function westy_case_session_scope(PDO $pdo,array $session): ?array { return ['alert_rule'=>$GLOBALS['fixture']['alert_rule']??null]; }
+function westy_case_reference_json(array $record,int $flags,array $headings): string { return json_encode($record,$flags|JSON_THROW_ON_ERROR); }
 function westy_workflow_can_work(PDO $pdo, int $sid): bool {
     global $fixture;
     $fixture['ownership_checks']++;
@@ -228,6 +236,37 @@ function driver_run(array $overrides=[]): array {
     return $fixture;
 }
 $result=driver_run();
+$guideCase = ['alert_rule'=>'mem','done'=>true];
+$catalogTurn = driver_run($guideCase);
+$envelope = json_decode($catalogTurn['wire'],true,32,JSON_THROW_ON_ERROR);
+$catalogVersion = help_catalog_index('staff')['version'];
+driver_check(westy_alert_guide_ids($envelope['untrusted_data']['fields']['help_guides'] ?? '') === ['mp-alert-memory-cpu']
+    && in_array('session=10 guides=mp-alert-memory-cpu catalog='.$catalogVersion,$catalogTurn['audit'],true),
+    'the vendored guide reaches the planner and its catalog version is audited');
+guide_fixture_catalog([]);
+$withoutGuide = driver_run($guideCase);
+driver_check(!in_array('assistant_diag_guides',$withoutGuide['trace'],true) && !str_contains($withoutGuide['wire'],'help_guides'),
+    'an empty staff catalog preserves the original turn and audit');
+$fixtureGuide = guide_fixture_article('mp-alert-memory-cpu','Synthetic staff reference.');
+guide_fixture_catalog([$fixtureGuide]);
+$guided = driver_run($guideCase);
+$envelope = json_decode($guided['wire'],true,32,JSON_THROW_ON_ERROR);
+driver_check(westy_alert_guide_ids($envelope['untrusted_data']['fields']['help_guides']) === [$fixtureGuide['id']]
+    && in_array(WESTY_ALERT_GUIDE_INSTRUCTION,$envelope['instructions'],true)
+    && !str_contains($guided['prompt'],'Synthetic staff reference.') && !str_contains(implode(' ',$envelope['instructions']),'Synthetic staff reference.')
+    && count(array_keys($guided['trace'],'assistant_diag_guides',true)) === 1
+    && in_array('session=10 guides=mp-alert-memory-cpu catalog=0.4.5',$guided['audit'],true),
+    'the alert planner receives and audits the fitted staff guide once');
+$probeTrail = array_map(static fn(int $seq): array => ['seq'=>$seq,'decision'=>'approved','result_excerpt'=>str_repeat('x',4000)],range(1,6));
+foreach ([4000,3800] as $lastBytes) {
+    $probeTrail[0]['result_excerpt'] = str_repeat('x',$lastBytes);
+    $crowded = driver_run($guideCase + ['evidence'=>$probeTrail]);
+    $envelope = json_decode($crowded['wire'],true,32,JSON_THROW_ON_ERROR);
+    driver_check($envelope['untrusted_data']['truncated'] && ($envelope['untrusted_data']['fields']['help_guides'] ?? '') === ''
+        && !in_array(WESTY_ALERT_GUIDE_INSTRUCTION,$envelope['instructions'],true) && !in_array('assistant_diag_guides',$crowded['trace'],true),
+        'guide instructions and audit require a whole entry in the actual turn');
+}
+help_catalog_use_dir(__DIR__.'/../resources/help');
 foreach (['wuauserv','BITS'] as $name) {
     $undo=driver_run(['alert_rule'=>'svc_running:'.$name,'alert_cleared'=>true,'attempt'=>['state'=>'undoing','rollback_state'=>'pending']]);
     driver_check(($undo['repair_calls']??0)===1 && $undo['provider_calls']===0 && $undo['dispatches']===[],
