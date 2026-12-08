@@ -143,6 +143,7 @@ const SKIP = {
   'palette_data.php': 'JSON endpoint (command palette)',
   'patches_action.php': 'JSON action endpoint',
   'patches_data.php': 'JSON endpoint (updates table data)',
+  'patch_rollout_holds.php': 'JSON endpoint (waiting computers for a rollout)',
   'patches_export.php': 'file download (CSV)',
   'snmp_interface_history_data.php': 'JSON endpoint (interface charts)',
   'status.php': 'JSON health endpoint',
