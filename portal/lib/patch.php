@@ -578,15 +578,24 @@ function patch_rollout_health_view(PDO $pdo, array $rollout, int $nowTs): array
 }
 
 /** Recurring patch-plan templates for the bound tenant. Pre-migration tolerant for the UI. */
-function patch_rollout_schedules_list(): array
+function patch_rollout_schedules_list(?int $clientId = null): array
 {
+    $tenant = tenant_require();
     try {
-        return tenant_query(db(),
-            'SELECT * FROM patch_rollout_schedules WHERE tenant_id=? ORDER BY name,id',
-            [tenant_require()]
-        )->fetchAll();
+        // Resolve the whole list in one read on the polling page. A global plan has no owning client.
+        return tenant_query(db(), "SELECT s.*, c.update_time_zone FROM patch_rollout_schedules s
+            LEFT JOIN sites site ON s.scope_type='site' AND site.id=s.scope_id
+            LEFT JOIN device_groups g ON s.scope_type='group' AND g.id=s.scope_id
+            LEFT JOIN agents a ON s.scope_type='device' AND a.id=s.scope_id AND a.tenant_id=s.tenant_id
+            LEFT JOIN clients c ON c.tenant_id=s.tenant_id AND c.id=CASE s.scope_type
+                WHEN 'client' THEN s.scope_id WHEN 'site' THEN site.client_id WHEN 'group' THEN g.client_id WHEN 'device' THEN a.client_id END
+            WHERE s.tenant_id=? AND (? IS NULL OR c.id=?) ORDER BY s.name,s.id", [$tenant,$clientId,$clientId])->fetchAll();
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
-    catch (Throwable $e) { return []; }
+    catch (PDOException $e) {
+        if ($clientId !== null) throw $e;
+        if ($e->getCode() !== '42S22' || !str_contains($e->getMessage(), 'update_time_zone')) return [];
+        return tenant_query(db(), 'SELECT * FROM patch_rollout_schedules WHERE tenant_id=? ORDER BY name,id', [$tenant])->fetchAll();
+    }
 }
 
 

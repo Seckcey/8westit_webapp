@@ -4,10 +4,11 @@ require_once __DIR__.'/../lib/render.php';
 require_once __DIR__.'/../lib/help_page.php';
 require_once __DIR__.'/../lib/client_dashboard.php';
 require_once __DIR__.'/../lib/client_autonomy.php';
+require_once __DIR__.'/../lib/patch_schedule.php';
 enforce_https();
 $user=require_login();
 if(!in_array($user['role']??null,['admin','tech'],true)){http_response_code(403);exit('Staff access required.');}
-$clientId=client_dashboard_requested_id($_GET,$_SERVER['QUERY_STRING']??null);
+$clientId=client_autonomy_requested_id($_GET,$_SERVER['QUERY_STRING']??null);
 $client=$clientId===null?null:client_autonomy_find(db(),$clientId);
 if(!$client){http_response_code(404);layout_header('Client unavailable',$user);echo '<p>Client unavailable.</p>';layout_footer();exit;}
 $admin=$user['role']==='admin';$error=null;
@@ -30,6 +31,9 @@ if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
             case 'updates_pause':client_updates_pause(db(),$clientId,client_autonomy_date($text('until'),true));break;
             case 'updates_stop':client_updates_stop(db(),$clientId);break;
             case 'updates_resume':client_updates_resume(db(),$clientId,$revision);break;
+            case 'update_time_zone':
+                if (!isset($_POST['update_time_zone'])) throw new DomainException('Choose an update time zone.');
+                client_update_time_zone_set(db(), $clientId, $text('update_time_zone'));break;
             case 'consent_add':
                 $classes=$_POST['classes']??[];
                 if(!is_array($classes)||array_filter($classes,static fn($v):bool=>!is_string($v)))throw new DomainException('Choose listed kinds of work.');
@@ -68,6 +72,33 @@ try{
         }
     }
 }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;$available=false;$error='These settings could not be read. Reload and try again.';}
+$zoneInstalled = array_key_exists('update_time_zone', $client);
+$currentZone = $client['update_time_zone'] ?? null;
+$showPreview = ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && array_key_exists('preview_zone', $_GET);
+$proposedZone = $showPreview ? $_GET['preview_zone'] : $currentZone;
+$zoneError = null;
+$zonePreviews = [];
+if ($available && $installed && $zoneInstalled && $showPreview) {
+    if (!patch_schedule_zone_valid($proposedZone)) {
+        $zoneError = 'Time zone not recognised.';
+    } else {
+        require_once __DIR__.'/../lib/patch.php';
+        try {
+            $now = time();
+            foreach (patch_rollout_schedules_list($clientId) as $schedule) {
+                $zonePreviews[] = [
+                    'name'=>$schedule['name'], 'enabled'=>(bool)$schedule['is_enabled'],
+                    'current'=>patch_schedule_preview($schedule, $now, $currentZone),
+                    'proposed'=>patch_schedule_preview($schedule, $now, $proposedZone),
+                ];
+            }
+        } catch (PDOException $e) {
+            if (westy_stop_retryable_database_error($e)) throw $e;
+            error_log('[milepost] Update schedule list unavailable for tenant '.tenant_require().' client '.$clientId);
+            $zoneError = 'Next run unavailable. Reload to preview the schedules.';
+        }
+    }
+}
 $revision=(int)($row['revision']??0);
 layout_header('Autonomy',$user);
 ?>
@@ -120,6 +151,49 @@ layout_header('Autonomy',$user);
 <label for="until">Pause until (UTC, optional)</label><input type="datetime-local" id="until" name="until"><p class="muted small">Leave blank to pause until an administrator resumes updates.</p>
 <button name="action" value="updates_pause" type="submit">Pause updates</button><button name="action" value="updates_stop" type="submit">Stop updates</button>
 <?php if($admin): ?><button name="action" value="updates_resume" type="submit">Resume updates</button><?php endif; ?></form>
+</section>
+<section class="card"><h2>Update time zone</h2>
+<?php if (!$zoneInstalled): ?>
+<p>Recurring updates use UTC. Time zone settings are not installed yet.</p>
+<?php else: ?>
+<p>Current time zone: <strong><?= e(patch_schedule_zone_valid($currentZone) ? ($currentZone ?: 'UTC (current default)') : 'Time zone not recognised') ?></strong>.</p>
+<p>Changing this zone keeps the scheduled clock time for this client's recurring updates. Maintenance windows and all-computer schedules use UTC.</p>
+<form method="get" action="client_autonomy.php">
+<input type="hidden" name="id" value="<?= e((string)$clientId) ?>">
+<label for="preview-zone">Time zone for recurring updates</label>
+<select id="preview-zone" name="preview_zone">
+<?php if (!patch_schedule_zone_valid($proposedZone)): ?><option selected disabled>Choose a time zone</option><?php endif; ?>
+<option value="" <?= $proposedZone === null || $proposedZone === '' ? 'selected' : '' ?>>UTC (current default)</option>
+<?php foreach (DateTimeZone::listIdentifiers() as $identifier): ?>
+<option value="<?= e($identifier) ?>" <?= $identifier === $proposedZone ? 'selected' : '' ?>><?= e($identifier) ?></option>
+<?php endforeach; ?>
+</select>
+<button type="submit">Preview</button>
+</form>
+<?php if ($zoneError !== null): ?><p role="alert"><?= e($zoneError) ?></p>
+<?php elseif ($showPreview): ?>
+<?php if (!$zonePreviews): ?><p>This client has no recurring update schedules.</p>
+<?php else: ?>
+<div class="table-wrap"><table data-phone="stack"><thead><tr><th scope="col">Schedule</th><th scope="col">Current next run</th><th scope="col">Next run in proposed zone</th></tr></thead><tbody>
+<?php foreach ($zonePreviews as $item): ?>
+<tr><th scope="row"><?= e($item['name']) ?><?= $item['enabled'] ? '' : ' (off, times shown if enabled)' ?></th>
+<?php foreach ([$item['current'], $item['proposed']] as $preview): ?>
+<td><?php if ($preview['next_run_at'] === null): ?><?= e($preview['next_run_status']) ?>
+<?php else: ?><?= e($preview['next_run_local']) ?>
+<?php if ($preview['time_zone'] !== 'UTC'): ?><br><?= e($preview['next_run_at']) ?> UTC<?php endif; ?>
+<?php endif; ?></td>
+<?php endforeach; ?></tr>
+<?php endforeach; ?></tbody></table></div>
+<?php endif; ?>
+<?php if ($admin): ?>
+<form method="post" action="client_autonomy.php?id=<?= e((string)$clientId) ?>">
+<input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+<input type="hidden" name="action" value="update_time_zone">
+<input type="hidden" name="update_time_zone" value="<?= e($proposedZone) ?>">
+<button type="submit">Save <?= e($proposedZone ?: 'UTC (current default)') ?></button>
+</form>
+<?php else: ?><p>An MSP administrator can save this change.</p><?php endif; ?>
+<?php endif; endif; ?>
 </section>
 <section class="card"><h2>Consent records</h2><p>These optional records keep evidence of an agreement. They do not change Westy's permissions. Only a document fingerprint is kept; the document itself is not stored.</p>
 <?php if(!$evidence): ?><p>No consent records.</p><?php else: ?><div class="table-wrap"><table data-phone="stack"><thead><tr><th>Signer</th><th>Work</th><th>Dates (UTC)</th><th>Document fingerprint</th><th>Status</th></tr></thead><tbody>

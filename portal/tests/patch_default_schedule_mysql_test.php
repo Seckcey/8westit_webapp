@@ -207,6 +207,11 @@ $q("INSERT INTO patch_rollout_targets(rollout_id,agent_id,ring,state,last_error)
 foreach ([1 => 2, 2 => 1] as $tenantId => $otherTenantId) {
     $reply = json_decode($run("data-$tenantId"), true, 512, JSON_THROW_ON_ERROR);
     check($reply['ok'] === true, "tenant $tenantId can read rollout data");
+    check(count($reply['schedules']) > 0, "tenant $tenantId still sees its schedules before the time zone migration");
+    foreach ($reply['schedules'] as $legacySchedule) {
+        check($legacySchedule['time_zone'] === 'UTC' && array_key_exists('next_run_at', $legacySchedule),
+            'before the time zone migration, schedule data still provides a UTC preview');
+    }
     $rows = array_column($reply['rollouts'], null, 'id');
     check(($rows[$failedRolloutIds[$tenantId]]['failures'] ?? null) === [$expectedFailures[$tenantId]],
         "tenant $tenantId receives its failed computer's display name, ring and exact agent error");
@@ -491,6 +496,105 @@ check($aggregate !== null && get_class($aggregate) === RuntimeException::class
     'ensure reports the failed client after the later eligible client commits');
 $p->exec('DROP TRIGGER refuse_fixture_standard');
 check(patch_default_schedules_ensure($p, $now) === 1, 'retry creates just the missing schedule');
+
+$q('UPDATE patch_rollout_schedules SET is_enabled=1 WHERE tenant_id=1 AND id=?', [$first]);
+$legacySlot = '2027-03-03 18:00:00';
+$legacyRun = $expand($first, $legacySlot);
+check($legacyRun !== null && patch_rollout_get($legacyRun)['scheduled_for'] === $legacySlot,
+    'before the zone migration the standard schedule still expands in UTC');
+mp_test_execute_sql_file($p, mp_test_migration('2026-12-08_client_update_time_zone.sql'));
+$q("UPDATE clients SET update_time_zone='America/New_York' WHERE tenant_id=1 AND id=1");
+$q("UPDATE clients SET update_time_zone='Australia/Sydney' WHERE tenant_id=2 AND id=2");
+$previewId = $custom(1,'device',1,1);
+$q("UPDATE patch_rollout_schedules SET recurrence='weekly',dow=3,at_time='18:00:00' WHERE tenant_id=1 AND id=?", [$previewId]);
+$previewRows = array_column(json_decode($run('data-1'),true,512,JSON_THROW_ON_ERROR)['schedules'],null,'id');
+$display = $previewRows[$previewId];
+$displayTs = strtotime($display['next_run_at'].' UTC');
+check($display['time_zone'] === 'America/New_York' && $displayTs !== false
+    && patch_schedule_due_slot($schedule($previewId), $displayTs, 'America/New_York') === $display['next_run_at']
+    && $display['next_run_local'] === (new DateTimeImmutable('@'.$displayTs))->setTimezone(new DateTimeZone('America/New_York'))->format('Y-m-d H:i:s e')
+    && $previewRows[$global]['time_zone'] === 'UTC', 'the actual staff endpoint reports the scheduler-verified device slot and keeps global schedules in UTC');
+$q("UPDATE clients SET update_time_zone='US/Eastern' WHERE tenant_id=1 AND id=1");
+$invalidDisplay = array_column(json_decode($run('data-1'),true,512,JSON_THROW_ON_ERROR)['schedules'],null,'id')[$previewId];
+check($invalidDisplay['next_run_at'] === null && $invalidDisplay['next_run_status'] === 'Time zone not recognised'
+    && $expand($previewId, '2027-03-10 23:00:00') === null, 'an unrecognised stored zone has no staff estimate and creates no rollout');
+$q("UPDATE clients SET update_time_zone='America/New_York' WHERE tenant_id=1 AND id=1");
+$q('INSERT INTO sites(id,client_id) VALUES(213,1),(214,2)');
+$q('INSERT INTO device_groups(id,client_id) VALUES(215,1),(216,2)');
+foreach (['client'=>1,'site'=>213,'group'=>215,'device'=>1] as $type=>$scopeId) {
+    check(patch_schedule_zone($p, ['tenant_id'=>1,'scope_type'=>$type,'scope_id'=>$scopeId]) === 'America/New_York',
+        "$type schedule inherits the owning client's zone");
+}
+foreach (['client'=>2,'site'=>214,'group'=>216,'device'=>2,'global'=>null] as $type=>$scopeId) {
+    check(patch_schedule_zone($p, ['tenant_id'=>1,'scope_type'=>$type,'scope_id'=>$scopeId]) === null,
+        "$type scope never inherits a foreign client's zone");
+}
+foreach (['2027-03-10 23:00:00','2027-03-17 22:00:00','2027-11-03 22:00:00','2027-11-10 23:00:00'] as $expected) {
+    $before = gmdate('Y-m-d H:i:s', strtotime($expected.' UTC') - 1);
+    check($expand($first, $before) === null, "the standard plan waits until $expected UTC");
+    $zonedRun = $expand($first, $expected);
+    check($zonedRun !== null && patch_rollout_get($zonedRun)['scheduled_for'] === $expected
+        && $schedule($first)['last_run_at'] === $expected && $expand($first, $expected) === null, "one New York rollout at $expected UTC");
+}
+// The production primary key is globally unique. Shadow clients only on this connection
+// so both tenants can have the exact same numeric id and the isolation check is observable.
+$p->exec('CREATE TEMPORARY TABLE clients(id INT,tenant_id INT,update_time_zone VARCHAR(64),PRIMARY KEY(tenant_id,id))');
+try {
+    $q("INSERT INTO clients VALUES(1,2,'Australia/Sydney'),(1,1,'America/New_York')");
+    tenant_unbind();
+    try {
+        tenant_scope(2, static function () use ($p): void {
+            check(patch_schedule_zone($p, ['tenant_id'=>2,'scope_type'=>'client','scope_id'=>1]) === 'Australia/Sydney',
+                'the colliding id resolves to the second tenant inside its own scope');
+        });
+    } finally { tenant_bind(1); }
+    check($expand($first, '2027-11-17 07:00:00') === null, 'the other tenant cannot advance the New York schedule');
+    $collisionRun = $expand($first, '2027-11-17 23:00:00');
+    check($collisionRun !== null && patch_rollout_get($collisionRun)['scheduled_for'] === '2027-11-17 23:00:00',
+        'same-id clients in different tenants produce the first tenant’s own UTC slot');
+} finally { $p->exec('DROP TEMPORARY TABLE clients'); }
+
+require_once $root.'/lib/client_autonomy.php';
+$allSchedules = static fn() => $q('SELECT * FROM patch_rollout_schedules ORDER BY tenant_id,id')->fetchAll(PDO::FETCH_ASSOC);
+$beforeZoneSave = $allSchedules();
+$q("INSERT INTO users(id,tenant_id,is_active,role) VALUES(300,1,1,'tech')");
+$saveZone = static function (int $uid, int $client, string $zone, string $csrf='synthetic-s1-csrf') use ($p): void {
+    $previous = [$_SERVER['REQUEST_METHOD'] ?? null, $_POST, $GLOBALS['s1_fixture_user'] ?? null];
+    try {
+        $_SERVER['REQUEST_METHOD'] = 'POST';
+        $_POST = ['csrf'=>$csrf];
+        $GLOBALS['s1_fixture_user'] = ['id'=>$uid,'tenant_id'=>1,'role'=>'admin']; // The locked database role is authoritative.
+        client_update_time_zone_set($p, $client, $zone);
+    } finally { [$_SERVER['REQUEST_METHOD'], $_POST, $GLOBALS['s1_fixture_user']] = $previous; }
+};
+foreach ([
+    [300,1,'UTC','Only a current MSP administrator can do that.'],
+    [1,2,'UTC','Client unavailable.'],
+    [1,1,'US/Eastern','Time zone not recognised.'],
+] as [$uid,$client,$zone,$message]) {
+    try { $saveZone($uid,$client,$zone); throw new RuntimeException('Expected a refused zone save'); }
+    catch (DomainException $e) { check($e->getMessage() === $message, $message); }
+}
+try { $saveZone(1,1,'UTC','invalid'); throw new LogicException('A save without CSRF was accepted'); }
+catch (RuntimeException $e) { check($e->getMessage() === 'Invalid CSRF token', 'zone save checks CSRF'); }
+$savedZones = static fn() => $q('SELECT update_time_zone FROM clients WHERE id IN (1,2) ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
+check($savedZones() === ['America/New_York','Australia/Sydney'] && $audit('client_update_time_zone') === [],
+    'rejected saves preserve both clients and write no success audit');
+$saveZone(1,1,'America/Los_Angeles');
+check($savedZones() === ['America/Los_Angeles','Australia/Sydney'], 'an administrator updates only the named client');
+$saveZone(1,1,'');
+check($savedZones() === [null,'Australia/Sydney'] && $allSchedules() === $beforeZoneSave,
+    'clearing the zone restores NULL and every schedule row is identical, including enable and last run fields');
+$auditRows = $q("SELECT tenant_id,user_id,detail FROM audit_log WHERE action='client_update_time_zone' ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+check(count($auditRows) === 2, 'both successful saves have one audit record');
+foreach ([['America/New_York','America/Los_Angeles'],['America/Los_Angeles',null]] as $index=>[$oldZone,$newZone]) {
+    $entry = $auditRows[$index];
+    check((int)$entry['tenant_id'] === 1 && (int)$entry['user_id'] === 1
+        && json_decode($entry['detail'], true, 8, JSON_THROW_ON_ERROR) ===
+            ['client_id'=>1,'old'=>['update_time_zone'=>$oldZone],'new'=>['update_time_zone'=>$newZone]],
+        'audit identifies the tenant, administrator, client and zone change');
+}
+
 $q("UPDATE tenants SET status='suspended' WHERE id=1");
 try { patch_default_schedules_ensure($p, $now); throw new RuntimeException('Inactive tenant unexpectedly accepted'); }
 catch (TenantLifecycleInvalid $e) { check(true, 'a lifecycle refusal propagates unchanged'); }
