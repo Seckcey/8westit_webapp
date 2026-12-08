@@ -63,10 +63,10 @@ try {
 $p->query('ANALYZE TABLE audit_log')->fetchAll();
 $planReader=new PDO($dsn.';dbname='.$schema,$config['db']['user'],$config['db']['pass'],
     $options+[PDO::ATTR_STATEMENT_CLASS=>[RecipeAllowReadStatement::class]]);
-$checkPlan=static function(bool $present) use($planReader,$expect): void {
+$checkPlan=static function(bool $present, string $key='maint_clear_temp') use($planReader,$expect): void {
     $planReader->beginTransaction();
     try {
-        $read=recipe_fixture_explain_read($planReader,1,'maint_clear_temp');
+        $read=recipe_fixture_explain_read($planReader,1,$key);
         $expect($read['allowed']===$present && $read['indexed'],
             'exact FOR SHARE reader uses idx_audit_tenant_action_id '.($present?'with':'without').' an allow: '.json_encode($read['plan']));
     } finally { $planReader->rollBack(); }
@@ -79,10 +79,11 @@ $succeeds = static function (callable $write): bool {
 $catalog = array_column(mp_builtin_script_catalog(), 'body', 'key');
 $record = $p->prepare("INSERT INTO audit_log(tenant_id,user_id,action,detail,actor_type,ai_staff_id,created_at)
     VALUES(?,?,'client_recipe_allow',?,?,?,?)");
-foreach (['maint_clear_temp'] as $key) {
+foreach (WESTY_ALLOW_RECIPES as $key) {
     $body = $catalog[$key] ?? null;
     $expect(is_string($body) && isset(MP_SCRIPT_CATALOG_PINS[$key]), "$key is available for the two-tenant cases");
     if (!is_string($body) || !isset(MP_SCRIPT_CATALOG_PINS[$key])) continue;
+    $compact = $key === 'fix_compact_os';
     $pin = MP_SCRIPT_CATALOG_PINS[$key];
     $detail = static fn(int $client, string $state): string => "client=$client recipe=$key pin=$pin state=$state";
     $allowed = static fn(): bool => westy_recipe_allowed($p, 1, $key);
@@ -91,7 +92,7 @@ foreach (['maint_clear_temp'] as $key) {
     $delivery = static fn(string $owner, ?int $session=null): bool =>
         westy_recipe_allow_delivery_ok($p, ['owner_kind'=>$owner, 'session_id'=>$session], $job, $agent);
     $expect(!$allowed(), "$key starts without an allow");
-    $expect($delivery('operator'), "$key operator receipt delivers without an allow");
+    $expect($delivery('operator') === !$compact, "$key operator delivery follows the one-card rule for CompactOS");
     foreach (['automation', 'schedule', 'westy', 'rollback', 'unrecognised'] as $owner) {
         $expect(!$delivery($owner), "$key refuses an unallowed $owner receipt");
     }
@@ -121,7 +122,7 @@ foreach (['maint_clear_temp'] as $key) {
         $record->execute([1, 1, $detail(12, 'stopped'), 'user', null, '2020-01-03']);
         $record->execute([1, 1, $detail(1, 'allowed'), 'user', null, '2020-01-03']);
         $expect($allowed() && !westy_recipe_allowed($p, 12, $key), "$key human allow is client-specific");
-        $expect($delivery('schedule') && !westy_recipe_allow_skip($p, 1, $body), "$key allowed unattended run can reserve and deliver");
+        $expect($delivery('schedule') === !$compact && westy_recipe_allow_skip($p, 1, $body) === $compact, "$key saved client allow respects card-only status");
         $expect(!$delivery('rollback') && !$delivery('unrecognised'), "$key an allow cannot authorize a rollback or unknown owner");
         foreach ([
             ['ai_staff', 1, 9, $detail(1, 'allowed')], ['system', null, null, $detail(1, 'stopped')],
@@ -162,7 +163,18 @@ foreach (['maint_clear_temp'] as $key) {
     $expect(!$succeeds(fn()=>client_autonomy_recipe_allow($p, 1, $revision, 'other', 'Test request')), 'unknown recipe refuses');
     $expect($succeeds(fn()=>client_autonomy_recipe_allow($p, 1, $revision, $key, 'Reviewed test fix')) && $allowed(),
         "$key administrator allows and the committed audit decision reads true");
-    $checkPlan(true);
+    $checkPlan(true,$key);
+    if ($compact) {
+        foreach ([[],['execution'=>['kind'=>'schedule','subject_id'=>1]],['execution'=>['kind'=>'automation','subject_id'=>1]],
+            ['execution'=>['kind'=>'automation','subject_id'=>1,'session_id'=>1]]] as $mintOptions) {
+            $refused=false;
+            try { mp_job_insert($p,4,null,'powershell',$body,$mintOptions); } catch (WestyRecipeNotAllowed) { $refused=true; }
+            $expect($refused,'a saved CompactOS allow cannot mint without this run\'s exact card, including off the fence');
+        }
+        client_autonomy_recipe_stop($p,1,0,$key,'Stop card-only CompactOS');
+        $expect(!$allowed(),'a client can withdraw the saved CompactOS decision');
+        continue;
+    }
     $baseId = 210;
     foreach (['unmarked','manual without receipt','operator receipt','saved run','picked','unrelated'] as $offset=>$kind) {
         $id = $baseId + $offset;

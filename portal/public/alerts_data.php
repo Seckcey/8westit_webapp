@@ -238,7 +238,7 @@ foreach (maintenance_windows_list() as $w) {
 $def     = alert_default_thresholds();
 $metrics = [];
 $metricKeys = ['cpu', 'mem', 'disk_pct', 'disk_free_gb', 'disk_health', 'net_up_kbps', 'net_down_kbps', 'temp_c', 'proc_running', 'eventlog_error_count'];
-$customMetricKeys = ['custom_print_jobs_stuck'=>true,'custom_restart_overdue_days'=>true,'custom_component_cleanup_due'=>true]; // Built-in rules, configurable even before the first sample.
+$customMetricKeys = ['custom_print_jobs_stuck'=>true,'custom_restart_overdue_days'=>true,'custom_component_cleanup_due'=>true,'custom_compact_os_due'=>true]; // Built-in rules, configurable even before the first sample.
 // Keep an already-authored custom rule editable even if its raw sample has aged out of retention.
 // These rows came from the tenant-scoped policy read above.
 foreach ($rules as $rule) {

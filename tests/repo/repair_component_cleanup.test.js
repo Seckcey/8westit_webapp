@@ -49,6 +49,6 @@ test('dispatch protects either side of the cleanup pair before the cross-automat
 
 test('only the named cleanup predicate and completed-job proof supply historical delivery time', () => {
   const observation = repair.split('$printDeliveryAt = null;')[1].split('$serviceObservationRun=null;')[0];
-  assert.match(observation, /mp_catalog_component_cleanup\(\$e\['rule_key'\], \$job\['payload'\]\)\)\s*&& westy_queue_print_verify_agent\(\$pdo, westy_queue_active\(\$pdo\), null, \(int\)\$job\['id'\]\) === \(int\)\$w\['agent_id'\]/);
+  assert.match(observation, /mp_catalog_component_cleanup\(\$e\['rule_key'\], \$job\['payload'\]\) \|\| mp_catalog_compact_os\(\$e\['rule_key'\], \$job\['payload'\]\)\)\s*&& westy_queue_print_verify_agent\(\$pdo, westy_queue_active\(\$pdo\), null, \(int\)\$job\['id'\]\) === \(int\)\$w\['agent_id'\]/);
   assert.match(observation, /\$printDeliveryAt = self_healing_v2_utc_parse\(\$receipt\['delivered_at'\]\)/);
 });

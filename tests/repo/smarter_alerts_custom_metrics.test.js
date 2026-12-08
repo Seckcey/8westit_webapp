@@ -45,7 +45,7 @@ test('only successful attributed scheduled jobs can store samples', () => {
 });
 
 test('Only Spooler, Windows and C: are assigned instances and device output cannot specify one', () => {
-  assert.match(LIB, /const MP_SCRIPT_METRIC_INSTANCES = \['custom_print_jobs_stuck' => 'Spooler', 'custom_restart_overdue_days' => 'Windows', 'custom_component_cleanup_due' => 'C:'\];/);
+  assert.match(LIB, /const MP_SCRIPT_METRIC_INSTANCES = \['custom_print_jobs_stuck' => 'Spooler', 'custom_restart_overdue_days' => 'Windows', 'custom_component_cleanup_due' => 'C:', 'custom_compact_os_due' => 'C:'\];/);
   const evaluator = LIB.split('function script_metric_eval(')[1].split('\n}')[0];
   assert.ok(evaluator.includes(String.raw`/^MP-METRIC:\s*(custom_[a-z0-9][a-z0-9_]{0,32})\s*=\s*(-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)$/`));
   assert.match(evaluator, /\$samples = \[\];\s*foreach \(\$values as \$key => \$value\) \$samples\[\] = \[\$key, MP_SCRIPT_METRIC_INSTANCES\[\$key\] \?\? '', \$value\];\s*return \$samples;\s*$/);
@@ -67,7 +67,7 @@ test('both result paths invoke the guarded custom-metric hook after their durabl
 });
 
 test('the rule editor offers the built-in print rule and discovers other custom keys within its tenant', () => {
-  assert.match(DATA, /\$customMetricKeys = \['custom_print_jobs_stuck'=>true,'custom_restart_overdue_days'=>true,'custom_component_cleanup_due'=>true\]/);
+  assert.match(DATA, /\$customMetricKeys = \['custom_print_jobs_stuck'=>true,'custom_restart_overdue_days'=>true,'custom_component_cleanup_due'=>true,'custom_compact_os_due'=>true\]/);
   assert.match(DATA, /FROM agents a JOIN agent_metric_samples s ON s\.agent_id = a\.id/);
   assert.match(DATA, /WHERE a\.tenant_id = \?/);
   assert.match(DATA, /LEFT\(s\.metric_key, 7\) = 'custom_'/);

@@ -38,7 +38,7 @@ function assertLiterals(site, source, expected) {
 test('the print wait predicate, tick, gates and token mint use only their listed PHP string literals', () => {
   assertLiterals('wait predicate', fn, [
     '', '/repair_recipes.php', '/script_catalog.php', '/westy_diag_driver.php', '/westy_stop.php', '42S02', '42S22',
-    `SELECT j.id, j.payload, j.finished_at, ex.script_sha256
+    `SELECT j.id, j.payload, j.finished_at, ex.script_sha256, ex.delivered_at, ar.automation_id
             FROM automation_runs ar JOIN jobs j ON j.id=ar.job_id AND j.agent_id=ar.agent_id
             JOIN repair_executions ex ON ex.job_id=j.id AND ex.agent_id=j.agent_id AND ex.subject_id=ar.automation_id
             WHERE ex.tenant_id=? AND ex.session_id=? AND ex.owner_kind='automation'
@@ -50,9 +50,9 @@ test('the print wait predicate, tick, gates and token mint use only their listed
                 AND w.alert_id=i.alert_id AND w.agent_id=i.agent_id AND w.customer_id=i.customer_id
             WHERE i.tenant_id=? AND i.queue_id=? AND i.id=? AND i.status='active'
                 AND s.status='active' AND w.remote_state='working' AND w.pending_payload IS NULL`,
-    'action_class', 'active_item_id', 'active_tenant', 'agent_id', 'alert_id', 'auto', 'automation_run_id', 'body',
-    'check', 'dispatched', 'finished_at', 'fix', 'id', 'key', 'level', 'max_gap_seconds', 'no such column',
-    'no such table', 'observing', 'off', 'payload', 'rule_key', 'running', 'script_sha256', 'self_heal',
+    'action_class', 'active_item_id', 'active_tenant', 'agent_id', 'alert_id', 'auto', 'automation_id', 'automation_run_id', 'automations', 'body',
+    'check', 'delivered_at', 'dispatched', 'finished_at', 'fix', 'fix_compact_os', 'id', 'key', 'level', 'max_gap_seconds', 'no such column',
+    'no such table', 'observing', 'off', 'payload', 'rule_key', 'running', 'script_id', 'script_sha256', 'scripts', 'self_heal',
     'session_id', 'sha256', 'sqlite', 'state', 'status', 'verification_timeout_min',
   ]);
   assertLiterals('queue tick', tick, ['', '/repair_recipes.php', 'agent_id', 'rule_key']);
@@ -73,6 +73,7 @@ test('the wait and tick select only an exact rule and its two catalog bodies fro
   assert.equal(map.replace(/\s+/g, ' '), "function westy_repair_evidence_checks(): array { return [ "
     + "'custom_print_jobs_stuck:Spooler' => ['check' => 'diag_print_jobs_stuck', 'fix' => 'maint_clear_print_queue'], "
     + "'custom_restart_overdue_days:Windows' => ['check' => 'diag_restart_overdue', 'fix' => 'fix_restart_overdue'], "
+    + "'custom_compact_os_due:C:' => ['check' => 'diag_compact_os_due', 'fix' => 'fix_compact_os'], "
     + "'custom_component_cleanup_due:C:' => ['check' => 'diag_system_drive_cleanup_due', 'fix' => 'fix_component_cleanup_low_disk'], ];");
   for (const part of [fn, tick, gate, mint, approval, tokenMint]) {
     assert.doesNotMatch(part, /\$catalog\s*\[\s*['"]/);

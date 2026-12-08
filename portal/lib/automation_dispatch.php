@@ -13,7 +13,7 @@ function automation_westy_case_catalog(string $key):bool
 {
     return mp_catalog_restart_service_name($key)!==null || mp_catalog_data_drive_letter($key)!==null
         || in_array($key,MP_DEVICE_WIDE_HELPERS,true)
-        || in_array($key,['fix_restart_overdue','maint_clear_print_queue','fix_component_cleanup_low_disk'],true);
+        || in_array($key,['fix_restart_overdue','maint_clear_print_queue','fix_component_cleanup_low_disk','fix_compact_os'],true);
 }
 
 /** Exact rule, approved recipe bytes and v2 profile are required even with a case. */
@@ -72,7 +72,7 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 // substring automation must not pick up this newly built-in alert either.
                 $restart = mp_catalog_window_restart((string)$al['rule_key'], (string)$ctx['script']['body']);
                 $caseRequired=automation_westy_case_catalog($ctx['script']['catalog_key']??'')
-                    || in_array($al['rule_key'],['custom_restart_overdue_days:Windows','custom_print_jobs_stuck:Spooler','custom_component_cleanup_due:C:'],true);
+                    || in_array($al['rule_key'],['custom_restart_overdue_days:Windows','custom_print_jobs_stuck:Spooler','custom_component_cleanup_due:C:','custom_compact_os_due:C:'],true);
                 if ($sessionId===null && $caseRequired && !automation_westy_session_only($ctx['script'],$al,$isV2)) return ['ok'=>false,'reason'=>'safety_blocked'];
                 if ($sessionId===null && $caseRequired) {
                     require_once __DIR__.'/westy_repair.php';
@@ -90,6 +90,13 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 if (($al['rule_key'] === 'custom_component_cleanup_due:C:' || ($ctx['script']['catalog_key'] ?? '') === 'fix_component_cleanup_low_disk')
                     && (!$componentCleanup || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== 'fix_component_cleanup_low_disk')) {
                     return ['ok'=>false, 'reason'=>'safety_blocked'];
+                }
+                if (($al['rule_key'] === 'custom_compact_os_due:C:' || ($ctx['script']['catalog_key'] ?? '') === 'fix_compact_os')
+                    && ($sessionId === null || !$isV2 || ($ctx['script']['catalog_key'] ?? '') !== 'fix_compact_os'
+                        || !mp_catalog_compact_os($al['rule_key'], $ctx['script']['body']))) return ['ok'=>false,'reason'=>'safety_blocked'];
+                if ($sessionId === null && ($restart || $componentCleanup)) {
+                    require_once __DIR__.'/westy_repair.php';
+                    if (westy_compact_in_flight($pdo, (int)$al['agent_id'])) return ['ok'=>false,'reason'=>'safety_blocked'];
                 }
                 if(is_file(__DIR__.'/westy_cleanup_stop.php')){
                     require_once __DIR__.'/westy_cleanup_stop.php';

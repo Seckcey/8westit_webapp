@@ -77,7 +77,10 @@ try{
                     [tenant_require(),$decision['user_id']])->fetchColumn() ?: 'MSP administrator';
                 $state='Allowed by '.$name.' on '.$decision['created_at'].' UTC';
             }
-            $recipeRows[$key]=[$entry['name'],$entry['description'],$state];
+            $description=$key==='fix_compact_os'
+                ? 'Compresses Windows system files after temporary cleanup. Even with an Allow, a technician must approve each run between 20:00 and 04:00 on the computer clock.'
+                : $entry['description'];
+            $recipeRows[$key]=[$entry['name'],$description,$state];
         }
         $evidence=client_autonomy_consents(db(),$clientId);
         foreach(westy_autonomy_classes() as $class){

@@ -687,7 +687,7 @@ function repair_execution_rollback_material(PDO $pdo,int $agentId,int $sid,int $
 }
 
 /** Reload the subject and card from the same tenant and device that will receive these exact bytes. */
-function repair_execution_recipe_card(PDO $pdo, int $agentId, string $payload, array $execution, ?int $jobId=null): bool
+function repair_execution_recipe_card(PDO $pdo, int $agentId, string $payload, array $execution, ?int $jobId=null, ?int $observedDeliveryAt=null): bool
 {
     $sid = filter_var($execution['session_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
     $subject = filter_var($execution['subject_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
@@ -699,8 +699,11 @@ function repair_execution_recipe_card(PDO $pdo, int $agentId, string $payload, a
     if (!$session || (int)$session['agent_id'] !== $agentId) return false;
     $automation = mp_lock_row($pdo, 'automations', $subject);
     $script = $automation ? mp_lock_row($pdo, 'scripts', (int)$automation['script_id']) : null;
-    return $script && hash_equals($script['body'], $payload)
-        && westy_repair_exact_approval($pdo, $sid, $automation, $script, $jobId, requireBoundJob: $jobId !== null);
+    if (!$script || !hash_equals($script['body'], $payload)
+        || !westy_repair_exact_approval($pdo, $sid, $automation, $script, $jobId, $observedDeliveryAt, requireBoundJob: $jobId !== null)) return false;
+    return westy_recipe_allow_key_for_payload($payload) !== 'fix_compact_os'
+        || (($script['catalog_key'] ?? '') === 'fix_compact_os' && mp_catalog_compact_os((string)$automation['match_rule'], $payload)
+            && westy_repair_authority($pdo, $sid, $automation, $script, false, $jobId, $observedDeliveryAt));
 }
 
 /** Current exact approval and scope; the saved body is never replaced by a newer script. */
@@ -717,7 +720,7 @@ function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $ag
     if (!mp_catalog_update_service_owner_allowed((string)$r['script_sha256'],(string)$r['owner_kind'],(int)($r['session_id']??0))) return false;
     require_once __DIR__.'/westy_recipe_allow.php';
     // Reservation binds the approved card in this transaction. A later claim must prove its bound job.
-    if (!westy_recipe_allow_delivery_ok($pdo, ['reserving'=>$reserving] + $r, $job, $agent)) return false;
+    if (!westy_recipe_allow_delivery_ok($pdo, ['reserving'=>$reserving] + $r, $job, $agent, $printDeliveryAt)) return false;
     if ($r['owner_kind']==='westy' && ($checkKey=mp_catalog_first_case_check($r['script_sha256']))!==null) {
         require_once __DIR__.'/westy_case_verdict.php';
         $captionQuery=$pdo->prepare('SELECT os_name FROM agents WHERE tenant_id=? AND id=? AND is_archived=0 FOR UPDATE');
@@ -786,6 +789,12 @@ function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $ag
         $script=mp_lock_row($pdo,'scripts',(int)$subject['script_id']);
         if (!$script || !hash_equals($r['script_sha256'],hash('sha256',$script['body']))
             || !hash_equals((string)$r['approval_fingerprint'],mp_locked_fingerprint($kind,$subject,$script))) return false;
+        if ($kind==='automation' && empty($r['session_id']) && $printDeliveryAt===null
+            && (mp_catalog_window_restart((string)$subject['match_rule'],(string)$job['payload'])
+                || mp_catalog_component_cleanup((string)$subject['match_rule'],(string)$job['payload']))) {
+            require_once __DIR__.'/westy_repair.php';
+            if (westy_compact_in_flight($pdo,(int)$agent['id'])) return false;
+        }
         $itemDecisions = mp_lock_decisions($pdo, $kind, (int)$subject['id']);
         $scriptDecisions = mp_lock_decisions($pdo, 'script', (int)$script['id']);
         $standing = automation_standing_read($pdo, true);
@@ -1056,6 +1065,9 @@ function repair_execution_claim_scoped(PDO $pdo, int $jobId, int $agentId, ?arra
     }
     if (repair_execution_background_receipt($r) && repair_execution_expired_hold($pdo, $agentId) !== null) return false;
     tenant_query($pdo,'UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP() WHERE generation=? AND tenant_id=? AND delivered_at IS NULL',[$r['generation'],tenant_require()]);
+    if ($r['owner_kind'] === 'automation' && mp_catalog_compact_os('custom_compact_os_due:C:', (string)$job['payload'])) {
+        westy_compact_undo_note($pdo, $agentId, $jobId);
+    }
     ai_staff_execution_event($pdo,$r,'delivered');
     return true;
 }

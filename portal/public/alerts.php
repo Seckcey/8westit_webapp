@@ -824,7 +824,7 @@ mp_page_head('Alerts', [
 
   /* ── Rules list ─────────────────────────────────────────────────────────── */
   function metricByKey(key) {
-    const exact = ['custom_print_jobs_stuck:Spooler', 'custom_restart_overdue_days:Windows', 'custom_component_cleanup_due:C:'].includes(key);
+    const exact = ['custom_print_jobs_stuck:Spooler', 'custom_restart_overdue_days:Windows', 'custom_component_cleanup_due:C:', 'custom_compact_os_due:C:'].includes(key);
     const base = exact ? key.slice(0, key.indexOf(':')) : key;
     const instance = exact ? key.slice(base.length + 1) : '';
     const metric = (data.metrics || []).find(m => m.key === base);
@@ -903,7 +903,7 @@ mp_page_head('Alerts', [
   function buildMetricRows(thresholds) {
     const tb = $('r-metrics'); tb.textContent = '';
     const metrics = (data.metrics || []).slice();
-    for (const key of ['custom_print_jobs_stuck:Spooler', 'custom_restart_overdue_days:Windows', 'custom_component_cleanup_due:C:']) {
+    for (const key of ['custom_print_jobs_stuck:Spooler', 'custom_restart_overdue_days:Windows', 'custom_component_cleanup_due:C:', 'custom_compact_os_due:C:']) {
       if (!thresholds || !thresholds[key]) continue;
       const instance = metricByKey(key);
       if (instance) metrics.push(instance);

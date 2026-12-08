@@ -23,6 +23,7 @@ $defender = 'av_signature_age_days:Microsoft Defender Antivirus';
 $queue = 'custom_print_jobs_stuck:Spooler';
 $restart = 'custom_restart_overdue_days:Windows';
 $cleanup = 'custom_component_cleanup_due:C:';
+$compact = 'custom_compact_os_due:C:';
 $metadata = [
     $spooler=>['service_state',null,'service_stopped'],
     $disk=>['system_temp_space','deleted_files_not_restorable','system_drive_low_space'],
@@ -31,6 +32,7 @@ $metadata = [
     $queue=>['print_queue','deleted_print_jobs_not_restorable','print_jobs_stuck'],
     $restart=>['restart_pending','restart_not_reversible','restart_overdue'],
     $cleanup=>['component_cleanup','removed_components_not_restorable','system_drive_low'],
+    $compact=>['compact_os','compact_os_undo_manual','system_drive_low'],
     'mem'=>['memory_helpers','helper_restarts_itself','memory_helper_runaway'],
     'cpu'=>['cpu_helpers','helper_restarts_itself','cpu_helper_runaway'],
     'baseline:mem'=>['memory_helpers','helper_restarts_itself','memory_helper_runaway'],
@@ -58,8 +60,8 @@ ps_check(westy_repair_data_drive_failure_note('disk_pct:E:',$captured,'error',1)
     && westy_repair_data_drive_failure_note($driveRule,$captured,'done',0)===''
     && westy_repair_data_drive_failure_note($driveRule,$captured,'expired',1)==='','only an exact run and refusal can explain unchanged files');
 ps_check(array_keys(westy_repair_recipes()) === array_keys($metadata), 'R6 exact rule keys');
-ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue','restart_pending','component_cleanup','memory_helpers','cpu_helpers','data_drive_recycle','update_service_repair'], 'R6 closed kinds');
-ps_check(array_keys($reasons) === ['deleted_files_not_restorable','deleted_print_jobs_not_restorable','removed_components_not_restorable','helper_restarts_itself','recycled_items_not_restorable','rollback_lowers_protection','restart_not_reversible','service_not_running_before',
+ps_check(array_keys($kinds) === ['service_state','system_temp_space','defender_signatures','print_queue','restart_pending','component_cleanup','compact_os','memory_helpers','cpu_helpers','data_drive_recycle','update_service_repair'], 'R6 closed kinds');
+ps_check(array_keys($reasons) === ['deleted_files_not_restorable','deleted_print_jobs_not_restorable','compact_os_undo_manual','removed_components_not_restorable','helper_restarts_itself','recycled_items_not_restorable','rollback_lowers_protection','restart_not_reversible','service_not_running_before',
     'service_running_after','lineage_changed','prestate_not_recorded','undo_not_approved','not_allowed_now','not_started_in_time',
     'undo_done','undo_failed','undo_expired','undo_no_result','startup_unchanged','startup_restored'], 'R6 closed reasons');
 foreach ($metadata as $rule=>[$kind,$reason,$cause]) {
@@ -67,7 +69,7 @@ foreach ($metadata as $rule=>[$kind,$reason,$cause]) {
     ps_check($recipe['prestate_probe'] === $kind && $recipe['cause_code'] === $cause
         && ($reason===null ? $recipe['rollback']===($kind==='update_service_repair'?'undo_update_service_'.strtolower(substr($rule,12)):'undo_start_spooler') && !isset($recipe['rollback_reason'])
             : $recipe['rollback']===null && $recipe['rollback_reason']===$reason && ($rule===$cleanup
-                ? $reasons[$reason]==='Removed Windows component versions cannot be restored.' : str_starts_with($reasons[$reason],'Nothing was undone: '))),
+                ? $reasons[$reason]==='Removed Windows component versions cannot be restored.' : ($rule===$compact ? $reasons[$reason]===WESTY_COMPACT_UNDO_NOTE : str_starts_with($reasons[$reason],'Nothing was undone: ')))),
         'R6 declared facts for '.$rule);
     foreach (['cause_code','service_code'] as $code) ps_check((bool)preg_match('/\A[a-z][a-z0-9_]{1,63}\z/',$recipe[$code]),'R6 fixed code');
 }
@@ -80,6 +82,8 @@ foreach ($kinds as $kind=>$fields) foreach ($fields as $name=>$field) {
 
 // The Defender row is the real never-updated reading: 4294967295 days. The fix must still run then.
 $valid = [
+    $compact=>['kind'=>'compact_os','free_bytes'=>2147483648,'size_bytes'=>107374182400,'state'=>'not_compact',
+        'estimate_bytes'=>1073741824,'cpu_class'=>'standard','workstation'=>true,'on_ac'=>true,'decision'=>'act','reason'=>'act'],
     'mem'=>['total_bytes'=>4294967296,'top_category'=>'listed_helper','helper'=>'WmiPrvSE','helper_bytes'=>805306368,'action'=>'end_process','reason'=>'acted'],
     'cpu'=>['logical_processors'=>65536,'total_cpu_pct'=>75,'top_category'=>'listed_helper','helper'=>'WmiPrvSE','helper_cpu_pct'=>25,'action'=>'end_process','reason'=>'acted'],
     $cleanup=>['kind'=>'component_cleanup','free_bytes'=>0,'size_bytes'=>9007199254740992,'candidate_bytes'=>9007199254740992,'restart_pending'=>false,'servicing_busy'=>true],
@@ -89,6 +93,10 @@ $valid = [
     $defender=>['signature_version'=>'1.2.3','engine_version'=>'1.0','signature_age_days'=>4294967295],
     $queue=>['name'=>'Spooler','status'=>'Running','job_files'=>1000000],
 ];
+foreach ([['reason'=>'localized'],['state'=>'wim'],['decision'=>'other'],['decision'=>'none'],['unreviewed'=>true],['on_ac'=>false]] as $override) {
+    $wire='MP-PRESTATE-V1 '.json_encode(array_replace($valid[$compact],$override),JSON_THROW_ON_ERROR);
+    ps_check(westy_repair_prestate_parse(westy_repair_recipe($compact),$compact,$wire)['state']==='invalid','reject changed CompactOS shape or enums');
+}
 $valid['baseline:mem']=$valid['mem'];
 $valid['baseline:cpu']=$valid['cpu'];
 $serviceRules=array_keys(array_filter(westy_repair_recipes(),static fn(array $r):bool=>$r['value_kind']==='service'));

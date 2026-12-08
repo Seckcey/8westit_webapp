@@ -93,14 +93,14 @@ wn_t('the exact opt-in capabilities start off and ordinary capabilities stay on'
 wn_t('the settings help says it is off until an administrator turns it on, and why',
     str_contains($catalog['network_topology']['help'], 'Off until an administrator turns it on')
     && str_contains($catalog['network_topology']['help'], 'AI provider'));
-// The real stored shapes predate all four later capabilities.
-$eleven = array_diff_key(westy_policy_defaults(), ['network_topology' => true, 'automatic_updates' => true, 'computer_restart' => true, 'component_cleanup' => true]);
+// These stored shapes predate the later capabilities.
+$eleven = array_diff_key(westy_policy_defaults(), ['compact_os' => true, 'network_topology' => true, 'automatic_updates' => true, 'computer_restart' => true, 'component_cleanup' => true]);
 $eleven['print_repair'] = false;
 $filled = westy_policy_validate($eleven, true);
 wn_t('a stored eleven-key policy keeps its choices and gets network_topology OFF',
     $filled['network_topology'] === false && $filled['automatic_updates'] === false && $filled['computer_restart'] === false && $filled['component_cleanup'] === false && $filled['print_repair'] === false && $filled['diagnostics'] === true
     && count($filled) === count(westy_policy_defaults()));
-$eight = array_diff_key(westy_policy_defaults(), array_flip(['shell_commands', 'file_access', 'system_tools', 'network_topology', 'automatic_updates', 'computer_restart', 'component_cleanup']));
+$eight = array_diff_key(westy_policy_defaults(), array_flip(['shell_commands', 'file_access', 'system_tools', 'network_topology', 'automatic_updates', 'computer_restart', 'component_cleanup', 'compact_os']));
 $eightFilled = westy_policy_validate($eight, true);
 wn_t('the original eight-key policy loads with the later server tools on and Network map OFF',
     $eightFilled === westy_policy_defaults() && $eightFilled['network_topology'] === false && $eightFilled['system_tools'] === true);

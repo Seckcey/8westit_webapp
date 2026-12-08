@@ -495,7 +495,7 @@ function westy_queue_print_verify_agent(PDO $pdo, ?array $queue, ?string $schedu
         if (!isset($attempt['automation_run_id'], $attempt['state'], $attempt['script_sha256'])
             || ($attempt['state'] !== 'dispatched' && $attempt['state'] !== 'observing')) return null;
         $sid = (int)$w['session_id'];
-        $fix = tenant_query($pdo, "SELECT j.id, j.payload, j.finished_at, ex.script_sha256
+        $fix = tenant_query($pdo, "SELECT j.id, j.payload, j.finished_at, ex.script_sha256, ex.delivered_at, ar.automation_id
             FROM automation_runs ar JOIN jobs j ON j.id=ar.job_id AND j.agent_id=ar.agent_id
             JOIN repair_executions ex ON ex.job_id=j.id AND ex.agent_id=j.agent_id AND ex.subject_id=ar.automation_id
             WHERE ex.tenant_id=? AND ex.session_id=? AND ex.owner_kind='automation'
@@ -512,9 +512,15 @@ function westy_queue_print_verify_agent(PDO $pdo, ?array $queue, ?string $schedu
         // New checks end at recovery's existing deadline. Reconcile can still judge evidence
         // that arrived by the deadline even if the worker reads it a little later.
         if ($fixJobId === null && time() > $finish + 2 * 60 * $clear['self_heal']['verification_timeout_min'] + $recipe['max_gap_seconds']) return null;
+        if ($evidence['fix'] === 'fix_compact_os') {
+            $subject=mp_lock_row($pdo,'automations',(int)$fix['automation_id']);
+            $script=$subject?mp_lock_row($pdo,'scripts',(int)$subject['script_id']):null;
+            if (!$script || !westy_repair_exact_approval($pdo,$sid,$subject,$script,(int)$fix['id'],
+                self_healing_v2_utc_parse($fix['delivered_at']),true)) return null;
+        }
         $session = westy_diag_session_get($pdo, tenant_require(), $sid);
         if (!$session || westy_stop_fence($pdo, $session) !== null || !westy_queue_session_can_dispatch($pdo, $sid, true, true)
-            || westy_autonomy_level($pdo, $session, $queue) !== 'auto'
+            || ($evidence['fix'] !== 'fix_compact_os' && westy_autonomy_level($pdo, $session, $queue) !== 'auto')
             || westy_autonomy_effective($pdo, $session, $recipe['action_class'], $recipe)['level'] === 'off') return null;
         return (int)$w['agent_id'];
     } catch (PDOException $e) {
@@ -628,7 +634,7 @@ function westy_queue_service_observation_approval(PDO $pdo,array $r,array $job,a
         if (!$q || !westy_queue_item_ready($pdo,$q,$item,true)) return false;
     } elseif (!westy_queue_session_can_dispatch($pdo,$sid,true,true)) return false;
     return westy_queue_item_execution_approval($pdo,$item,$r,$job,
-            mp_catalog_window_restart($item['rule_key'], $job['payload']) ? $deliveredAt : null);
+            (mp_catalog_window_restart($item['rule_key'], $job['payload']) || mp_catalog_compact_os($item['rule_key'], $job['payload'])) ? $deliveredAt : null);
 }
 
 /** Prove the historical job independently of today's queue and case authority. */
@@ -638,7 +644,7 @@ function westy_queue_service_observation_matches(PDO $pdo,array $item,array $r,a
     $recipe=westy_repair_recipe($item['rule_key']);
     $deviceWide = mp_catalog_device_wide_helper($item['rule_key'], $job['payload']);
     if (($recipe['value_kind'] ?? null) !== 'service' && !mp_catalog_window_restart($item['rule_key'], $job['payload'])
-        && !mp_catalog_update_service($item['rule_key'], $job['payload']) && !$deviceWide && !mp_catalog_data_drive_cleanup($item['rule_key'], $job['payload'])) return false;
+        && !mp_catalog_compact_os($item['rule_key'], $job['payload']) && !mp_catalog_update_service($item['rule_key'], $job['payload']) && !$deviceWide && !mp_catalog_data_drive_cleanup($item['rule_key'], $job['payload'])) return false;
 
     $w=westy_workflow_for_session($pdo,$sid);
     if (!$w || $w['remote_state'] !== 'working' || $w['pending_payload'] !== null
@@ -701,6 +707,8 @@ function westy_queue_decide(PDO $pdo, string $id, int $uid, string $role, int $a
             tenant_query($pdo,"UPDATE westy_alert_queue_items SET status='draining',reason='approval_denied' WHERE tenant_id=? AND id=?",[tenant_require(),$i['id']]);
             westy_queue_event($pdo,$q,'denied','none',$uid); return;
         }
+        if ($a['kind']==='recipe' && $i['rule_key']==='custom_compact_os_due:C:'
+            && !westy_repair_local_window($pdo,(int)$i['agent_id'],time())['open']) throw new WestyQueueRefused('compact_window_closed');
         if (!$i || !westy_queue_session_can_dispatch($pdo,(int)$a['session_id'],false)
             || !westy_workflow_can_work($pdo,(int)$a['session_id'])
             || !rt_agent_online((int)$i['agent_id'],tenant_require())
@@ -1465,9 +1473,17 @@ function westy_queue_snapshot(PDO $pdo, array $queue): array
     $items=tenant_query($pdo,'SELECT i.id,i.position,i.alert_id,i.agent_id,i.client_id,c.name AS client_name,i.device_name,i.alert_message,i.status,i.reason,i.session_id,i.started_at,i.finished_at FROM westy_alert_queue_items i LEFT JOIN clients c ON c.id=i.client_id AND c.tenant_id=? WHERE i.tenant_id=? AND i.queue_id=? ORDER BY i.position',[tenant_require(),tenant_require(),$queue['id']])->fetchAll(PDO::FETCH_ASSOC);
     foreach ($items as &$i) $i['message']=westy_queue_reason($i['reason']);
     unset($i);
-    $approvals=tenant_query($pdo,"SELECT a.id,a.item_id,a.kind,a.script,a.script_sha256,a.reason,a.impact,a.status,a.expires_at FROM westy_queue_approvals a
+    $approvals=tenant_query($pdo,"SELECT a.id,a.item_id,a.kind,a.script,a.script_sha256,a.reason,a.impact,a.status,a.expires_at,i.rule_key,i.agent_id FROM westy_queue_approvals a
         JOIN westy_alert_queue_items i ON i.id=a.item_id AND i.tenant_id=a.tenant_id WHERE a.tenant_id=? AND i.tenant_id=? AND i.queue_id=? AND i.status='active'
         AND a.status IN ('pending','approved') ORDER BY i.position,a.id",[tenant_require(),tenant_require(),$queue['id']])->fetchAll(PDO::FETCH_ASSOC);
-    foreach($approvals as &$a)$a['expired']=strtotime($a['expires_at'].' UTC')<=time();unset($a);
+    foreach ($approvals as &$a) {
+        $a['expired']=strtotime($a['expires_at'].' UTC')<=time();
+        if ($a['kind']==='recipe' && $a['rule_key']==='custom_compact_os_due:C:') {
+            $window=westy_repair_local_window($pdo,(int)$a['agent_id'],time());
+            if (!$window['open']) $a['window_message']=$window['source']==='none'
+                ? 'Waiting for a current computer clock. Approval opens at 20:00 on that computer.' : westy_queue_reason('compact_window_closed');
+        }
+    }
+    unset($a);
     return ['ok'=>true,'queue'=>['id'=>$queue['id'],'status'=>$queue['status'],'reason'=>$queue['reason'],'message'=>westy_queue_reason($queue['reason']),'active_item_id'=>$queue['active_item_id'],'created_at'=>$queue['created_at'],'updated_at'=>$queue['updated_at']], 'items'=>$items,'approval'=>$approvals[0]??null,'approvals'=>$approvals];
 }

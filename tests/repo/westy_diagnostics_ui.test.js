@@ -121,7 +121,7 @@ test('one approval card: both pages use it, and nothing about what is approved c
   // a queue that is not running says so on the card, where Approve is disabled
   assert.ok(queueJs.includes("var held = waiting && q.status !== 'running';"));
   assert.match(queueJs, /: q\.status === 'paused' \? 'Queue paused' : q\.status !== 'running' \? 'Queue ' \+ String\(q\.status\)\.replaceAll\('_', ' '\) : 'Needs your approval';/);
-  assert.ok(queueJs.includes("card.querySelector('[data-command=\"approve\"]').disabled = a.expired || a.status !== 'pending' || q.status !== 'running';"));
+  assert.ok(queueJs.includes("card.querySelector('[data-command=\"approve\"]').disabled = !!a.window_message || a.expired || a.status !== 'pending' || q.status !== 'running';"));
   assert.ok(queueJs.includes("expiry.title = a.expires_at + ' UTC';"));
 });
 

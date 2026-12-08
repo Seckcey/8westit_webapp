@@ -100,12 +100,13 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
     $effective=westy_autonomy_effective($pdo,$s,$recipe['action_class'],$recipe);
     if($effective['level']==='off'||(!$human&&!$card&&!in_array($effective['level'],['auto_notify','auto'],true)))return false;
     if ($recipe['value_kind']==='baseline_band' && $effective['level']!=='auto' && !$human && !$card) return false;
-    if(in_array($recipe['catalog_key'], ['maint_clear_print_queue','fix_restart_overdue','fix_component_cleanup_low_disk'], true)){
+    if(in_array($recipe['catalog_key'], ['maint_clear_print_queue','fix_restart_overdue','fix_component_cleanup_low_disk','fix_compact_os'], true)){
         // Pre-S4 ledgers record every change as C1. This irreversible action must be recorded as C2.
         if(!ai_staff_installed($pdo)||!ai_staff_autonomy_columns($pdo))return false;
         if(!$human && !$card && $effective['level']!=='auto')return false;
     }
     if ($recipe['catalog_key'] === 'fix_restart_overdue') {
+        if ($printDeliveryAt === null && westy_compact_in_flight($pdo, (int)$s['agent_id'])) return false;
         require_once __DIR__.'/patch.php';
         $rule = (string)$al['rule_key'];
         $contract = mp_catalog_self_heal_contract($automation, $script);
@@ -120,10 +121,28 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
         }
     }
     if ($recipe['catalog_key'] === 'fix_component_cleanup_low_disk') {
+        if ($printDeliveryAt === null && westy_compact_in_flight($pdo, (int)$s['agent_id'])) return false;
         $rule = (string)$al['rule_key'];
         $contract = mp_catalog_self_heal_contract($automation, $script);
         if (!mp_catalog_component_cleanup($rule, (string)$script['body']) || $automation['match_rule'] !== $rule
             || !$contract['ok'] || $contract['mode'] !== 'v2' || !westy_policy_allows($pdo, 'component_cleanup')) return false;
+    }
+    if ($recipe['catalog_key'] === 'fix_compact_os') {
+        $agentId = (int)$s['agent_id'];
+        $rule = (string)$al['rule_key'];
+        $contract = mp_catalog_self_heal_contract($automation, $script);
+        if (!$contract['ok'] || $contract['mode'] !== 'v2' || $automation['match_rule'] !== $rule
+            || !mp_catalog_compact_os($rule, $script['body']) || !westy_policy_allows($pdo, 'compact_os')) return false;
+        // Live admissions use today's evidence. Historical observation is bound to the already delivered job and card.
+        if ($printDeliveryAt !== null && !$human) return false;
+        if ($printDeliveryAt === null) {
+            $now = time();
+            $window = westy_repair_local_window($pdo, $agentId, $now);
+            if ((!$card && !$window['open']) || !westy_temp_cleanup_tried($pdo, $agentId, $now - 7*86400)
+                || !westy_compact_disk_alert_open($pdo, $agentId)) return false;
+            $prior = westy_compact_prior_run($pdo, $agentId);
+            if (!$human && !$card && ($prior !== null || !$window['unattended'])) return false;
+        }
     }
     $drive = mp_catalog_data_drive_letter($recipe['catalog_key']);
     if ($drive !== null) {
@@ -174,7 +193,7 @@ function westy_repair_exact_approval(PDO $pdo,int $sid,array $automation,array $
     if ($allowRecipe && ((int)($a['session_id']??0)!==$sid
         || ($a['status']==='approved' && $a['job_id']!==null)
         || ($requireBoundJob && $a['status']!=='consumed'))) return false;
-    if ((in_array($script['catalog_key'] ?? null, ['fix_restart_overdue','fix_component_cleanup_low_disk'], true) || $allowRecipe)
+    if ((in_array($script['catalog_key'] ?? null, ['fix_restart_overdue','fix_component_cleanup_low_disk','fix_compact_os'], true) || $allowRecipe)
         && !in_array($a['status'], ['approved','consumed'], true)) return false;
     $fingerprint=mp_locked_fingerprint('automation',$automation,$script);
     return hash_equals((string)$a['approval_fingerprint'],$fingerprint)
@@ -362,6 +381,8 @@ function westy_repair_recovery(array $r, array $e, int $now): array
         && westy_repair_original_threshold_clear($recipe,$e['last_val']??null,$e['op']??null,$e['threshold']??null)
         && ($e['alert_status']??'')==='resolved' && $sample!==null && $finish!==null
         && $sample>$finish && $sample<=$now && $now-$sample<=$gap;
+    $compact = $recipe['value_kind'] === 'compact_os_due';
+    if ($compact) $healthy = $healthy && ($e['compact_check_zero'] ?? false) && ($e['compact_gain']['state'] ?? null) === 'sufficient';
     if ($r['state']==='verified') {
         if (count(array_filter($e['samples']??[],static fn($sample)=>(int)$sample['healthy']!==1))>0 || ($e['active_same_rule_count']??0)>0 || ($sample!==null && $sample>$finish && ($e['breach_level']??'none')!=='none')) {
             $out['state']='recurrence'; $out['reason']='symptom_returned';
@@ -369,7 +390,10 @@ function westy_repair_recovery(array $r, array $e, int $now): array
         return $out;
     }
     if (in_array($e['outcome_state']??'',self_healing_v2_failure_states(),true) || in_array($e['job_status']??'', ['error','expired'],true) || ($e['job_status']??'')==='done' && (string)($e['exit_code']??'')!=='0') {
-        $out['state']='failed'; $out['reason']='execution_not_successful'; return $out;
+        $out['state']='failed';
+        $out['reason']=$compact && ($e['job_status']??'')==='done' && (string)($e['exit_code']??'')==='0'
+            ? 'recovery_not_verified' : 'execution_not_successful';
+        return $out;
     }
     if (($e['job_status']??'')!=='done' || $finish===null) return $out;
     $window=(int)($e['verification_timeout_min']??0)*60;
@@ -384,7 +408,7 @@ function westy_repair_recovery(array $r, array $e, int $now): array
         if (($e['outcome_state']??'')==='healed' && $sample-$since >= $window && $sample<=$finish+2*$window+$gap) { $out['state']='verified'; $out['reason']='sustained_monitoring'; $out['verified_at']=gmdate('Y-m-d H:i:s',$now); return $out; }
     } elseif (!$healthy) $out['healthy_since']=null;
     // Bounded observation: allow one clear/dwell window then one complete sustained window.
-    if ($now>$finish+2*$window+$gap) { $out['state']='failed'; $out['reason']=$healthy?'recovery_window_incomplete':'recovery_not_verified'; }
+    if ($now>$finish+2*$window+$gap) { $out['state']='failed'; $out['reason']=!$compact && $healthy?'recovery_window_incomplete':'recovery_not_verified'; }
     else $out['state']='observing';
     return $out;
 }
@@ -672,6 +696,7 @@ function westy_repair_record_facts(PDO $pdo,array $w,array $r,array $e,string $s
                 $deliveredAttempt['exit_code']=$e['exit_code'];
             }
             $failureNote=westy_repair_service_failure_note($source['rule_key'],$r,$source['status'],$e['exit_code']??null);
+            $failureNote.=westy_repair_compact_failure_note($source['rule_key'],$r,$source['status'],$e['exit_code']??null);
             $failureNote.=westy_repair_data_drive_failure_note($source['rule_key'],$r,$source['status'],$e['exit_code']??null);
             if ($source['rule_key'] === 'custom_restart_overdue_days:Windows' && in_array($source['status'], ['done','error'], true)
                 && (string)($e['exit_code'] ?? '') === '1') {
@@ -730,13 +755,17 @@ function westy_repair_resolution(array $r,array $next,array $e,bool $startable):
 {
     $proof=['job_id'=>(int)$e['job_id'],'job_completed_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($e['finished_at'].' UTC')),
         'alert_resolved_at'=>gmdate('Y-m-d\TH:i:s\Z',strtotime($e['resolved_at'].' UTC')),'verification_method'=>'agent_job_and_alert_recovery'];
-    // Older recipes keep their existing proof. The startup repair also attests its captured change.
+    // Include the original captured facts when the verification depends on them.
     $recoveryAttempt=array_diff_key($r,array_flip(['prestate_state','prestate_json','prestate_sha256','rollback_state','rollback_reason','rollback_job_id']));
-    if ($startable) $recoveryAttempt['prestate_sha256']=$r['prestate_sha256'];
+    if ($startable || $e['rule_key']==='custom_compact_os_due:C:') $recoveryAttempt['prestate_sha256']=$r['prestate_sha256'];
     $proof['evidence_sha256']=hash('sha256',json_encode([$recoveryAttempt,$next,$e],JSON_THROW_ON_ERROR));
     $title=westy_repair_recipe((string)$e['rule_key'])['title'];
     $summary=$startable?$title.' completed. The service reached Running, its local interface answered, and monitoring confirmed the alert cleared.'
         :$title.' completed. Fresh monitoring of the original symptom remained healthy for the full recovery window.';
+    if ($e['rule_key']==='custom_compact_os_due:C:') {
+        $gain=$e['compact_gain']['gain_bytes']??null;
+        $summary .= ($gain===null?' The free-space measurement is no longer available.':' C: gained '.$gain.' bytes.').' '.WESTY_COMPACT_UNDO_NOTE;
+    }
     return [$summary,$proof];
 }
 
@@ -774,6 +803,13 @@ function westy_repair_reconcile(PDO $pdo, array $w, ?callable $clock=null): ?arr
                 $r=westy_repair_current_attempt($pdo,$w,true);
             }
         }
+        if (($e['rule_key']??null)==='custom_compact_os_due:C:' && $e['lineage_valid'] && $e['job_status']==='done' && (string)$e['exit_code']==='0') {
+            if (($r['prestate_state']??null)===null) {
+                westy_repair_record_facts($pdo,$w,$r,$e,'observing');
+                $r=westy_repair_current_attempt($pdo,$w,true);
+            }
+            $e+=westy_compact_recovery_evidence($pdo,(int)$w['agent_id'],$r,$e,$clock());
+        }
         $next=westy_repair_recovery($r,$e,$clock());
         if ($startable && $next['state']==='verified' && $r['state']!=='verified') {
             // Authority refreshes may deliver a pending handoff. Leave its frozen event for its own driver.
@@ -792,7 +828,7 @@ function westy_repair_reconcile(PDO $pdo, array $w, ?callable $clock=null): ?arr
             $printDeliveryAt = null;
             if ($e['lineage_valid'] && $receipt && $job
                 && ($e['rule_key'] === 'custom_print_jobs_stuck:Spooler' || mp_catalog_window_restart($e['rule_key'], $job['payload'])
-                    || mp_catalog_component_cleanup($e['rule_key'], $job['payload']))
+                    || mp_catalog_component_cleanup($e['rule_key'], $job['payload']) || mp_catalog_compact_os($e['rule_key'], $job['payload']))
                 && westy_queue_print_verify_agent($pdo, westy_queue_active($pdo), null, (int)$job['id']) === (int)$w['agent_id']) {
                 $printDeliveryAt = self_healing_v2_utc_parse($receipt['delivered_at']);
             }
@@ -800,6 +836,7 @@ function westy_repair_reconcile(PDO $pdo, array $w, ?callable $clock=null): ?arr
             if ($e['lineage_valid'] && $e['alert_status']==='resolved' && $e['job_status']==='done'
                 && ((westy_repair_recipe($e['rule_key'])['value_kind']??null)==='service'
                     || ($job && (mp_catalog_window_restart($e['rule_key'], $job['payload'])
+                        || mp_catalog_compact_os($e['rule_key'], $job['payload'])
                         || mp_catalog_update_service($e['rule_key'], $job['payload'])
                         || mp_catalog_device_wide_helper($e['rule_key'], $job['payload'])
                         || mp_catalog_data_drive_cleanup($e['rule_key'], $job['payload']))))
@@ -848,6 +885,14 @@ function westy_repair_reconcile(PDO $pdo, array $w, ?callable $clock=null): ?arr
         $facts=westy_repair_record_facts($pdo,$w,$r,$e,$next['state'],(string)$next['reason']);
         if ($facts['undoing']) $next['state']='undoing';
         $escalationNote=$facts['note'];
+        $compactDelivered=($e['rule_key']??null)==='custom_compact_os_due:C:' && !empty($e['delivered_at']);
+        if ($compactDelivered) {
+            if (isset($e['compact_gain'])) {
+                $gain=$e['compact_gain']['gain_bytes'];
+                $escalationNote.=$gain===null?' Free-space gain could not be measured.':' C: gained '.$gain.' bytes.';
+            }
+            if (!str_contains($escalationNote,WESTY_COMPACT_UNDO_NOTE)) $escalationNote.=' '.WESTY_COMPACT_UNDO_NOTE;
+        }
         $noAction=$next['state']==='failed' && isset(MP_DEVICE_WIDE_HELPERS[$e['rule_key']??''])
             ? westy_repair_no_action($pdo,$w) : null;
         if ($noAction===null && in_array($next['state'],['verified','failed','recurrence'],true)) {
@@ -872,7 +917,7 @@ function westy_repair_reconcile(PDO $pdo, array $w, ?callable $clock=null): ?arr
                 }
             } else {
                 require_once __DIR__.'/westy_hardware.php';
-                if (!empty($r['rollback_job_id']) || !mp_hw_session_conclusion($pdo,['id'=>(int)$w['session_id']]))
+                if ($compactDelivered || !empty($r['rollback_job_id']) || !mp_hw_session_conclusion($pdo,['id'=>(int)$w['session_id']]))
                     westy_repair_escalate($pdo,$w,$escalationNote);
             }
         }
@@ -986,4 +1031,131 @@ function westy_repair_lessons(PDO $pdo,array $w): array
         WHERE r.tenant_id=? AND prior.tenant_id=? AND prior.customer_id=? AND prior.id<>?
           AND r.created_at>=UTC_TIMESTAMP()-INTERVAL 30 DAY ORDER BY r.created_at DESC LIMIT 5",
         [$w['alert_id'],tenant_require(),tenant_require(),$w['customer_id'],$w['id']])->fetchAll(PDO::FETCH_ASSOC);
+}
+
+function westy_compact_recovery_evidence(PDO $pdo, int $agentId, array $attempt, array $e, int $now): array
+{
+    $result = ['compact_check_zero'=>false, 'compact_gain'=>['state'=>'unknown','gain_bytes'=>null]];
+    $rule = 'custom_compact_os_due:C:';
+    $finish = self_healing_v2_utc_parse($e['finished_at'] ?? null);
+    $sample = self_healing_v2_utc_parse($e['last_eval_at'] ?? null);
+    $gap = westy_repair_recipe($rule)['max_gap_seconds'];
+    if ($finish === null || $finish > $now) return $result;
+    $values = westy_repair_compact_values($attempt);
+    if (($values['decision'] ?? null) !== 'act') return $result;
+    if ($sample !== null && $sample > $finish && $sample <= $now && $now-$sample <= $gap) {
+        $check = westy_repair_evidence_checks()[$rule]['check'];
+        $catalog = array_column(mp_builtin_script_catalog(),'body','key');
+        $end = gmdate('Y-m-d H:i:s',$sample);
+        // The cached threshold value alone does not identify the check that produced it.
+        $q = tenant_prepare($pdo,"SELECT j.output FROM agents ag JOIN script_dispatch_links l ON l.agent_id=ag.id
+            JOIN script_schedules ss ON ss.id=l.schedule_id AND ss.tenant_id=ag.tenant_id
+            JOIN scripts sc ON sc.id=l.script_id AND sc.tenant_id=ag.tenant_id
+            JOIN jobs j ON j.id=l.job_id AND j.agent_id=ag.id
+            JOIN agent_metric_samples m ON m.agent_id=ag.id AND m.sampled_at=j.finished_at
+              AND BINARY m.metric_key='custom_compact_os_due' AND BINARY m.instance='C:' AND m.value=0
+            WHERE ag.tenant_id=? AND ag.id=? AND j.job_type='powershell' AND j.status='done' AND j.exit_code=0
+              AND j.finished_at=? AND BINARY j.payload=BINARY ?
+            ORDER BY j.finished_at DESC,j.id DESC LIMIT 1");
+        $q->execute([tenant_require(),$agentId,$end,$catalog[$check]]);
+        require_once __DIR__.'/script_metric.php';
+        $result['compact_check_zero'] = mp_catalog_compact_check_pinned($catalog[$check])
+            && in_array(['custom_compact_os_due','C:',0.0],script_metric_eval((string)$q->fetchColumn()),true);
+    }
+    $q = $pdo->prepare("SELECT m.metric_key,m.value FROM agents ag JOIN agent_metric_samples m ON m.agent_id=ag.id
+        WHERE ag.tenant_id=? AND ag.id=? AND BINARY m.instance='C:' AND m.metric_key IN ('disk_free_gb','disk_pct')
+          AND m.sampled_at BETWEEN ? AND ? ORDER BY m.sampled_at DESC,(m.metric_key='disk_free_gb') DESC LIMIT 1");
+    $q->execute([tenant_require(),$agentId,gmdate('Y-m-d H:i:s',max($finish+1,$now-$gap)),gmdate('Y-m-d H:i:s',$now)]);
+    $disk = $q->fetch(PDO::FETCH_ASSOC);
+    if ($disk) $result['compact_gain'] = westy_repair_compact_gain($values,$disk['value'],$disk['metric_key']);
+    return $result;
+}
+
+function westy_compact_prior_run(PDO $pdo, int $agentId): ?string
+{
+    $rows = tenant_query($pdo, "SELECT j.payload,j.status,j.exit_code,ex.delivered_at,wr.prestate_state,wr.prestate_json,wr.prestate_sha256
+        FROM agents ag JOIN jobs j ON j.agent_id=ag.id
+        LEFT JOIN repair_executions ex ON ex.agent_id=ag.id AND ex.job_id=j.id
+        LEFT JOIN automation_runs ar ON ar.agent_id=ag.id AND ar.job_id=j.id AND ar.automation_id=ex.subject_id
+        LEFT JOIN westy_repair_attempts wr ON wr.tenant_id=ag.tenant_id AND wr.automation_run_id=ar.id AND wr.script_sha256=ex.script_sha256
+        WHERE ag.tenant_id=? AND ag.id=? AND j.job_type='powershell' AND (ex.delivered_at IS NOT NULL OR j.status='done' AND j.exit_code=0)
+          AND (ex.tenant_id=ag.tenant_id OR (ex.job_id IS NULL AND (
+            EXISTS (SELECT 1 FROM users u WHERE u.id=j.created_by AND u.tenant_id=ag.tenant_id) OR
+            EXISTS (SELECT 1 FROM script_dispatch_links l
+                JOIN script_schedules ss ON ss.id=l.schedule_id JOIN scripts sc ON sc.id=l.script_id
+                WHERE l.job_id=j.id AND l.agent_id=ag.id AND ss.tenant_id=ag.tenant_id AND sc.tenant_id=ag.tenant_id))))
+          AND SHA2(REPLACE(REPLACE(j.payload,CHAR(13,10),CHAR(10)),CHAR(13),CHAR(10)),256) IN (?,?) ORDER BY j.id DESC",
+        [tenant_require(),$agentId,MP_SCRIPT_CATALOG_PINS['fix_compact_os'],MP_SCRIPT_CATALOG_PINS['undo_compact_os']]);
+    while ($row = $rows->fetch(PDO::FETCH_ASSOC)) {
+        if (hash_equals(MP_SCRIPT_CATALOG_PINS['undo_compact_os'], mp_approval_body_hash($row['payload']))) {
+            if ($row['status'] === 'done' && (string)$row['exit_code'] === '0') return 'undo';
+        } elseif ($row['delivered_at'] !== null && (westy_repair_compact_values($row)['decision'] ?? null) !== 'none') return 'fix';
+    }
+    return null;
+}
+
+function westy_compact_in_flight(PDO $pdo, int $agentId): bool
+{
+    return (bool)tenant_query($pdo, "SELECT 1 FROM repair_executions ex JOIN agents ag ON ag.id=ex.agent_id AND ag.tenant_id=ex.tenant_id
+        JOIN automation_runs ar ON ar.job_id=ex.job_id AND ar.agent_id=ag.id AND ar.automation_id=ex.subject_id
+        JOIN jobs j ON j.id=ex.job_id AND j.agent_id=ag.id AND j.job_type='powershell' AND ex.script_sha256=SHA2(j.payload,256)
+        JOIN westy_repair_attempts wr ON wr.tenant_id=ex.tenant_id AND wr.automation_run_id=ar.id AND wr.script_sha256=ex.script_sha256
+        JOIN alerts a ON a.id=ar.alert_id AND a.agent_id=ag.id
+        LEFT JOIN automation_run_outcomes o ON o.automation_run_id=ar.id
+        WHERE ex.tenant_id=? AND ag.id=? AND ex.owner_kind='automation' AND ex.delivered_at IS NOT NULL AND ex.refused_at IS NULL
+          AND BINARY a.rule_key='custom_compact_os_due:C:'
+          AND SHA2(REPLACE(REPLACE(j.payload,CHAR(13,10),CHAR(10)),CHAR(13),CHAR(10)),256)=?
+          AND (wr.state IN ('dispatched','observing') OR o.outcome_state IN ('dispatched','job_done','verification_pending')) LIMIT 1",
+        [tenant_require(),$agentId,MP_SCRIPT_CATALOG_PINS['fix_compact_os']])->fetchColumn();
+}
+
+function westy_compact_disk_alert_open(PDO $pdo, int $agentId): bool
+{
+    $query = $pdo->prepare("SELECT 1 FROM agents ag JOIN alerts a ON a.agent_id=ag.id WHERE ag.tenant_id=? AND ag.id=?
+        AND a.status IN ('open','acked') AND BINARY a.instance='C:' AND a.metric_key IN ('disk_pct','disk_free_gb')
+        AND BINARY a.rule_key=BINARY CONCAT(a.metric_key,':C:') LIMIT 1");
+    $query->execute([tenant_require(), $agentId]);
+    return (bool)$query->fetchColumn();
+}
+
+function westy_repair_local_window(PDO $pdo, int $agentId, int $now): array
+{
+    require_once __DIR__.'/computer_clock.php';
+    $q = $pdo->prepare('SELECT i.data_json,i.updated_at FROM agents ag JOIN inventory i ON i.agent_id=ag.id
+        WHERE ag.tenant_id=? AND ag.id=? AND ag.is_archived=0');
+    $q->execute([tenant_require(), $agentId]);
+    $row = $q->fetch(PDO::FETCH_ASSOC);
+    $data = json_decode((string)($row['data_json'] ?? ''), true);
+    $clock = mp_computer_clock_projection($data['computer_clock'] ?? null, $row['updated_at'] ?? null, $now);
+    if ($clock === null) return ['open'=>false,'unattended'=>false,'source'=>'none'];
+    $local = (new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone($clock['timezone']));
+    $hour = (int)$local->format('G');
+    return ['open'=>$hour >= 20 || $hour < 4, 'unattended'=>false, 'source'=>'device'];
+}
+
+/** D2: CompactOS is card-only even if the client has an agreeing update zone. */
+function westy_client_update_zone(PDO $pdo, int $clientId): ?string
+{
+    return null;
+}
+
+/** The delivery and this alert annotation commit together, including when no result ever returns. */
+function westy_compact_undo_note(PDO $pdo, int $agentId, int $jobId): void
+{
+    $row = tenant_query($pdo, "SELECT a.id,a.message FROM repair_executions ex JOIN agents ag ON ag.id=ex.agent_id AND ag.tenant_id=ex.tenant_id
+        JOIN automation_runs ar ON ar.job_id=ex.job_id AND ar.agent_id=ag.id AND ar.automation_id=ex.subject_id
+        JOIN alerts a ON a.id=ar.alert_id AND a.agent_id=ag.id
+        WHERE ex.tenant_id=? AND ag.id=? AND ex.job_id=? AND ex.owner_kind='automation' AND ex.delivered_at IS NOT NULL
+          AND a.rule_key='custom_compact_os_due:C:' FOR UPDATE", [tenant_require(),$agentId,$jobId])->fetch(PDO::FETCH_ASSOC);
+    if (!$row) throw new LogicException('Delivered CompactOS job has no originating alert.');
+    $detail = 'alert='.$row['id'].' job='.$jobId.' '.WESTY_COMPACT_UNDO_NOTE;
+    $seen = $pdo->prepare("SELECT id FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='compact_os_undo' AND detail=? LIMIT 1");
+    $seen->execute([tenant_require(),$agentId,$detail]);
+    if ($seen->fetchColumn() !== false) return;
+    if (!str_contains($row['message'], WESTY_COMPACT_UNDO_NOTE)) {
+        $note = mb_substr($row['message'],0,254-strlen(WESTY_COMPACT_UNDO_NOTE)).' '.WESTY_COMPACT_UNDO_NOTE;
+        $save = $pdo->prepare('UPDATE alerts a JOIN agents ag ON ag.id=a.agent_id SET a.message=? WHERE ag.tenant_id=? AND ag.id=? AND a.id=?');
+        $save->execute([$note,tenant_require(),$agentId,$row['id']]);
+    }
+    mp_audit_write($pdo,tenant_require(),null,$agentId,'compact_os_undo',$detail,'',true);
 }

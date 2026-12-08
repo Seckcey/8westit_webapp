@@ -26,8 +26,8 @@ unset($__mpAlerts);
 
 const MP_SCRIPT_METRIC_MAX_SAMPLES = 16;
 const MP_SCRIPT_METRIC_ABS_MAX = 1000000000000.0;
-const MP_SCRIPT_METRIC_INSTANCES = ['custom_print_jobs_stuck' => 'Spooler', 'custom_restart_overdue_days' => 'Windows', 'custom_component_cleanup_due' => 'C:'];
-const MP_SCRIPT_METRIC_CHECKS = ['custom_print_jobs_stuck' => 'diag_print_jobs_stuck', 'custom_restart_overdue_days' => 'diag_restart_overdue', 'custom_component_cleanup_due' => 'diag_system_drive_cleanup_due'];
+const MP_SCRIPT_METRIC_INSTANCES = ['custom_print_jobs_stuck' => 'Spooler', 'custom_restart_overdue_days' => 'Windows', 'custom_component_cleanup_due' => 'C:', 'custom_compact_os_due' => 'C:'];
+const MP_SCRIPT_METRIC_CHECKS = ['custom_print_jobs_stuck' => 'diag_print_jobs_stuck', 'custom_restart_overdue_days' => 'diag_restart_overdue', 'custom_component_cleanup_due' => 'diag_system_drive_cleanup_due', 'custom_compact_os_due' => 'diag_compact_os_due'];
 
 /**
  * Pure evaluator. Returns a list of [metric_key, instance, value] samples.
@@ -52,6 +52,7 @@ function script_metric_eval(string $output): array
         if (!is_finite($value) || abs($value) > MP_SCRIPT_METRIC_ABS_MAX) continue;
         if ($key === 'custom_print_jobs_stuck' && ($value < 0 || $value > 9999 || $value !== floor($value))) continue;
         if ($key === 'custom_restart_overdue_days' && !preg_match('/\A(?:0|[1-9][0-9]{0,3})\z/', $m[2])) continue;
+        if ($key === 'custom_compact_os_due' && !in_array($m[2], ['0','1','2'], true)) continue;
         if ($key === 'custom_component_cleanup_due' && !in_array($m[2], ['0','1'], true)) continue;
         if (!array_key_exists($key, $values) && count($values) >= MP_SCRIPT_METRIC_MAX_SAMPLES) continue;
         $values[$key] = $value;
@@ -75,15 +76,25 @@ function script_metric_handle_completion(PDO $pdo, int $jobId, int $agentId, str
 
         // Both job id and agent id must match the dispatch attribution. An ordinary ad-hoc/tool job
         // cannot inject monitoring history merely by printing the marker.
-        $q = $pdo->prepare('SELECT schedule_id, script_id FROM script_dispatch_links WHERE job_id=? AND agent_id=?');
-        $q->execute([$jobId, $agentId]);
+        if (in_array('custom_compact_os_due',array_column($samples,0),true)) {
+            $q=tenant_prepare($pdo,'SELECT l.schedule_id,l.script_id FROM script_dispatch_links l
+                JOIN agents ag ON ag.id=l.agent_id
+                JOIN script_schedules ss ON ss.id=l.schedule_id AND ss.tenant_id=ag.tenant_id
+                JOIN scripts sc ON sc.id=l.script_id AND sc.tenant_id=ag.tenant_id
+                WHERE ag.tenant_id=? AND ag.id=? AND l.job_id=?');
+            $q->execute([tenant_require(),$agentId,$jobId]);
+        } else {
+            $q = $pdo->prepare('SELECT schedule_id, script_id FROM script_dispatch_links WHERE job_id=? AND agent_id=?');
+            $q->execute([$jobId, $agentId]);
+        }
         if (!is_array($q->fetch())) return;
 
+        $sampledAt = gmdate('Y-m-d H:i:s');
         // This key can trigger an irreversible repair. Credit only a completion of the reviewed
         // check body saved in the job at dispatch. Other custom lines keep their original contract.
         if (array_intersect(array_keys(MP_SCRIPT_METRIC_CHECKS), array_column($samples, 0))) {
             require_once __DIR__.'/script_catalog.php';
-            $q = $pdo->prepare("SELECT j.payload,j.exit_code FROM jobs j JOIN agents ag ON ag.id=j.agent_id
+            $q = $pdo->prepare("SELECT j.payload,j.exit_code,j.finished_at FROM jobs j JOIN agents ag ON ag.id=j.agent_id
                 WHERE ag.tenant_id=? AND j.id=? AND j.agent_id=? AND j.job_type='powershell' AND j.status='done'");
             $q->execute([tenant_require(),$jobId,$agentId]);
             $job = $q->fetch(PDO::FETCH_ASSOC);
@@ -91,14 +102,18 @@ function script_metric_handle_completion(PDO $pdo, int $jobId, int $agentId, str
             $succeeded = (string)($job['exit_code'] ?? '') === '0';
             $checks = array_column(mp_builtin_script_catalog(), 'body', 'key');
             $samples = array_values(array_filter($samples, static function (array $sample) use ($checks, $body, $succeeded): bool {
-                if (!$succeeded && in_array($sample[0], ['custom_restart_overdue_days','custom_component_cleanup_due'], true)) return false;
+                if (!$succeeded && in_array($sample[0], ['custom_restart_overdue_days','custom_component_cleanup_due','custom_compact_os_due'], true)) return false;
                 $check = MP_SCRIPT_METRIC_CHECKS[$sample[0]] ?? null;
                 return $check === null || (is_string($body) && hash_equals($checks[$check], $body));
             }));
             if (!$samples) return;
+            if (in_array('custom_compact_os_due',array_column($samples,0),true)) {
+                // A duplicate completion reuses the same observation. Recovery joins it to this completed job.
+                if (!mp_catalog_compact_check_pinned($body) || empty($job['finished_at']) || $job['finished_at'] > $sampledAt) return;
+                $sampledAt=$job['finished_at'];
+            }
         }
 
-        $sampledAt = gmdate('Y-m-d H:i:s');
         $ph = implode(',', array_fill(0, count($samples), '(?,?,?,?,?)'));
         $ins = $pdo->prepare(
             'INSERT INTO agent_metric_samples (agent_id, metric_key, instance, value, sampled_at) VALUES ' . $ph .

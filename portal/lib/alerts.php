@@ -81,6 +81,7 @@ function alert_default_thresholds(): array
         'custom_print_jobs_stuck' => ['op' => 'gte', 'critical' => 1, 'for_min' => 10, 'clear_min' => 10],
         'custom_restart_overdue_days' => ['op' => 'gte', 'warning' => 7, 'critical' => 14, 'for_min' => 0],
         'custom_component_cleanup_due' => ['op' => 'gte', 'critical' => 1, 'for_min' => 0],
+        'custom_compact_os_due' => ['op' => 'gte', 'critical' => 2, 'for_min' => 0],
         // Smarter Alerts v1. Process samples exist only for explicitly named executables.
         'proc_running' => ['op' => 'lt', 'critical' => 1, 'for_min' => 3],
         // Enabled-by-default System/Application Event Log sensor. A single Windows error is often
@@ -137,7 +138,7 @@ function alert_default_thresholds(): array
 function alert_device_series_key_allowed(string $key): bool
 {
     return preg_match('/^[a-z][a-z0-9_]{0,39}$/D', $key) === 1
-        && !in_array($key, ['win_updates_critical_pending_days','win_reboot_pending_days','win_patch_install_failed','custom_print_jobs_stuck','custom_restart_overdue_days','custom_component_cleanup_due'], true);
+        && !in_array($key, ['win_updates_critical_pending_days','win_reboot_pending_days','win_patch_install_failed','custom_print_jobs_stuck','custom_restart_overdue_days','custom_component_cleanup_due','custom_compact_os_due'], true);
 }
 
 /**
@@ -334,8 +335,18 @@ function alerts_apply(PDO $pdo, int $agentId, string $ruleKey, string $mk, strin
             svc_notify_alert_event($pdo, $id, 'opened');
         } elseif ($level === 'critical' && $active['severity'] !== 'critical') {
             $msg = alert_message($mk, $inst, $val, $thr, $rule['op']);
-            $pdo->prepare('UPDATE alerts SET severity=?, threshold=?, last_val=?, message=? WHERE id=?')
-                ->execute(['critical', $thr, $val, $msg, (int)$active['id']]);
+            if ($mk==='custom_compact_os_due') {
+                require_once __DIR__.'/repair_recipes.php';
+                $withUndo = mb_substr($msg,0,254-strlen(WESTY_COMPACT_UNDO_NOTE)).' '.WESTY_COMPACT_UNDO_NOTE;
+                $pdo->prepare('UPDATE alerts SET severity=?, threshold=?, last_val=?,
+                    message=CASE WHEN SUBSTR(message,?)=? THEN ? ELSE ? END
+                    WHERE id=? AND agent_id=? AND EXISTS (SELECT 1 FROM agents ag WHERE ag.id=alerts.agent_id AND ag.tenant_id=?)')
+                    ->execute(['critical',$thr,$val,-strlen(WESTY_COMPACT_UNDO_NOTE),WESTY_COMPACT_UNDO_NOTE,
+                        $withUndo,$msg,(int)$active['id'],$agentId,tenant_require()]);
+            } else {
+                $pdo->prepare('UPDATE alerts SET severity=?, threshold=?, last_val=?, message=? WHERE id=?')
+                    ->execute(['critical', $thr, $val, $msg, (int)$active['id']]);
+            }
             alert_enqueue($pdo, (int)$active['id'], 'escalate', [], alert_dependency_reason($pdo, $agentId));
         } else {
             $pdo->prepare('UPDATE alerts SET last_val=? WHERE id=?')->execute([$val, (int)$active['id']]);
@@ -594,6 +605,7 @@ function alert_metric_label(string $mk, string $inst): string
 {
     if ($mk === 'custom_restart_overdue_days') return 'Restart overdue';
     if ($mk === 'custom_component_cleanup_due') return 'System drive cleanup due';
+    if ($mk === 'custom_compact_os_due') return 'Windows system compression due';
     if ($mk === 'custom_print_jobs_stuck') return 'Print jobs stuck';
     if (preg_match('/^custom_([a-z0-9][a-z0-9_]{0,32})$/', $mk, $m)) {
         $base = 'Custom: ' . ucfirst(str_replace('_', ' ', (string)$m[1]));
