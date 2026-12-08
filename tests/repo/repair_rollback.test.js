@@ -14,7 +14,7 @@ function scriptBody(key) {
 test('the three original fixes and the Spooler undo retain their approved Git bytes', () => {
   const pins = {
     fix_restart_spooler: '676757a67e20d523e68cf18235fa24ed6c9b43af52597dbe6566afb8edf1fa5f',
-    maint_clear_temp: '0476e4d4d39b82d8da31a511476cc0e30e46d121638d2dbaae15089b86f9066f',
+    maint_clear_temp: 'b099fd9a792df9db61c43d0c883aa1f61f449f66845b0c64527cfb0c74be74e0',
     sec_defender_update_sigs: 'cdf9c96508d1d6875c27fed164f7305071dcdb5ddb9000dda6b05dd8bd6d5b52',
     undo_start_spooler: '57af4c7500de3f0af0e95ab1e51a5bd66913451f336c418bc9ac2e1e46a05698',
   };

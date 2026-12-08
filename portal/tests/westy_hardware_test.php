@@ -90,7 +90,8 @@ $sender=static function(string $body)use(&$accepted,&$remote):array{
     $receipt=['schema_version'=>3,'ok'=>true,'action'=>'hardware_outcome','event_key'=>$q['event_key'],'workflow_key'=>$q['workflow_key'],'tenant_slug'=>$q['tenant_slug'],'customer_id'=>$q['customer_id'],'alert_key'=>$q['alert_key'],'ticket_id'=>3096,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=3096']+$remote+['receipt_id'=>$q['event_key'],'finding_key'=>$q['finding_key'],'issue_key'=>$q['issue_key'],'decision_revision'=>$q['decision_revision'],'outcome'=>'needs_hardware_upgrade','notice_id'=>19,'deduplicated'=>false,'request_sha256'=>hash('sha256',$body),'replayed'=>false];
     $accepted[$q['finding_key']]=$receipt;return $receipt;
 };
-tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schema,$tmp,&$remote):void{
+$belowFloorSummary = false;
+tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schema,$tmp,&$remote,&$belowFloorSummary):void{
     hw_check(mp_hw_available($pdo),'additive storage available');
     hw_check(!mp_hw_session_conclusion($pdo,['id'=>33]),'disk-full with no decision produces no hardware finding');
     hw_refuse(fn()=>mp_hw_record($pdo,$workflow,11513,'storage_capacity','component_upgrade','owner_preserve_data','Retain required data.',10),'cross-device/cross-tenant job refused');
@@ -454,11 +455,16 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schem
     hw_check(mp_cleanup_stopped($pdo,23)&&mp_cleanup_payload_stopped($pdo,23,$cleanup['body']),'Stop prevents known component cleanup at delivery boundary');
     hw_check(mp_cleanup_payload_stopped($pdo,23,str_replace("\n","\r\n",$canonicalCleanup))&&mp_cleanup_payload_stopped($pdo,23,str_replace("\n","\r",$canonicalCleanup)),'normal UI CRLF and lone-CR known cleanup remain stopped');
     hw_check(mp_cleanup_payload_stopped($pdo,23,$historicalWire),'historical LF catalog body also recognizes unchanged UI CRLF wire bytes');
-    $tempEntry=array_column(mp_builtin_script_catalog(),null,'key')['maint_clear_temp'];
-    $withoutProgress=str_replace("\$ProgressPreference = 'SilentlyContinue'\n",'',str_replace("\r\n","\n",$tempEntry['body']));
+    $preDisk=str_replace(["\r\n","\r"],"\n",file_get_contents(__DIR__.'/fixtures/maint_clear_temp_pre_disk.ps1'));
+    hw_check(hash('sha256',$preDisk)===MP_CLEANUP_PRE_DISK_TEMP_HASHES['lf'],'outgoing catalog bytes are frozen');
+    $withoutProgress=str_replace("\$ProgressPreference = 'SilentlyContinue'\n",'',$preDisk);
     $oldTemp=preg_replace("~^\\\$disk = Get-CimInstance.*?^'MP-PRESTATE-V1 [^\\n]*\\n~ms",'',$withoutProgress,1,$blocks);
     hw_check($blocks===1&&hash('sha256',$oldTemp)===MP_CLEANUP_PRE_S12_TEMP_HASHES['lf'],'recognizes the actual replaced temp script');
-    foreach(["\n","\r\n","\r"] as $ending){
+    foreach(['lf'=>"\n",'crlf'=>"\r\n",'cr'=>"\r"] as $kind=>$ending){
+        $previous=str_replace("\n",$ending,$preDisk);
+        hw_check(hash('sha256',$previous)===MP_CLEANUP_PRE_DISK_TEMP_HASHES[$kind]
+            && mp_cleanup_payload_stopped($pdo,23,$previous) && mp_cleanup_script_hash_stopped($pdo,23,hash('sha256',$previous)),
+            'Stop covers the frozen outgoing cleanup '.$kind);
         $wire=str_replace("\n",$ending,$oldTemp);
         hw_check(mp_cleanup_payload_stopped($pdo,23,$wire)&&mp_cleanup_script_hash_stopped($pdo,23,hash('sha256',$wire)),
             'Stop covers pre-S12 jobs even after the previous imported row was replaced');
@@ -524,7 +530,8 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schem
     foreach(['session_id INTEGER','owner_kind VARCHAR(24)','approval_fingerprint VARCHAR(64)'] as $column)$pdo->exec('ALTER TABLE repair_executions ADD '.$column);
     $pdo->exec('CREATE TABLE automation_runs(id INTEGER PRIMARY KEY,agent_id INTEGER,alert_id INTEGER,job_id INTEGER);
         CREATE TABLE automation_run_outcomes(automation_run_id INTEGER PRIMARY KEY,outcome_state VARCHAR(24),reason_code VARCHAR(32),approval_fingerprint VARCHAR(64),trigger_rule_key VARCHAR(80));
-        CREATE TABLE westy_repair_attempts(workflow_id VARCHAR(36),tenant_id INTEGER,automation_run_id INTEGER);
+        CREATE TABLE westy_repair_attempts(workflow_id VARCHAR(36),tenant_id INTEGER,automation_run_id INTEGER,
+            prestate_state VARCHAR(20),prestate_json TEXT,prestate_sha256 VARCHAR(64));
         CREATE TABLE alert_state(agent_id INTEGER,rule_key VARCHAR(80),last_val DOUBLE,breach_level VARCHAR(20),last_eval_at DATETIME);
         CREATE TABLE repair_observations(generation INTEGER,observed_at DATETIME,healthy INTEGER);');
     $capacityWorkflow='88888888-8888-4888-8888-888888888888';$approval=str_repeat('c',64);$now=time();
@@ -532,18 +539,36 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schem
         INSERT INTO westy_alert_workflows SELECT '$capacityWorkflow',tenant_id,agent_id,3177,34,tenant_slug,customer_id,ticket_id,ticket_url,remote_version,remote_state,NULL,updated_at FROM westy_alert_workflows WHERE id='$workflow';
         INSERT INTO westy_diag_probes VALUES(5,34,11518,'auto',1);
         INSERT INTO automation_runs VALUES(1,23,3177,11519);INSERT INTO automation_run_outcomes VALUES(1,'not_healed','alert_still_open','$approval','disk_pct:C:');
-        INSERT INTO westy_repair_attempts VALUES('$capacityWorkflow',1,1);");
+        INSERT INTO westy_repair_attempts(workflow_id,tenant_id,automation_run_id) VALUES('$capacityWorkflow',1,1);");
     $jobInsert=$pdo->prepare('INSERT INTO jobs VALUES(?,?,?,?,?,?,?,?)');
     $jobInsert->execute([11518,23,'done',0,gmdate('Y-m-d H:i:s',$now-1300),$source,'{"DeviceID":"C:","Size":100000000000,"FreeSpace":1000000000}','powershell']);
     $temp='';foreach(mp_builtin_script_catalog() as $entry)if($entry['key']==='maint_clear_temp')$temp=$entry['body'];
-    $jobInsert->execute([11519,23,'done',0,gmdate('Y-m-d H:i:s',$now-1100),$temp,'Synthetic successful Windows Temp-only repair result.','powershell']);
+    $prestate = '{"free_bytes":1000000000,"size_bytes":100000000000,"candidate_files":1,"candidate_bytes":4096}';
+    $pdo->prepare("UPDATE westy_repair_attempts SET prestate_state='captured',prestate_json=?,prestate_sha256=? WHERE tenant_id=? AND workflow_id=?")
+        ->execute([$prestate,hash('sha256',$prestate),1,$capacityWorkflow]);
+    $jobInsert->execute([11519,23,'done',0,gmdate('Y-m-d H:i:s',$now-1100),$temp,
+        "MP-PRESTATE-V1 ".$prestate."\nTemporary files older than 7 days total less than 100 MB. Nothing was changed.",'powershell']);
     $q=$pdo->prepare('INSERT INTO repair_executions(generation,tenant_id,agent_id,client_id,customer_id,job_id,script_sha256,delivered_at,refused_at,session_id,owner_kind,approval_fingerprint) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
     $q->execute([5,1,23,4,'11111111-1111-4111-8111-111111111111',11518,hash('sha256',$source),gmdate('Y-m-d H:i:s',$now-1350),null,34,'westy',null]);
     $q->execute([6,1,23,4,'11111111-1111-4111-8111-111111111111',11519,hash('sha256',$temp),gmdate('Y-m-d H:i:s',$now-1150),null,34,'automation',$approval]);
     $q=$pdo->prepare("INSERT INTO alert_state VALUES(23,'disk_pct:C:',93,'critical',?)");$q->execute([gmdate('Y-m-d H:i:s',$now-5)]);
     $q=$pdo->prepare('INSERT INTO repair_observations VALUES(6,?,0)');$q->execute([gmdate('Y-m-d H:i:s',$now-75)]);
     hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'one pressure sample after cleanup cannot create an automatic capacity issue');
+    $sampleTime = $pdo->prepare('UPDATE repair_observations SET observed_at=? WHERE generation=6 AND observed_at=?');
+    $sampleTime->execute([gmdate('Y-m-d H:i:s',$now-64),gmdate('Y-m-d H:i:s',$now-75)]);
     $q->execute([gmdate('Y-m-d H:i:s',$now-5)]);
+    hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'two fresh pressure samples only 59 seconds apart cannot raise the finding');
+    $sampleTime->execute([gmdate('Y-m-d H:i:s',$now-75),gmdate('Y-m-d H:i:s',$now-64)]);
+    $pdo->exec('UPDATE jobs SET exit_code=1 WHERE id=11519');
+    hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'exit one with two fresh pressure samples cannot raise the finding');
+    $pdo->exec('UPDATE jobs SET exit_code=0 WHERE id=11519');
+    $setBody = $pdo->prepare('UPDATE jobs SET payload=? WHERE id=11519');
+    $setHash = $pdo->prepare('UPDATE repair_executions SET script_sha256=? WHERE generation=6');
+    $setBody->execute([$oldTemp]); $setHash->execute([hash('sha256',$oldTemp)]);
+    hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'a delivered pre-S12 cleanup with its authentic digest cannot raise the finding');
+    $setBody->execute([$preDisk]); $setHash->execute([hash('sha256',$preDisk)]);
+    hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'a delivered outgoing cleanup cannot raise the current capacity finding');
+    $setBody->execute([$temp]); $setHash->execute([hash('sha256',$temp)]);
     $pdo->exec("UPDATE automation_run_outcomes SET outcome_state='no_fresh_evidence'");
     hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'missing repair verification is not proof of persistent capacity pressure');
     $pdo->exec("UPDATE automation_run_outcomes SET outcome_state='not_healed';UPDATE repair_executions SET approval_fingerprint=NULL WHERE generation=6");
@@ -560,6 +585,7 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schem
     $pdo->prepare('UPDATE alert_state SET last_eval_at=?')->execute([$stamp]);
     hw_check(mp_hw_session_conclusion($pdo,['id'=>34]),'normal diagnostic conclusion creates an automatic capacity issue from checks and permitted repair results');
     $auto=$pdo->query("SELECT * FROM westy_hardware_findings WHERE workflow_id='$capacityWorkflow'")->fetch();$proof=json_decode($auto['evidence_json'],true);$notice=json_decode($auto['pending_payload'],true);
+    $belowFloorSummary = stripos($notice['summary'], 'less than 100 MB') !== false;
     hw_check($proof['decided_by']===null&&$proof['decision_basis']==='post_repair_capacity'&&$proof['measurement']['capacity_followup']['execution_generation']===6,'automatic capacity finding binds immutable repair, approval, threshold and monitoring evidence without a manual classification');
     hw_check(str_contains($notice['summary'],'other software/storage options')&&!str_contains($notice['summary'],'predictive')&&str_contains($notice['upgrade_options'],'verify the drive interface'),'capacity guidance states bounded evidence and conditional practical upgrade choices');
     $count=(int)$pdo->query('SELECT COUNT(*) FROM westy_hardware_findings')->fetchColumn();mp_hw_session_conclusion($pdo,['id'=>34]);
@@ -660,4 +686,5 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schem
     hw_check(mp_hw_measurement(array_replace($metadataJob,['exit_code'=>1,'output'=>$captured]),'storage_capacity')===null,'framed metadata cannot change an unsuccessful job into capacity evidence');
     if($path=getenv('MP_HW_EXPORT'))file_put_contents($path,json_encode(['payload'=>$payload,'raw'=>$f['pending_payload'],'headers'=>westy_workflow_headers($f['pending_payload']),'request'=>$r,'resolved'=>$resolved,'receipt'=>json_decode($f['receipt_json'],true)],JSON_THROW_ON_ERROR|JSON_PRETTY_PRINT));
 });
+if (!$belowFloorSummary) { fwrite(STDERR, "FAIL below-floor exit zero explains in the capacity finding how little cleanup found\n"); exit(1); }
 echo 'PASS '.$passes.' hardware producer/resolver/Stop assertions'.($mysql?' (MySQL migration)':' (SQLite)')."\n";

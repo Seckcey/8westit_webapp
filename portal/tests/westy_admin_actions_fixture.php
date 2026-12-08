@@ -23,7 +23,7 @@ function wa_application(): string
     foreach (['westy','westy_admin_chat','westy_admin_actions','ai_staff','westy_stop','policy','policy_admin',
         'help_westy','help_page','help_catalog','help_gap_questions','westy_workflow_learning','westy_workflow_policy','endpoint_shell_policy','westy_untrusted','westy_runbook_read',
         'westy_lesson_sources','westy_routes',
-        'tenancy','automation','automation_approval','automation_standing','scripts','script_catalog','script_catalog_pins','self_healing','script_runs',
+        'tenancy','automation','automation_approval','automation_standing','scripts','script_catalog','script_catalog_pins','westy_recipe_allow','self_healing','script_runs',
         'script_run_controls','script_run_lifecycle','repair_recipes','westy_case_check_parser','repair_execution','repair_settlement','westy_alert_queue','westy_queue_policy','westy_capability_policy',
     'baseline_repair','baseline_alerts','alert_rule_keys','repair_observation'] as $lib) {
         if (!copy("$source/lib/$lib.php","$root/lib/$lib.php")) throw new RuntimeException('Source copy failed');

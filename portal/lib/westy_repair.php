@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/automation_dispatch.php';
+require_once __DIR__.'/westy_recipe_allow.php';
 require_once __DIR__.'/repair_execution.php';
 require_once __DIR__.'/repair_observation.php';
 
@@ -71,6 +72,7 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
     if (!$s || !$w || $s['status']!=='active' || !repair_execution_required($pdo,(int)$s['agent_id'])
         || !repair_execution_session_authorized($pdo,$sid,(int)$s['agent_id'],!$human&&!$card)
         || !westy_workflow_can_work($pdo,$sid)) return false;
+    if (!$human && !$card && westy_recipe_allow_skip($pdo, (int)$s['agent_id'], $script['body'])) return false;
     $al=westy_workflow_alert($pdo,(int)$w['alert_id']);
     if (!$al || !westy_workflow_allowed($al, $pdo) || $al['suite_customer_id']!==$w['customer_id']
         || (int)$al['agent_id']!==(int)$s['agent_id']) return false;
@@ -133,8 +135,7 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
     }
     if(westy_policy_read($pdo)!==null){
         if(!$recipe)return false;
-        // Only the current WindowsTemp-only catalog body/profile can enter the
-        // existing exact per-action approval. Old recursive/profile cleanup cannot.
+        // Bind the seven-day cleanup to the reviewed catalog body and its exact v2 profile.
         if($recipe['catalog_key']==='maint_clear_temp'
             &&(!westy_policy_allows($pdo,'temporary_cleanup')||!westy_repair_cleanup_material($automation,$script)))return false;
         if(in_array($recipe['catalog_key'],['fix_restart_spooler','maint_clear_print_queue'],true)&&!westy_policy_allows($pdo,'print_repair'))return false;
@@ -162,14 +163,18 @@ function westy_repair_pilot_allows(array $s,string $rule): bool
 }
 
 /** Only the current exact action card can replace automatic sponsor authority. */
-function westy_repair_exact_approval(PDO $pdo,int $sid,array $automation,array $script,?int $jobId=null,?int $printDeliveryAt=null):bool
+function westy_repair_exact_approval(PDO $pdo,int $sid,array $automation,array $script,?int $jobId=null,?int $printDeliveryAt=null,bool $requireBoundJob=false):bool
 {
     $item=westy_queue_item_for_session($pdo,$sid);
     if(!$item)return false;
     $a=tenant_query($pdo,"SELECT * FROM westy_queue_approvals WHERE tenant_id=? AND item_id=? AND kind='recipe' AND subject_id=? ORDER BY id DESC LIMIT 1",
         [tenant_require(),$item['id'],$automation['id']])->fetch(PDO::FETCH_ASSOC);
-    if(!$a||empty($a['decided_by']))return false;
-    if (in_array($script['catalog_key'] ?? null, ['fix_restart_overdue','fix_component_cleanup_low_disk'], true)
+    if (!$a || empty($a['decided_by'])) return false;
+    $allowRecipe=westy_recipe_allow_key_for_payload($script['body']) !== null;
+    if ($allowRecipe && ((int)($a['session_id']??0)!==$sid
+        || ($a['status']==='approved' && $a['job_id']!==null)
+        || ($requireBoundJob && $a['status']!=='consumed'))) return false;
+    if ((in_array($script['catalog_key'] ?? null, ['fix_restart_overdue','fix_component_cleanup_low_disk'], true) || $allowRecipe)
         && !in_array($a['status'], ['approved','consumed'], true)) return false;
     $fingerprint=mp_locked_fingerprint('automation',$automation,$script);
     return hash_equals((string)$a['approval_fingerprint'],$fingerprint)
@@ -440,6 +445,10 @@ function westy_repair_fact_ledger(PDO $pdo,array $w,array $r,array $source,array
 
 function westy_repair_failure_note(?string $prestate,?string $reason,?string $rule=null,array $deliveredAttempt=[]): string
 {
+    if ($rule !== null && isset($deliveredAttempt['job_status'])) {
+        $temp = westy_repair_temp_failure_note($rule, $deliveredAttempt, $deliveredAttempt['job_status'], $deliveredAttempt['exit_code']);
+        if ($temp !== '') return $temp;
+    }
     $sentence=westy_repair_rollback_reasons()[$reason??'']??'';
     if (isset(MP_DEVICE_WIDE_HELPERS[$rule]) || $reason === 'helper_restarts_itself') {
         if ($prestate !== 'captured') $deliveredAttempt = [];
@@ -658,6 +667,10 @@ function westy_repair_record_facts(PDO $pdo,array $w,array $r,array $e,string $s
         }
         if ($state==='failed' && $lineage && $source['delivered_at']!==null) {
             $deliveredAttempt=$r;
+            if (!empty($e['current_temp_failure'])) {
+                $deliveredAttempt['job_status']=$source['status'];
+                $deliveredAttempt['exit_code']=$e['exit_code'];
+            }
             $failureNote=westy_repair_service_failure_note($source['rule_key'],$r,$source['status'],$e['exit_code']??null);
             $failureNote.=westy_repair_data_drive_failure_note($source['rule_key'],$r,$source['status'],$e['exit_code']??null);
             if ($source['rule_key'] === 'custom_restart_overdue_days:Windows' && in_array($source['status'], ['done','error'], true)
@@ -704,6 +717,10 @@ function westy_repair_evidence(PDO $pdo,array $w,array $r,bool $includeBaselineR
         $observation=baseline_repair_evidence($pdo,(int)$r['automation_run_id']);
         $e['last_eval_at']=$observation['last_eval_at']??null;
         $e['breach_level']=$observation['breach_level']??null;
+    }
+    if ($e['lineage_valid'] && in_array($e['rule_key'], ['disk_pct:C:','disk_free_gb:C:'], true)
+        && in_array($e['exit_code'], [1,'1'], true) && westy_recipe_allow_key_for_payload($e['payload']) === 'maint_clear_temp') {
+        $e['current_temp_failure'] = true;
     }
     unset($e['payload']);
     return $e;

@@ -46,6 +46,7 @@ $p->exec('ALTER TABLE agents ADD tenant_id INT UNSIGNED NOT NULL DEFAULT 1, ADD 
     ADD group_id INT UNSIGNED NULL, ADD capabilities_json JSON NULL, ADD isolated TINYINT NOT NULL DEFAULT 0');
 $p->exec("ALTER TABLE jobs ADD delivered_via VARCHAR(16) NOT NULL DEFAULT 'poll', ADD queued_at DATETIME NULL, ADD tool_action_id VARCHAR(64) NULL");
 $p->exec('ALTER TABLE audit_log ADD tenant_id INT UNSIGNED NULL');
+mp_test_execute_sql_file($p,mp_test_migration('westy_2026-12-09_recipe_allow_audit_index.sql'));
 // Exact existing repair definition; the other migration tables belong to other subsystems.
 foreach (mp_test_sql_statements(file_get_contents(mp_test_migration('2026-09-17_repair_execution.sql'))) as $sql) {
     if (preg_match('/CREATE TABLE IF NOT EXISTS repair_executions\s*\(/', $sql)) $p->exec($sql);

@@ -1854,12 +1854,13 @@ try{
     $p->prepare("UPDATE jobs SET status='done',exit_code=0,finished_at=UTC_TIMESTAMP()-INTERVAL 20 MINUTE,output=? WHERE id=?")->execute(['{"DeviceID":"C:","Size":100000000000,"FreeSpace":1000000000}',$checkJob]);
     $p->exec('UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP()-INTERVAL 21 MINUTE WHERE job_id='.$checkJob);
     $GLOBALS['CONFIG']['westy_repairs']=['enabled'=>true,'recipes'=>['maint_clear_temp'=>true]];
+    repair_fixture_allow_temp_dispatch($p,3,['id'=>200,'agent_id'=>3],$capacitySid);
     westy_queue_tick($p);$approval=$p->query("SELECT * FROM westy_queue_approvals WHERE session_id=$capacitySid ORDER BY id DESC LIMIT 1")->fetch();
     check($approval&&$approval['kind']==='recipe'&&$approval['status']==='pending','capacity fixture retains the existing exact per-action repair approval');
     westy_queue_decide($p,$capacityQueue['id'],1,'admin',(int)$approval['id'],$approval['script_sha256'],true);westy_queue_approval_step($p,$capacityItem);
     $repairJob=(int)$p->query('SELECT job_id FROM westy_queue_approvals WHERE id='.(int)$approval['id'])->fetchColumn();
     $p->beginTransaction();check(repair_execution_claim($p,$repairJob,3),'capacity repair uses the actual approved automation delivery receipt');$p->commit();
-    $p->prepare("UPDATE jobs SET status='done',exit_code=0,picked_at=UTC_TIMESTAMP()-INTERVAL 18 MINUTE,finished_at=UTC_TIMESTAMP()-INTERVAL 17 MINUTE,output='Synthetic successful Windows Temp-only cleanup.' WHERE id=?")->execute([$repairJob]);
+    $p->prepare("UPDATE jobs SET status='done',exit_code=0,picked_at=UTC_TIMESTAMP()-INTERVAL 18 MINUTE,finished_at=UTC_TIMESTAMP()-INTERVAL 17 MINUTE,output='Synthetic successful system temp cleanup.' WHERE id=?")->execute([$repairJob]);
     $p->exec('UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP()-INTERVAL 18 MINUTE WHERE job_id='.$repairJob);
     $p->exec('UPDATE automation_run_outcomes SET created_at=UTC_TIMESTAMP()-INTERVAL 18 MINUTE WHERE automation_run_id IN(SELECT automation_run_id FROM westy_repair_attempts WHERE workflow_id=(SELECT workflow_key FROM westy_diag_sessions WHERE id='.$capacitySid.'))');
     $at=time();$latest=gmdate('Y-m-d H:i:s',$at-5);

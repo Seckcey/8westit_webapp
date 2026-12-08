@@ -297,6 +297,16 @@
     "next_slice": "exclude"
   },
   {
+    "file": "portal/lib/westy_recipe_allow.php",
+    "context": "westy_recipe_allow_cancel_queued",
+    "comment": "Stop expires only unpicked queued jobs of the current tenant and client after a pin match. The legacy slot excludes saved runs.",
+    "signature": "0c547874bd9c9e43d7d6d30ac57c7620fb118d55ff495303faba0d0bd5c0c0d1",
+    "sql": "update jobs set status='expired',output=?,finished_at=? where id=? and agent_id=? and status='queued' and picked_at is null and exists (select 1 from clients c join agents a on a.tenant_id=c.tenant_id and a.client_id=c.id where a.id=jobs.agent_id and c.tenant_id=? and a.client_id=? /*!80000 for share of c */) /*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
     "file": "portal/lib/script_run_lifecycle.php",
     "context": "script_run_close_target",
     "signature": "7c4024cdb7f08aeb7ae18e73a1a41c4dbfe562ad5b33c60bc4b0dc313622091b",

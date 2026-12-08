@@ -50,6 +50,33 @@ $score=westy_eval_score($results);
 westy_eval_print_score($score,'MySQL');
 $check($score['exit_code']===0 && $score['needs_db']===0 && $score['matched']===count($cases),'Incomplete MySQL score');
 
+// Exercise one disk world on both sides of the human allow, including the real enqueue refusal.
+$diskCase=null;
+foreach ($cases as $case) {
+    if (westy_eval_rule_key($case+$case['record'])['rule']==='disk_pct:C:') { $diskCase=$case; break; }
+}
+$check(is_array($diskCase),'Missing system-drive replay fixture');
+$diskCase['world']=['source'=>'automatic_queue','sponsor'=>true,'client_levels'=>['C1'=>'auto'],'alert_status'=>'open'];
+$without=westy_eval_replay_case($diskCase,['grant_temp'=>false]+$handle);
+$check($without['decisions']['gate']==='propose','The same disk replay without an allow must ask first');
+$world=westy_eval_world($diskCase['record'],$diskCase['world']);
+$diskRecipe=westy_repair_recipe('disk_pct:C:');
+tenant_bind(1);
+$p->beginTransaction();
+try {
+    $device=westy_eval_stub_device($diskCase['record'],$world,$diskCase['device']??[]);
+    $fixture=westy_eval_db_world($handle,$world,'disk_pct:C:',westy_eval_os_name($diskCase+$diskCase['record']),$device['agent_version']);
+    $effective=westy_autonomy_effective($p,$fixture['session'],'C1',$diskRecipe);
+    $check(($effective['limits']['allow']??null)==='propose','Disk replay without an administrator allow requires approval');
+    require_once WESTY_EVAL_LIB.'/scripts.php';
+    $script=array_column(mp_builtin_script_catalog(),null,'key')['maint_clear_temp']+['id'=>1];
+    $result=mp_enqueue_locked_script($p,$script,100,['kind'=>'automation','subject_id'=>1,'session_id'=>100]);
+    $check($result===['ok'=>false,'reason'=>'recipe_not_allowed'] && (int)$p->query('SELECT COUNT(*) FROM eval_job_mints')->fetchColumn()===0,
+        'The unallowed replay cleanup returned a different refusal or minted a job');
+} finally { $p->rollBack(); tenant_unbind(); }
+$granted=westy_eval_replay_case($diskCase,$handle);
+$check(in_array($granted['decisions']['gate'],['auto','auto_notify'],true),'An allowed replay cleanup still requires recipe permission');
+
 $byId=array_column($cases,null,'id');
 foreach (['0000000000abc014','0000000000abc015'] as $id) {
     $baseline=$byId[$id];

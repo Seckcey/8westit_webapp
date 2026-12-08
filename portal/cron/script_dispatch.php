@@ -55,7 +55,7 @@ if (!scheduled_scripts_enabled()) {
 // SAFE AGGREGATE OUTPUT ONLY (Phase 4A.4 C6): bounded reason counts — never a name, id, agent id, rule key,
 // fingerprint, note, payload, SQL/PDO error, or stack trace.
 $counts = ['fired' => 0, 'approval_blocked' => 0, 'stale' => 0, 'missing_reference' => 0,
-           'storage_unavailable' => 0, 'malformed' => 0, 'skipped' => 0, 'internal_error' => 0, 'held_devices' => 0];
+           'storage_unavailable' => 0, 'malformed' => 0, 'skipped' => 0, 'recipe_not_allowed' => 0, 'internal_error' => 0, 'held_devices' => 0];
 $bump = static function (string $r) use (&$counts): void { if (!array_key_exists($r, $counts)) $r = 'internal_error'; $counts[$r]++; };
 $hadError = false;
 
@@ -94,6 +94,9 @@ try {
             $agents = schedule_scope_agents((string)$s['scope_type'], $s['scope_id'] !== null ? (int)$s['scope_id'] : null, (int)$s['tenant_id']);
             $agents = schedule_runnable_agents($pdo, $agents, $ctx['script']);
             if (!$agents) return ['ok' => false, 'reason' => 'skipped'];                                   // no targets → nothing fires
+            require_once __DIR__ . '/../lib/westy_recipe_allow.php';
+            $agents = array_filter($agents, static fn(int $id): bool => !westy_recipe_allow_skip($pdo, $id, $ctx['script']['body']));
+            if (!$agents) return ['ok'=>false, 'reason'=>'recipe_not_allowed'];
             require_once __DIR__ . '/../lib/repair_execution.php';
             foreach ($agents as $key => $id) {
                 $hold = repair_execution_expired_hold($pdo, (int)$id);
@@ -137,7 +140,7 @@ try {
             $made = 0;
             foreach ($agents as $aid) {
                 $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$aid, ['kind'=>'schedule','subject_id'=>(int)$s['id'],'fingerprint'=>mp_locked_fingerprint('schedule',$s,$ctx['script'])]);
-                if (empty($enq['ok'])) return ['ok' => false, 'reason' => ((string)($enq['reason'] ?? '') === 'malformed' ? 'malformed' : 'internal_error')];
+                if (empty($enq['ok'])) return ['ok' => false, 'reason' => (in_array($enq['reason'] ?? '', ['malformed','recipe_not_allowed'], true) ? $enq['reason'] : 'internal_error')];
                 if ($link !== null) {
                     $link->execute([(int)$enq['job_id'], (int)$s['id'], (int)$ctx['script']['id'], (int)$aid]);
                 } else {

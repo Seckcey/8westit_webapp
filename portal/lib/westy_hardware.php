@@ -145,7 +145,8 @@ function mp_hw_capacity_after_repair(PDO $pdo,array $w,array $measurement): ?arr
     if(!$breached||($r['rule_key']==='disk_pct:C:'&&($value>100||$threshold>100||!in_array($r['compare_op'],['gt','gte'],true)))
         ||($r['rule_key']==='disk_free_gb:C:'&&!in_array($r['compare_op'],['lt','lte'],true)))return null;
     $repair=mp_hw_job($pdo,$w,(int)$r['job_id']);
-    require_once __DIR__.'/script_catalog.php';$known=null;foreach(mp_builtin_script_catalog() as $entry)if($entry['key']==='maint_clear_temp')$known=$entry['body'];
+    require_once __DIR__.'/repair_recipes.php';
+    $known=null;foreach(mp_builtin_script_catalog() as $entry)if($entry['key']==='maint_clear_temp')$known=$entry['body'];
     if($known===null||str_replace(["\r\n","\r"],"\n",$repair['payload'])!==str_replace(["\r\n","\r"],"\n",$known))return null;
     $finished=strtotime($repair['finished_at'].' UTC');$sample=strtotime($r['last_eval_at'].' UTC');$checked=mp_hw_stamp($measurement['measured_at']);$now=time();
     $delivered=strtotime($repair['execution_delivered_at'].' UTC');
@@ -155,14 +156,18 @@ function mp_hw_capacity_after_repair(PDO $pdo,array $w,array $measurement): ?arr
     if(count($samples)<2||$samples[count($samples)-1]['observed_at']!==$r['last_eval_at']
         ||count(array_filter($samples,static fn($s)=>(int)$s['healthy']!==0))>0
         ||strtotime($samples[count($samples)-1]['observed_at'].' UTC')-strtotime($samples[0]['observed_at'].' UTC')<60)return null;
-    return ['basis'=>'bounded_cleanup_did_not_restore_original_capacity_target','repair_job_id'=>(int)$r['job_id'],
+    $values=westy_repair_temp_values($r['rule_key'],$attempt);
+    $kind=westy_repair_recipe($r['rule_key'])['value_kind'];
+    return ['below_floor'=>$values!==null && $values['candidate_bytes']<WESTY_TEMP_CLEANUP_FLOOR_BYTES,
+        'reclaimed_bytes'=>$values===null ? null : westy_repair_reclaimed_bytes($values,$kind,$value),
+        'basis'=>'bounded_cleanup_did_not_restore_original_capacity_target','repair_job_id'=>(int)$r['job_id'],
         'execution_generation'=>$repair['execution_generation'],'repair_script_sha256'=>hash('sha256',$repair['payload']),
         'repair_output_sha256'=>hash('sha256',$repair['output']),'repair_finished_at'=>$repair['finished_at'],
         'approval_fingerprint'=>$r['approval_fingerprint'],'automation_run_id'=>(int)$r['automation_run_id'],
         'attempt_key'=>$attempt['attempt_key']??'','session_id'=>(int)$w['session_id'],
         'rule_key'=>$r['rule_key'],'compare_op'=>$r['compare_op'],'threshold'=>$threshold,'post_repair_value'=>$value,
         'post_repair_measured_at'=>$r['last_eval_at'],'observations'=>$samples,
-        'scope'=>'Windows Temp only; other remediation, required-data placement and drive compatibility remain unassessed'];
+        'scope'=>'Windows Temp and eligible signed-out workstation profiles. Other remediation, required-data placement and drive compatibility remain unassessed.'];
 }
 
 /** Explicit assessments name an existing completed job. Automatic callers cannot invent decisions. */
@@ -189,7 +194,9 @@ function mp_hw_record(PDO $pdo,string $workflow,int $jobId,string $code,string $
                 if(!$followup)throw new RuntimeException('hardware_decision_unproven');
                 $basis='post_repair_capacity';$choice='component_upgrade';
                 $unit=$followup['rule_key']==='disk_pct:C:'?'% used':' GB free';
-                $reason='The approved Windows Temp-only cleanup completed successfully. Fresh C: monitoring reports '.number_format($followup['post_repair_value'],1).$unit
+                $cleanup=$followup['below_floor'] ? 'The cleanup found less than 100 MB to remove.' : 'The approved temporary-file cleanup completed successfully.';
+                if ($followup['reclaimed_bytes']>0) $cleanup.=' Free space increased by about '.number_format($followup['reclaimed_bytes']/1073741824,1).' GB.';
+                $reason=$cleanup.' Fresh C: monitoring reports '.number_format($followup['post_repair_value'],1).$unit
                     .' against the original '.number_format($followup['threshold'],1).$unit.' target. Assess larger storage if required data must remain; other software/storage options and hardware compatibility have not been established.';
                 $measurement['capacity_followup']=$followup;
             }

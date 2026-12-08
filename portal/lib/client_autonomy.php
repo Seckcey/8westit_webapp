@@ -52,7 +52,8 @@ function client_autonomy_reason(string $reason):string
 }
 
 /** Every act owns its tenant transaction. Identity is taken only from the signed-in session and
- * rechecked under lock. Settings never lock agents or queues while holding the policy row.
+ * rechecked under lock. Recipe Stop's cancellation UPDATE can hold shared agent membership locks
+ * alongside the client policy lock until commit.
  */
 function client_autonomy_write(PDO $pdo,int $client,bool $admin,callable $write):mixed
 {
@@ -325,5 +326,30 @@ function client_autonomy_consent_revoke(PDO $pdo,int $client,int $id):void
             [$now,$actor['id'],tenant_require(),$old['client_id'],$id]);
         mp_audit_write($pdo,tenant_require(),(int)$actor['id'],null,'client_autonomy_consent_revoke',json_encode(
             ['client_id'=>$old['client_id'],'consent_id'=>$id,'old'=>['revoked_at'=>null],'new'=>['revoked_at'=>$now,'revoked_by'=>$actor['id']]],JSON_THROW_ON_ERROR),'',true);
+    });
+}
+
+function client_autonomy_recipe_allow(PDO $pdo, int $client, int $revision, string $catalogKey, string $reason): void
+{
+    if (!in_array($catalogKey, WESTY_ALLOW_RECIPES, true) || !isset(MP_SCRIPT_CATALOG_PINS[$catalogKey])) throw new DomainException('Unknown fix.');
+    client_autonomy_write($pdo, $client, true, static function (array $actor, array $old) use ($pdo, $client, $revision, $catalogKey, $reason): void {
+        if (!function_exists('ai_staff_current')) require_once __DIR__.'/ai_staff.php';
+        if (ai_staff_current() !== null) throw new DomainException('A signed-in administrator must allow this fix.');
+        client_autonomy_revision($old, $revision);
+        client_autonomy_store($pdo, $old, $old, $actor, $reason);
+        mp_audit_write($pdo, tenant_require(), (int)$actor['id'], null, 'client_recipe_allow',
+            westy_recipe_allow_detail($client, $catalogKey, MP_SCRIPT_CATALOG_PINS[$catalogKey], 'allowed'), '', true);
+    });
+}
+
+function client_autonomy_recipe_stop(PDO $pdo, int $client, int $revision, string $catalogKey, string $reason): void
+{
+    if (!in_array($catalogKey, WESTY_ALLOW_RECIPES, true) || !isset(MP_SCRIPT_CATALOG_PINS[$catalogKey])) throw new DomainException('Unknown fix.');
+    client_autonomy_write($pdo, $client, false, static function (array $actor, array $old) use ($pdo, $client, $catalogKey, $reason): void {
+        client_autonomy_store($pdo, $old, $old, $actor, trim($reason) === '' ? 'Stopped by signed-in staff' : $reason);
+        mp_audit_write($pdo, tenant_require(), (int)$actor['id'], null, 'client_recipe_allow',
+            westy_recipe_allow_detail($client, $catalogKey, MP_SCRIPT_CATALOG_PINS[$catalogKey], 'stopped'), '', true);
+        require_once __DIR__.'/repair_execution.php';
+        westy_recipe_allow_cancel_queued($pdo, $client, $catalogKey);
     });
 }

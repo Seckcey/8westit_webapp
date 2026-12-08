@@ -49,7 +49,7 @@ if (!@mkdir($root, 0700, true) || !@mkdir($root . '/portal/lib', 0700, true) || 
 echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'tenancy.php'] as $f) {
+foreach (['bootstrap.php', 'tenancy.php', 'westy_recipe_allow.php', 'script_catalog_pins.php', 'automation_approval.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 if (file_put_contents($root . '/portal/config/config.php', "<?php\nreturn [];\n") === false) {

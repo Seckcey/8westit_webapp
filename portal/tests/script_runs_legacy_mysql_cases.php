@@ -71,6 +71,7 @@ function sr_writer_matrix(PDO $db, array $inventory, bool $column, bool $storage
                 $params[] = match ($columnName) {
                     'id' => match ($field) { 'ar.id' => 9001, 'a.id' => 1, default => 9000 },
                     'agent_id', 'tenant_id' => 1,
+                    'client_id' => 10, // Agent 1 belongs to this client in the writer matrix.
                     'status' => str_contains($prefix, 'where') ? $status : 'done',
                     'exit_code' => 0,
                     'output' => 'synthetic result',

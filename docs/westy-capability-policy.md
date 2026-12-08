@@ -78,7 +78,7 @@ The signed read-only ownership batch uses only server-stored tenant, customer, w
 
 ## Supported repairs
 
-The temporary-file workflow remains the bounded Windows system-temp preview, exact manifest approval, cleanup and verification sequence. Arbitrary paths, recursive legacy cleanup and general E-drive cleanup are unavailable. Print-service restart requires its exact approval and subsequent verification. Desktop capabilities additionally require the separately authorized interactive session and active user consent; they cannot approve privileged service repairs.
+Temporary-file cleanup measures Windows Temp and signed-out workstation profiles. It removes files older than seven days when the candidates total at least 100 MiB and keeps a whole folder if an entry is recent or in use. Servers clean only ordinary files directly in Windows Temp. A person can approve one exact action, or an administrator can allow the current fix for the client on its Autonomy tab. Monitoring verifies recovery. Print-service restart requires its exact approval and subsequent verification. Desktop capabilities additionally require the separately authorized interactive session and active user consent; they cannot approve privileged service repairs.
 
 The exact current built-in Defender signature-refresh recipe may run without a redundant per-action prompt when its script and automation already hold current review approvals, its self-healing policy permits it, the symptom matches, and low-risk actions remain enabled. Changed/appended scripts, a different rule, disabled recipe configuration or a later capability restriction cannot borrow this exception. Deletion and disruptive service restarts retain exact approval.
 

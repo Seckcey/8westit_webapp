@@ -6,7 +6,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $root = sys_get_temp_dir() . '/mp-tool-toggle-' . bin2hex(random_bytes(8));
 mkdir($root . '/lib', 0700, true);
 mkdir($root . '/public', 0700);
-$real = ['public/tools_action.php', 'lib/tools.php', 'lib/tenancy.php', 'lib/settings_access.php'];
+$real = ['public/tools_action.php', 'lib/tools.php', 'lib/tenancy.php', 'lib/settings_access.php', 'lib/westy_recipe_allow.php', 'lib/script_catalog_pins.php', 'lib/automation_approval.php'];
 $stubs = ['auth', 'bootstrap', 'script_runs', 'realtime', 'jobs', 'job_dispatch', 'capabilities', 'isolation'];
 register_shutdown_function(static function () use ($root, $real, $stubs): void {
     foreach ($real as $file) @unlink($root . '/' . $file);

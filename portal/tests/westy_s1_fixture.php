@@ -6,6 +6,14 @@ function current_user():?array{return $GLOBALS['s1_fixture_user']??null;}
 function csrf_check():void{
     if(!is_string($_POST['csrf']??null)||!hash_equals('synthetic-s1-csrf',$_POST['csrf']))throw new RuntimeException('Invalid CSRF token');
 }
+/** Keep the staged auth library's other functions while using this process's synthetic sign-in. */
+function s1_fixture_stage_auth(string $root): void
+{
+    $path=$root.'/lib/auth.php';
+    $auth=str_replace(['function current_user(', 'function csrf_check('],
+        ['function s1_unused_current_user(', 'function s1_unused_csrf_check('],file_get_contents($path),$count);
+    if ($count!==2 || file_put_contents($path,$auth)===false) throw new RuntimeException('Could not stage fixture authentication');
+}
 function s1_fixture_sponsor(PDO $pdo,int $uid=1,bool $accept=true):void
 {
     $before=[$_SERVER['REQUEST_METHOD']??null,$_POST,$GLOBALS['s1_fixture_user']??null];

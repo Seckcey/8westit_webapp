@@ -4,10 +4,9 @@
  *
  * `jobs.id` is the portal-minted, canonical end-to-end idempotency key, but the INSERT that mints it
  * was hand-inlined at ~14 call sites across five files, in four column shapes. This lib is the ONE
- * place a jobs row is minted from now on. It is PURE plumbing over an injected PDO — no db(), no
- * cfg(), no bootstrap, no policy: authorization, kill-switches, CSRF, payload validation, and audit
- * all stay at the call sites. The helper guarantees both the reviewed row shape and that the
- * currently bound, active tenant still owns the target at the instant the row is minted.
+ * place a jobs row is minted. Under the tenant and agent locks it validates the job contract,
+ * the target's ownership and the authority for guarded recipes. Callers supply their authenticated
+ * action or execution context and retain their entry-point authorization, CSRF and audit checks.
  *
  * The four shapes (exactly the pre-existing inline variants — DB behaviour is unchanged):
  *   plain            (status omitted)      → DB defaults: status='queued', queued_at NULL,
@@ -28,6 +27,7 @@ require_once __DIR__ . '/script_runs.php';
 require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/rustdesk.php';
 require_once __DIR__ . '/repair_execution.php';
+require_once __DIR__ . '/westy_recipe_allow.php';
 
 /** Typed platform/capability refusal at mint or immediately before a real-time push. */
 final class MpJobContractRefused extends RuntimeException {}
@@ -66,6 +66,8 @@ function mp_job_result_normalize(array $input): ?array
  * $opts:
  *   status         null (default) | 'queued' | 'running'   — see the shape table above
  *   delivered_via  null (default; DB default 'poll') | 'poll' | 'realtime'
+ *   execution      optional execution owner and its server-verified provenance
+ *   person_act     optional signed-in manual action or saved-run creator proof
  *   tool_action_id null (default) | non-empty string        — links a Governed Quick Action
  */
 function mp_job_insert(PDO $pdo, int $agentId, ?int $createdBy, string $jobType, string $payload, array $opts = []): int
@@ -85,7 +87,7 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
     if (!array_key_exists($jobType, mp_job_requirements())) {
         throw new InvalidArgumentException('mp_job_insert: unknown job type');
     }
-    $unknown = array_diff(array_keys($opts), ['status', 'delivered_via', 'tool_action_id', 'execution', 'script_run_id']);
+    $unknown = array_diff(array_keys($opts), ['status', 'delivered_via', 'tool_action_id', 'execution', 'script_run_id', 'person_act']);
     if ($unknown) {
         throw new InvalidArgumentException('mp_job_insert: unknown option ' . implode(',', $unknown));
     }
@@ -168,6 +170,7 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
         if (!is_array($agentRow)) {
             throw new RuntimeException('mp_job_insert: agent is no longer owned by the active tenant');
         }
+        westy_recipe_allow_guard($pdo, $agentId, $payload, $opts);
         $execution = $opts['execution'] ?? [];
         if(is_file(__DIR__.'/westy_cleanup_stop.php')&&in_array($jobType,['powershell','cmd'],true)){
             require_once __DIR__.'/westy_cleanup_stop.php';

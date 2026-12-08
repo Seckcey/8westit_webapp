@@ -30,6 +30,7 @@ foreach (['disk_pct:C:'=>50.0,'disk_free_gb:C:'=>30.0,'av_signature_age_days:Mic
     $w=westy_workflow_for_session($p,$aid);
     check(westy_repair_choices($p,$w)===[],$rule.' stays off without recipe opt-in');
     $CONFIG['westy_repairs']['recipes'][$entry['key']]=true;
+    if ($entry['key']==='maint_clear_temp') repair_fixture_allow_temp_dispatch($p,$aid,['id'=>$aid,'agent_id'=>$aid],$aid);
     $preview=automation_dispatch_candidate($aid,['id'=>$aid,'agent_id'=>$aid],$aid,true);
     if (empty($preview['ok'])) echo json_encode($preview).PHP_EOL;
     check(count(westy_repair_choices($p,$w))===1,$rule.' offers exact approved recipe');

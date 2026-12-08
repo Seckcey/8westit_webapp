@@ -158,6 +158,19 @@ check($ready[3]['review']['rules']==='auto'&&$ready[3]['review']['decision']==='
     &&westy_autonomy_gate($p,$ready[0],$install,$ready[3],true)==='run','T19 the exact non-restarting install proceeds under an automatic hold');
 $job=$dispatch($ready,$install);$deliver($job);
 
+// Free-form alert review applies its own text limit before it can reserve a job.
+$resetS4();$q=$startS1();
+$cleanup=array_column(mp_builtin_script_catalog(),'body','key')['maint_clear_temp'];
+check(strlen($cleanup)>ENDPOINT_SHELL_LIMIT,'the exact pinned cleanup exceeds the free-form review limit');
+check(!westy_recipe_allowed($p,1,'maint_clear_temp'),'the probe starts without a client allow');
+s4m_reason(fn()=>$prepare($q,$cleanup),'sensitive_text');
+check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'over-limit probe creates no job without an allow');
+s4m_post($p,fn()=>client_autonomy_recipe_allow($p,1,1,'maint_clear_temp','Approved for the scoped device'));
+check(westy_recipe_allowed($p,1,'maint_clear_temp'),'the administrator allowed this exact cleanup pin');
+s4m_reason(fn()=>$prepare($q,$cleanup),'sensitive_text');
+check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'the same over-limit probe creates no job after the allow');
+s4m_post($p,fn()=>client_autonomy_recipe_stop($p,1,0,'maint_clear_temp','End of native probe case'));
+
 // T22: unattended C4, real review, reservation, native claim/start, accounting and result.
 $resetS4();$q=$startS1();$ready=$prepare($q,$script);$job=$dispatch($ready,$script);$authorityControl($job);$deliver($job);
 $rows=tenant_query($p,"SELECT * FROM ai_actions WHERE tenant_id=? AND job_id=? AND phase IN ('reserved','delivered') ORDER BY id",[1,$job])->fetchAll();

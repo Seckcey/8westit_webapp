@@ -86,6 +86,14 @@ foreach ($key in $expected.Keys) {
     if ($byKey.ContainsKey($key)) {
         $body = $byKey[$key].body
         $expectedService = $byKey[$key].name
+    } elseif ($key -eq 'maint_clear_temp') {
+        # Preserve the outgoing contract and its negative controls. The current native recipe
+        # runs below with fully redirected NTFS roots and the same exact 64-bit wire values.
+        $body = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'fixtures/maint_clear_temp_pre_disk.ps1')).Replace([string][char]13,'')
+        $hash = [Security.Cryptography.SHA256]::Create()
+        try { $hex = [BitConverter]::ToString($hash.ComputeHash([Text.Encoding]::UTF8.GetBytes($body))).Replace('-','').ToLowerInvariant() }
+        finally { $hash.Dispose() }
+        if ($hex -cne '0476e4d4d39b82d8da31a511476cc0e30e46d121638d2dbaae15089b86f9066f') { throw 'Outgoing prestate fixture changed' }
     } else {
         $pattern = "(?s)'key' => '$key'.*?'body' => <<<'PS'\r?\n(?<body>.*?)\r?\nPS,"
         $matchesForKey = [regex]::Matches($source,$pattern)
@@ -130,5 +138,7 @@ foreach ($key in $expected.Keys) {
         }
     }
 }
+& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $PSScriptRoot 'system_temp_recipe_test.ps1') -PrestateOnly
+if ($LASTEXITCODE -ne 0) { throw 'Current temp prestate contract failed' }
 & (Join-Path $PSScriptRoot 'repair_data_drive_test.ps1') -PrefixOnly
 'PASS service, print, Defender, temp and data-drive pre-state prefixes under Windows PowerShell 5.1'

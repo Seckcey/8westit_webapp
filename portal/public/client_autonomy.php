@@ -23,6 +23,8 @@ if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
         $revision=filter_var($text('revision','0'),FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
         if($revision===false)throw new DomainException('Reload the form before saving.');
         switch($text('action')){
+            case 'recipe_allow':client_autonomy_recipe_allow(db(),$clientId,$revision,$text('catalog_key'),$text('reason'));break;
+            case 'recipe_stop':client_autonomy_recipe_stop(db(),$clientId,$revision,$text('catalog_key'),$text('reason'));break;
             case 'levels':
                 $levels=[];foreach(westy_autonomy_columns() as $class=>$column)$levels[$class]=$text($column);
                 client_autonomy_save_levels(db(),$clientId,$revision,$levels,$text('reason'));break;
@@ -52,16 +54,31 @@ if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
 }
 $flash=$_SESSION['mp_flash']??null;unset($_SESSION['mp_flash']);
 $available=true;$installed=false;$row=null;$sponsor=null;$sponsorName='';$evidence=[];$effective=[];
+$recipeRows=[];
 $levelLabels=client_autonomy_level_labels();
 $limitLabels=['sponsor'=>'No active sponsor','capability'=>'The MSP setting is off',
     'client'=>'The saved client level','recipe'=>'The supported recipe limit','stop'=>'Work is stopped or paused',
-    'storage'=>'The saved settings need review','unavailable'=>'Settings could not be read'];
+    'allow'=>'An administrator has not allowed this fix yet','storage'=>'The saved settings need review','unavailable'=>'Settings could not be read'];
 try{
     $read=westy_client_policy_row(db(),$clientId);$installed=$read['installed'];$row=$read['row'];
     if($installed){
         $sponsor=westy_sponsor_active(db());
         if($sponsor)$sponsorName=tenant_query(db(),"SELECT COALESCE(NULLIF(full_name,''),username) FROM users WHERE tenant_id=? AND id=?",
             [tenant_require(),$sponsor['user_id']])->fetchColumn()?:'MSP administrator';
+        require_once __DIR__.'/../lib/script_catalog.php';
+        foreach (mp_builtin_script_catalog() as $entry) {
+            $key=$entry['key'];
+            if (!in_array($key,WESTY_ALLOW_RECIPES,true) || !isset(MP_SCRIPT_CATALOG_PINS[$key])) continue;
+            $decision=westy_recipe_allow_decision(db(),$clientId,$key);
+            $state='Not allowed';
+            if ($decision['state']==='changed') $state='Needs a new decision: this fix changed';
+            if ($decision['state']==='allowed') {
+                $name=tenant_query(db(),"SELECT COALESCE(NULLIF(full_name,''),username) FROM users WHERE tenant_id=? AND id=?",
+                    [tenant_require(),$decision['user_id']])->fetchColumn() ?: 'MSP administrator';
+                $state='Allowed by '.$name.' on '.$decision['created_at'].' UTC';
+            }
+            $recipeRows[$key]=[$entry['name'],$entry['description'],$state];
+        }
         $evidence=client_autonomy_consents(db(),$clientId);
         foreach(westy_autonomy_classes() as $class){
             // The same inputs the gate uses, apart from the one that belongs to a single case
@@ -142,6 +159,23 @@ layout_header('Autonomy',$user);
 <button class="btn-primary" type="submit">Save levels</button>
 <?php endif; ?>
 </form>
+<?php if ($recipeRows): ?>
+<section class="card"><h2>Fixes that may run by themselves</h2>
+<?php foreach ($recipeRows as $key=>[$name,$description,$state]): ?>
+<form method="post">
+<input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="revision" value="<?= e((string)$revision) ?>">
+<input type="hidden" name="catalog_key" value="<?= e($key) ?>">
+<h3><?= e($name) ?></h3><p><?= e($description) ?></p><p><?= e($state) ?></p>
+<?php if($state==='Not allowed'): ?><p class="muted small"><?= e($limitLabels['allow']) ?>.</p><?php endif; ?>
+<label for="reason-<?= e($key) ?>">Reason (required to allow this fix)</label>
+<input id="reason-<?= e($key) ?>" name="reason" maxlength="255">
+<?php if($admin): ?><button type="submit" name="action" value="recipe_allow">Allow</button><?php endif; ?>
+<button type="submit" name="action" value="recipe_stop" data-confirm="Stop allowing this fix?"
+ data-confirm-body="Runs of this fix that are waiting to start will be cancelled, including one you started yourself.">Stop allowing</button>
+</form>
+<?php endforeach; ?>
+</section>
+<?php endif; ?>
 <section class="card"><h2>Stop work for this client</h2>
 <p><?= ($row['stopped_at']??null)!==null?'Westy is stopped for this client.':'Westy can work within the levels above.' ?> Stop blocks new deliveries, including approved actions. A command already running may continue; its result is still recorded.</p>
 <form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="revision" value="<?= e((string)$revision) ?>">

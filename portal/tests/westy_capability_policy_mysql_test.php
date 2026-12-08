@@ -153,8 +153,7 @@ $current=westy_policy_read($p);$revoke=$current['capabilities'];$revoke['low_ris
 westy_policy_save($p,1,$current['revision'],$revoke);
 $p->beginTransaction();check(!repair_execution_claim($p,$job,3),'low-risk restriction applied after reservation blocks actual delivery');$p->commit();
 
-// The separate current WindowsTemp-only catalog option uses the existing exact
-// approval, not the unrelated seven-day customer recipe or old recursive body.
+// The system temp cleanup requires the existing exact queue approval for this case.
 $p->exec('DELETE FROM westy_automatic_queue_origins');
 queue_reset();$current=westy_policy_read($p);westy_policy_save($p,1,$current['revision'],$defaults);
 $GLOBALS['CONFIG']['westy_repairs']['enabled']=true;
@@ -162,7 +161,7 @@ foreach(mp_builtin_script_catalog() as $entry)if($entry['key']==='maint_clear_te
 $p->prepare('INSERT INTO scripts(id,tenant_id,name,description,language,platform,body,risk_level,review_required,catalog_key,catalog_revision,catalog_imported_at) VALUES(3,1,?,?,?,?,?,?,1,?,?,UTC_TIMESTAMP())')
     ->execute([$temp['name'],$temp['description'],$temp['language'],$temp['language'],$temp['body'],$temp['risk_level'],$temp['key'],mp_catalog_revision($temp)]);
 $tempProfile=mp_catalog_self_heal_profile('maint_clear_temp');
-$p->prepare("INSERT INTO automations VALUES(3,1,'Synthetic current WindowsTemp cleanup',3,1,'device',3,'disk_pct:C:','critical',?,?)")
+$p->prepare("INSERT INTO automations VALUES(3,1,'Synthetic current system temp cleanup',3,1,'device',3,'disk_pct:C:','critical',?,?)")
     ->execute([$tempProfile['cooldown_min'],$tempProfile['max_per_day']]);
 $profile=self_healing_v2_profile_bind(3,$tempProfile,'disk_pct:C:');
 $p->beginTransaction();self_healing_v2_policy_save($p,3,$profile['policy']);$p->commit();approve('script',3);approve('automation',3);
@@ -170,6 +169,7 @@ $p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,s
 $p->exec("INSERT INTO policies VALUES(3,1,'{\"thresholds\":{\"disk_pct:C:\":{\"critical\":85,\"op\":\"gt\",\"clear_min\":3}}}')");
 $p->exec("INSERT INTO policy_assignments VALUES(3,1,3,'device',3,100,1)");
 $q=westy_queue_start($p,1,[2001],westy_workflow_uuid());westy_queue_tick($p);$i=queue_item($q);
+repair_fixture_allow_temp_dispatch($p,3,['id'=>2001,'agent_id'=>3],(int)$i['session_id']);
 check(westy_repair_recipe_enabled(westy_repair_recipe('disk_pct:C:'),$p),'installed supported cleanup policy admits the current catalog option');
 $GLOBALS['CONFIG']['westy_repairs']['recipes']['maint_clear_temp']=false;
 check(westy_repair_choices($p,westy_workflow_for_session($p,(int)$i['session_id']))===[],'explicit cleanup restriction remains authoritative');
@@ -497,6 +497,7 @@ $p->exec('UPDATE users SET suite_subject=NULL WHERE id=1');
 $resetContinuation();$GLOBALS['CONFIG']['westy_repairs']['enabled']=true;
 $p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,message) VALUES(2001,3,'disk_pct:C:','disk_pct','C:','critical','open',UTC_TIMESTAMP(),'Synthetic retained disk pressure')");
 $q=westy_queue_start($p,1,[2001],westy_workflow_uuid());westy_queue_tick($p);$i=queue_item($q);
+repair_fixture_allow_temp_dispatch($p,3,['id'=>2001,'agent_id'=>3],(int)$i['session_id']);
 westy_repair_step($p,westy_diag_session_get($p,1,(int)$i['session_id']));
 $approval=$p->query("SELECT * FROM westy_queue_approvals WHERE kind='recipe' ORDER BY id DESC LIMIT 1")->fetch();
 check($approval&&$approval['status']==='pending','terminal repair fixture uses a real current cleanup proposal');

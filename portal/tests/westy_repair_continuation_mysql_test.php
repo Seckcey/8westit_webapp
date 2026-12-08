@@ -615,6 +615,7 @@ try{
         'grant and activation preserve B and create no endpoint command');
     $again=westy_continuation_step($p,$w['id'],$receiver);
     check($again['session_id']===$newSid&&$again['queue_id']===$newQueue['id']&&$server['resume_calls']===1,'repeated grant processing reuses the exact activation');
+    repair_fixture_allow_temp_dispatch($p,3,['id'=>2001,'agent_id'=>3],$newSid);
     westy_repair_step($p,westy_diag_session_get($p,1,$newSid));
     $fresh=$p->query('SELECT * FROM westy_queue_approvals WHERE session_id='.$newSid)->fetch();
     check($fresh&&$fresh['status']==='pending'&&(int)$fresh['id']!==(int)$approval['id']

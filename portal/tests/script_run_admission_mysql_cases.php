@@ -340,5 +340,16 @@ srm_wait_on_row($worker,$owner,'claim waits on current catalog row','scripts','3
 $p->exec("UPDATE scripts SET version=2 WHERE id=3");$p->commit();
 srm_check(sra_worker_job($worker)===null,'catalog edit wins waiting claim');sra_empty($run,'catalog race leaves no child');
 
+// The human-created saved row authorizes a single claimed target without granting client-wide permission.
+sra_reset();
+$cleanup=array_column(mp_builtin_script_catalog(),'body','key')['maint_clear_temp'];
+$p->prepare('UPDATE scripts SET body=? WHERE id=3 AND tenant_id=1')->execute([$cleanup]);
+sra_approve();
+$run=sra_seed(1,['script_body'=>$cleanup,'script_sha256'=>hash('sha256',$cleanup)]);
+$job=sra_claim();
+srm_check($job!==null && srm_targets($run)[0]['state']==='sent' && (int)srm_row('jobs',(int)$job['id'])['script_run_id']===$run
+    && !westy_recipe_allowed($p,10,'maint_clear_temp') && sra_claim()===null,
+    'an active admin frozen saved run mints one matching job and leaves client allow false');
+
 // Restore the parent suite's admission-off contract; later partial-schema assertions use a fresh PDO.
 sra_reset();sra_switch(false);
