@@ -284,6 +284,21 @@ try {
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $conflictTransport);
     choice_check($conflictingNames === [$off] && $queue()['state'] === 'needs_admin' && $queue()['reason_code'] === 'package_name_exists',
         'a deferred conflict check finds the case-folded current name without resubmitting it');
+
+    // Each first choice starts with a bound client and no settings or package row.
+    $pdo->exec('DELETE FROM bitdefender_client_protection WHERE tenant_id=1 AND client_id=1');
+    $pdo->exec("DELETE FROM bitdefender_provision_requests WHERE tenant_id=1 AND client_id=1 AND kind='package'");
+    choice_check($save('on', $plus) === $success('saved'), 'choosing the default on a bound client saves without a replacement');
+    $s = $settings();
+    choice_check($s['edr_mode'] === 'on' && $s['package_generation'] === 0 && $s['retired_package_names'] === [] && $queue() === false
+        && array_slice($audit('bitdefender_edr_choice'), -1) === ['client=1 edr=on previous=default generation=0 package=unchanged'],
+        'the first on choice leaves generation zero and the package queue empty');
+    $pdo->exec('DELETE FROM bitdefender_client_protection WHERE tenant_id=1 AND client_id=1');
+    choice_check($save('off', $plus) === $success('saved_new_package'), 'a first off choice changes the default even without a previous package row');
+    $s = $settings();
+    choice_check($s['edr_mode'] === 'off' && $s['package_generation'] === 1 && $s['retired_package_names'] === [] && $queue()['state'] === 'queued'
+        && array_slice($audit('bitdefender_edr_choice'), -1) === ['client=1 edr=off previous=default generation=1 package=new'],
+        'the first off choice queues the next generation without retiring a package');
     tenant_unbind();
 } finally {
     $root->exec("DROP DATABASE $dbName");

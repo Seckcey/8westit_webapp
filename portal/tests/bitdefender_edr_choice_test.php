@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/bitdefender_auto_provision.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_view.php';
 require_once __DIR__ . '/../lib/bitdefender_deploy.php';
+require_once __DIR__ . '/../lib/audit_trail.php';
 
 function edr_check(bool $ok, string $message): void {
     if (!$ok) throw new RuntimeException($message);
@@ -58,6 +59,7 @@ $legacyOp = ['name' => $old] + $op;
 edr_check(mp_bd_auto_can_fallback($default, $legacyOp) && $decide($default, $legacyOp)['state'] === 'queued', 'default retains its fallback');
 edr_check(!mp_bd_auto_can_fallback(['edr_mode' => 'off'] + $default, $legacyOp), 'an explicit off never authorizes a fallback');
 edr_check(mp_bd_edr_effective(null) && !mp_bd_edr_effective(['edr_mode' => 'off']), 'default and explicit choice');
+edr_check(mp_bd_edr_current_package_edr(null, null) === true, 'a client with no choice or package history defaults to on');
 foreach (['verified|fallback', 'verified|fallback_created'] as $marker) {
     edr_check(mp_bd_edr_current_package_edr(null, ['state' => 'done', 'reason_code' => $marker]) === false, 'legacy fallback marker ' . $marker);
 }
@@ -115,7 +117,7 @@ edr_check(mp_bd_auto_receipt($slug, $row, $config, $ledger([$legacyOp])) === ['o
 edr_check(mp_bd_auto_receipt($slug, $row, $config, $ledger([$legacyOp, $op]))['data']['operation'] === $op
     && !mp_bd_auto_receipt($slug, $row, $config, $ledger([['name' => 'Manual'] + $op]))['ok'], 'current receipt is selected, unrelated receipts still guard a lost send');
 
-$settings = ['edr_mode' => 'on', 'package_generation' => 1, 'retired_package_names' => [$old], 'current_package_name' => $on];
+$settings = ['edr_mode' => 'on', 'package_generation' => 1, 'retired_package_names' => [$old], 'current_package_name' => $on, 'package_state' => 'queued'];
 $items = array_map(static fn($name) => ['name' => $name, 'package_ref' => 'pkg_' . substr(hash('sha256', $name), 0, 32)],
     [$old, $on, 'Manual', '8 West Secure Plus - Harbor']);
 $offers = mp_bd_edr_package_offers($items, $settings);
@@ -136,24 +138,45 @@ foreach (['install_computer', 'replacement_propose'] as $action) {
         'POST refuses and audits a retired reference for ' . $action);
 }
 foreach ([null, 'Renamed elsewhere'] as $missing) {
-    $offers = mp_bd_edr_package_offers($items, ['current_package_name' => $missing] + $settings);
-    edr_check($offers['packages'] === $items && $offers['current_package_name'] === null && $offers['package_preparing'], 'keep earlier packages pending catalogue confirmation');
+    foreach (['queued', 'submitted'] as $state) {
+        $offers = mp_bd_edr_package_offers($items, ['current_package_name' => $missing, 'package_state' => $state] + $settings);
+        edr_check($offers['packages'] === $items && $offers['current_package_name'] === null && $offers['package_preparing'], 'keep earlier packages pending catalogue confirmation in ' . $state);
+    }
 }
 edr_check(mp_bd_edr_package_offers($items, null)['packages'] === $items, 'client without a choice sees the original catalogue');
+edr_check(!mp_bd_edr_package_offers($items, ['current_package_name' => null, 'package_generation' => 0] + $settings)['package_preparing'],
+    'a first-generation package is never announced as a replacement');
 
 $model = ['clientId' => 7, 'client' => $client, 'user' => $admin, 'autoVisible' => true, 'edrChoice' => null,
     'clientSubscription' => $view, 'autoRequests' => []];
 $render = static function (array $m): string { ob_start(); mp_bd_edr_choice_render($m); return ob_get_clean(); };
+$essentialsStatus = '<p>EDR: On by default. This plan has no EDR, so packages are made without it.</p>';
 $html = $render($model);
+edr_check(str_contains($html, 'Plan: Secure Essentials') && str_contains($html, $essentialsStatus)
+    && !str_contains($html, '<p>EDR: On</p>') && str_contains($html, 'Save EDR choice')
+    && preg_match('/<input[^>]*value="on"[^>]*disabled/', $html) === 1
+    && str_contains($html, 'EDR needs the Secure Plus plan; change it in GravityZone.'), 'default on explains the Essentials package and keeps the plan block');
+$html = $render(['edrChoice' => ['edr_mode' => 'on']] + $model);
 edr_check(str_contains($html, 'Plan: Secure Essentials') && str_contains($html, '<p>EDR: On</p>') && str_contains($html, 'Save EDR choice')
     && preg_match('/<input[^>]*value="on"[^>]*disabled/', $html) === 1
     && str_contains($html, 'EDR needs the Secure Plus plan; change it in GravityZone.'), 'admin form blocks confirmed Essentials');
+$html = $render(['clientSubscription' => ['subscription' => ['protection_model' => 'mspSecurePlus']]] + $model);
+edr_check(str_contains($html, 'Plan: Secure Plus') && str_contains($html, '<p>EDR: On</p>')
+    && preg_match('/<input[^>]*value="on"[^>]*checked/', $html) === 1 && !str_contains($html, ' disabled'), 'default on remains available on Secure Plus');
 $html = $render(['user' => ['role' => 'tech'], 'edrChoice' => ['edr_mode' => 'off']] + $model);
 edr_check(str_contains($html, 'EDR: Off') && str_contains($html, 'EDR is off for this client. An administrator chose this.')
     && str_contains($html, 'An administrator can change this.') && !str_contains($html, '<form'), 'technicians see the saved choice even before a package is queued');
+edr_check(!str_contains($html, 'Plan:') && !str_contains($html, 'Plan could not be read'), 'even a known plan line is admin only');
+$html = $render(['user' => ['role' => 'tech'], 'clientSubscription' => null, 'autoRequests' => [
+    ['kind' => 'package', 'state' => 'done', 'template_reason' => 'edr_off_essentials']]] + $model);
+edr_check(str_contains($html, $essentialsStatus) && !str_contains($html, '<p>EDR: On</p>') && !str_contains($html, 'Plan could not be read')
+    && !str_contains($html, 'Plan:') && !str_contains($html, '<form'), 'the last Essentials template explains default EDR to a technician without a plan read');
 $html = $render(['clientSubscription' => null, 'client' => ['name' => '<script>'], 'autoRequests' => [
     ['kind' => 'package', 'state' => 'done', 'template_reason' => 'edr_off_license']]] + $model);
 edr_check(str_contains($html, 'Plan could not be read from Bitdefender.')
     && str_contains(html_entity_decode($html, ENT_QUOTES, 'UTF-8'), "EDR: On by default. The current package was made without EDR because Bitdefender rejected it for this client's license.")
     && !str_contains($html, ' disabled') && !str_contains($html, '<script>'), 'unknown plan still offers on; legacy fallback is explained safely');
+$detail = 'client=7 edr=off previous=default generation=1 package=new';
+edr_check(mp_audit_action_label('bitdefender_edr_choice', $detail) === 'Changed the EDR choice for a client'
+    && mp_audit_subject('bitdefender_edr_choice', $detail, [7 => 'Harbor'], []) === 'Harbor', 'the audit trail names the EDR action and its client');
 echo "BITDEFENDER EDR CHOICE TESTS PASSED\n";

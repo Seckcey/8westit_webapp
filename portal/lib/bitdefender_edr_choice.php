@@ -43,10 +43,9 @@ function mp_bd_edr_effective(?array $settings): bool
     return ($settings['edr_mode'] ?? null) !== 'off';
 }
 
-function mp_bd_edr_current_package_edr(?array $settings, ?array $queueRow): ?bool
+function mp_bd_edr_current_package_edr(?array $settings, ?array $queueRow): bool
 {
-    if ($settings !== null) return mp_bd_edr_effective($settings);
-    if ($queueRow === null) return null;
+    if ($settings !== null || $queueRow === null) return mp_bd_edr_effective($settings);
     $marker = $queueRow['edr_attempt'] ?? (explode('|', $queueRow['reason_code'] ?? '', 2)[1] ?? '');
     return !in_array($marker, ['fallback', 'fallback_created'], true)
         && !in_array($queueRow['template_reason'] ?? null, ['edr_off_license', 'edr_off_essentials'], true);
@@ -178,7 +177,8 @@ function mp_bd_edr_package_offers(array $packages, ?array $settings): array
         $packages = array_values(array_filter($packages, static fn(array $p): bool => $p['name'] === $name || !in_array($p['name'], $retired, true)));
     }
     return ['packages' => $packages, 'current_package_name' => $current ? $name : null,
-        'package_preparing' => !$current && (int)($settings['package_generation'] ?? 0) > 0];
+        'package_preparing' => !$current && (int)($settings['package_generation'] ?? 0) > 0
+            && in_array($settings['package_state'] ?? null, ['queued', 'submitted'], true)];
 }
 
 function mp_bd_edr_choice_render(array $m): void
@@ -187,25 +187,27 @@ function mp_bd_edr_choice_render(array $m): void
     if ($clientId <= 0 || empty($m['autoVisible']) || !is_array($m['autoRequests'] ?? null)) return;
     $settings = $m['edrChoice'] ?? null;
     $on = mp_bd_edr_effective($settings);
+    $isAdmin = ($m['user']['role'] ?? '') === 'admin';
     $model = $m['clientSubscription']['subscription']['protection_model'] ?? null;
     $label = is_string($model) ? (MP_BD_EDR_PLAN_LABELS[$model] ?? null) : null;
     $blocked = $model === 'mspSecureEssentials';
     $status = $on ? 'EDR: On' : 'EDR: Off';
+    $package = array_column($m['autoRequests'], null, 'kind')['package'] ?? null;
     if ($settings === null) {
-        foreach ($m['autoRequests'] as $request) {
-            if ($request['kind'] === 'package' && ($request['template_reason'] ?? null) === 'edr_off_license') {
-                $status = "EDR: On by default. The current package was made without EDR because Bitdefender rejected it for this client's license.";
-                break;
-            }
+        $reason = $package['template_reason'] ?? null;
+        if ($blocked || $reason === 'edr_off_essentials') {
+            $status = 'EDR: On by default. This plan has no EDR, so packages are made without it.';
+        } elseif ($reason === 'edr_off_license') {
+            $status = "EDR: On by default. The current package was made without EDR because Bitdefender rejected it for this client's license.";
         }
     }
     ?>
     <section class="bd-package" aria-labelledby="bd-edr-title">
       <h2 id="bd-edr-title">EDR for this client</h2>
-      <p><?= e($label === null ? 'Plan could not be read from Bitdefender.' : 'Plan: ' . $label) ?></p>
+      <?php if ($isAdmin): ?><p><?= e($label === null ? 'Plan could not be read from Bitdefender.' : 'Plan: ' . $label) ?></p><?php endif; ?>
       <p><?= e($status) ?></p>
-      <?php if (!$on && !in_array('package', array_column($m['autoRequests'], 'kind'), true)): ?><p><?= e(MP_BD_EDR_OFF_NOTICE) ?></p><?php endif; ?>
-      <?php if (($m['user']['role'] ?? '') === 'admin'): ?>
+      <?php if (!$on && $package === null): ?><p><?= e(MP_BD_EDR_OFF_NOTICE) ?></p><?php endif; ?>
+      <?php if ($isAdmin): ?>
         <form method="post" action="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">
           <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
           <input type="hidden" name="action" value="set_edr_choice">

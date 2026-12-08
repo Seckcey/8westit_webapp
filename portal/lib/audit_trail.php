@@ -502,6 +502,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'bitdefender_package_create' => 'Asked Bitdefender to create an install package for a client',
     'bitdefender_auto_setup'     => 'Started automatic Bitdefender setup for a client',
     'bitdefender_auto_retry'     => 'Retried automatic Bitdefender setup for a client',
+    'bitdefender_edr_choice'     => 'Changed the EDR choice for a client',
     'bitdefender_auto_backfill'  => 'Queued Bitdefender backfill setup for a client',
     'bitdefender_auto_submit'    => 'Submitted automatic Bitdefender creation for a client',
     'bitdefender_auto_result'    => 'Recorded an automatic Bitdefender setup result for a client',
@@ -612,6 +613,7 @@ const MP_AUDIT_SUBJECT_KEYS = [
     'snmp_client_bind_profile' => 'client#', 'snmp_client_test_credential' => 'client#', 'snmp_client_cancel_test' => 'client#',
     'snmp_client_retire_device' => 'client#', 'snmp_client_save_network_rule' => 'client#',
     'bitdefender_auto_setup' => 'client=', 'bitdefender_auto_retry' => 'client=',
+    'bitdefender_edr_choice' => 'client=',
     'bitdefender_auto_backfill' => 'client=', 'bitdefender_auto_submit' => 'client=',
     'bitdefender_auto_result' => 'client=',
 ];

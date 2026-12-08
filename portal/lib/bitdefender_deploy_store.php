@@ -662,7 +662,21 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
 
     $roleAllowed = bd_deploy_role_allowed($user, $rawConfig);
     $customerConfig = mp_bd_customer_config($rawConfig);
-    $offers = mp_bd_edr_package_offers($packages, $customer === null ? null : mp_bd_edr_settings($pdo, $customer['client_id']));
+    $settings = null;
+    if ($customer !== null) {
+        try {
+            $settings = mp_bd_edr_settings($pdo, $customer['client_id']);
+            if (($settings['package_generation'] ?? 0) > 0) {
+                $settings['package_state'] = tenant_query($pdo, "SELECT r.state FROM bitdefender_provision_requests r
+                    JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
+                    WHERE r.tenant_id = ? AND r.client_id = ? AND r.kind = 'package'",
+                    [tenant_require(), $customer['client_id']])->fetchColumn();
+            }
+        } catch (PDOException) {
+            // An unreadable choice leaves the full catalogue available. An unreadable queue only hides the progress notice.
+        }
+    }
+    $offers = mp_bd_edr_package_offers($packages, $settings);
     return $offers + [
         'customer' => $customer,
         'eligibility' => $eligibility,

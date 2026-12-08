@@ -77,17 +77,21 @@ its own fresh, successful company creation in the same pass when the binding mat
 - **EDR off** omits the sensor on new automatic packages. Choosing Off for an existing license
   fallback keeps that package and records that the administrator chose Off.
 - Before the company is bound, Milepost stores the choice for initial setup. A queued or submitted
-  package must finish before another choice can be saved.
+  package must finish before another choice can be saved. For a bound client with no prior choice
+  or package request, saving On keeps the default and saving Off queues a new package.
 
 When a different package is needed, Milepost queues a new name, such as **Harbor - Windows - EDR
 off (2)** followed by **Harbor - Windows - EDR on (3)**. A confirmed successor is preselected
 when it appears in the live client catalogue. Until then the earlier packages are available.
+The install pages show the preparation notice only while that replacement is queued or submitted.
 Milepost retains up to 50 exact retired automatic names per client. Other manual and customer-order
 packages stay selectable. Installed computers keep their setup until reinstall, and installs already
 queued continue using their original package. GravityZone retains the earlier packages.
 
 The `bitdefender_edr_choice` audit entry records the actor, client, previous and new EDR mode,
 generation and whether a new package was queued. An explicit Off submission uses `edr_off_admin`.
+If a choice save overlaps a held-package update or a backfill refresh, MySQL can report deadlock
+error 1213 and roll back one transaction. Refresh the saved choice and queue state before retrying.
 
 Release the gateway first to enable rejection details. Milepost tolerates either release order.
 If a provisions read or package create with `rejection_detail=1` returns HTTP 400 with the
@@ -131,7 +135,10 @@ later backfill can pick it up.
 
 1. With migration approval, apply `2026-12-07_bitdefender_provision_requests.sql` and then
    `2026-12-08_bitdefender_client_protection.sql` from `portal/db/migrations/` through the normal
-   migration release. The choice table starts empty. An administrator's first save creates its first row for that client.
+   migration release. The choice table starts empty. An administrator's first save creates its first
+   row for that client. Saving a choice requires MySQL 8.0.19 or later.
+   If the choice table is missing or unreadable, the install pages offer the bound client's full live
+   catalogue. Automatic provisioning stops before sending a request until the worker can read the table.
 2. Check the existing provisioning identity, customer-companies reader and tenant allowlists.
    Client package reads also require the existing deployment identity. Keep
    `security_gateway.customer_auto_provision_enabled` false during the first plan. From the
