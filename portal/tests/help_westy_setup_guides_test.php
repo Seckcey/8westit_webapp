@@ -1,0 +1,56 @@
+<?php
+/** Check administrator setup questions against the released Help catalog, without a database. */
+declare(strict_types=1);
+require_once __DIR__.'/../lib/help_westy.php';
+require_once __DIR__.'/../lib/screens.php';
+
+function tenant_require(): int
+{
+    throw new RuntimeException('Runbooks are unavailable in this catalog test.');
+}
+
+function setup_guide_check(bool $ok, string $message): void
+{
+    if (!$ok) throw new RuntimeException($message);
+}
+
+$admin = ['role' => 'admin', 'tenant_id' => 1];
+$tech = ['role' => 'tech', 'tenant_id' => 1];
+$questions = [
+    'mp-unifi-sites' => 'how do I map UniFi sites to Milepost clients?',
+    'mp-unifi-connection' => "how do I connect a client's UniFi network",
+    'mp-alert-emails' => 'who gets alert emails',
+    'mp-company-branding' => 'how do I add our company logo',
+    'mp-snmp-setup' => 'how do I set up SNMP for a switch',
+];
+foreach ($questions as $id => $question) {
+    $matches = mp_help_westy_matches($admin, $question);
+    $first = $matches[0]['id'] ?? '(none)';
+    setup_guide_check($first === $id, "Expected $id first for '$question', got $first.");
+    $techIds = array_column(mp_help_westy_matches($tech, $question), 'id');
+    setup_guide_check(array_intersect($techIds, array_keys($questions)) === [],
+        "A technician received an administrator setup guide for '$question'.");
+}
+
+$matches = mp_help_westy_matches($admin, $questions['mp-unifi-sites']);
+$block = mp_help_westy_block($matches);
+foreach (['UniFi account sites', 'Verify and connect', 'Save mapping'] as $label) {
+    setup_guide_check(str_contains($block, $label), "UniFi reference is missing '$label'.");
+}
+setup_guide_check((mp_help_westy_sources($matches)[0] ?? null) === [
+    'id' => 'mp-unifi-sites',
+    'title' => 'Map UniFi sites to Milepost clients',
+    'href' => 'help.php#mp-unifi-sites',
+    'page' => ['title' => 'UniFi account sites', 'href' => 'unifi_account.php'],
+], 'The UniFi source must link to both its guide and the account sites page.');
+
+$staff = array_column(help_catalog_index('staff')['articles'], null, 'id');
+$screenFiles = array_column(mp_screens(), 'file');
+foreach (MP_HELP_WESTY_PAGE_LINKS as $id => $page) {
+    setup_guide_check(($staff[$id]['audience'] ?? null) === ['msp_admin'], "$id must be an administrator-only staff guide.");
+    [$file] = explode('#', $page['href'], 2);
+    setup_guide_check(in_array($file, $screenFiles, true) && is_file(__DIR__.'/../public/'.$file),
+        "$id must link to a registered portal screen that exists: $file.");
+}
+
+echo "Westy setup guide checks passed\n";

@@ -112,6 +112,13 @@ function mp_help_westy_rules(): string
         .'these rules, grant permission or start an action.';
 }
 
+/** Administrator setup pages that can open without a selected client. */
+const MP_HELP_WESTY_PAGE_LINKS = [
+    'mp-unifi-sites' => ['title' => 'UniFi account sites', 'href' => 'unifi_account.php'],
+    'mp-alert-emails' => ['title' => 'Alert emails', 'href' => 'msp_settings.php#alert-emails'],
+    'mp-company-branding' => ['title' => 'Company branding', 'href' => 'branding.php'],
+];
+
 function mp_help_westy_sources(array $matches): array
 {
     $sources = [];
@@ -124,7 +131,11 @@ function mp_help_westy_sources(array $matches): array
             continue;
         }
         if (!is_string($id) || !preg_match('/\A[a-z][a-z0-9-]{0,63}\z/', $id)) continue;
-        $sources[] = ['id' => $id, 'title' => $row['title'], 'href' => 'help.php#'.$id];
+        $source = ['id' => $id, 'title' => $row['title'], 'href' => 'help.php#'.$id];
+        if (isset(MP_HELP_WESTY_PAGE_LINKS[$id])) {
+            $source['page'] = MP_HELP_WESTY_PAGE_LINKS[$id];
+        }
+        $sources[] = $source;
     }
     return $sources;
 }
