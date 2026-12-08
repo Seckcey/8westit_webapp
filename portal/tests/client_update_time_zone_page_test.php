@@ -93,18 +93,28 @@ foreach (['client_autonomy','client_dashboard','patch_schedule','patch'] as $lib
 foreach (['render','help_page','westy_autonomy','bootstrap','tenancy','policy','winget','capabilities','patch_health_gate','patch_hold','patch_restart_gate'] as $lib) {
     file_put_contents($root.'/lib/'.$lib.'.php', '<?php');
 }
+file_put_contents($root.'/lib/script_catalog.php', '<?php function mp_builtin_script_catalog(): array { return []; }');
 $run = static function (string $query, string $role='admin', string $saved='America/New_York', string $method='GET', string $autonomy='installed') use ($root): array {
-    $proc = proc_open([PHP_BINARY,__FILE__,$root,$query,$role,$saved,$method,$autonomy], [STDIN,['pipe','w'],STDERR], $pipes);
+    $errors = tmpfile();
+    $proc = proc_open([PHP_BINARY,'-d','display_errors=stderr',__FILE__,$root,$query,$role,$saved,$method,$autonomy], [STDIN,['pipe','w'],$errors], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Cannot render fixture');
     $output = stream_get_contents($pipes[1]); fclose($pipes[1]);
-    zone_page_check(proc_close($proc) === 0 && str_contains($output,'__ZONE_STATE__'), 'Settings request failed');
+    $exit = proc_close($proc);
+    rewind($errors);
+    $diagnostic = trim(stream_get_contents($errors)); fclose($errors);
+    zone_page_check($exit === 0 && $diagnostic === '' && str_contains($output,'__ZONE_STATE__'),
+        "Settings request failed (exit $exit)\n".$diagnostic);
     [$html,$state] = explode('__ZONE_STATE__',$output,2);
     return [$html,json_decode($state,true,8,JSON_THROW_ON_ERROR)];
 };
 $query = 'id=1&preview_zone=Australia%2FSydney';
-[$initial] = $run('id=1');
+[$initial,$state] = $run('id=1');
 zone_page_check(str_contains($initial,'Update time zone') && str_contains($initial,'method="get"') && str_contains($initial,'UTC (current default)'),
     'an administrator can choose a canonical zone or the UTC default and preview it');
+zone_page_check($state === [200,'America/New_York',0] && str_contains($initial,'Save levels')
+    && !str_contains($initial,'Fixes that may run by themselves') && !str_contains($initial,'value="recipe_allow"')
+    && !str_contains($initial,'value="recipe_stop"') && !str_contains($initial,'These settings could not be read'),
+    'an empty recipe catalog leaves the other settings available and creates no decisions');
 foreach (['missing','unreadable'] as $autonomy) {
     [$unavailable,$state] = $run($query, autonomy:$autonomy);
     zone_page_check(preg_match('~<section class="card"><h2>Update time zone</h2>(.*?)</section>~s', $unavailable, $card) === 1

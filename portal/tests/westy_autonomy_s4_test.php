@@ -114,7 +114,8 @@ $pdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEX
  CREATE TABLE westy_automatic_queue_origins(tenant_id INTEGER,queue_id TEXT);
  INSERT INTO westy_automatic_queue_origins VALUES(1,'intake');
  CREATE TABLE westy_automatic_intake(tenant_id INTEGER,stopped INTEGER);
- CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id INTEGER,user_id INTEGER,action TEXT,detail TEXT);");
+ CREATE TABLE audit_log(id INTEGER PRIMARY KEY AUTOINCREMENT,tenant_id INTEGER,user_id INTEGER,action TEXT,detail TEXT,
+     actor_type TEXT,ai_staff_id INTEGER,created_at TEXT);");
 $policy=['capabilities'=>array_fill_keys(['automatic_diagnostics','automatic_updates','diagnostics','shell_commands','file_access','low_risk_actions','system_tools'],true),'dangerous_actions_require_approval'=>true];
 $session=['id'=>10,'tenant_id'=>1,'agent_id'=>1,'user_id'=>1,'workflow_key'=>'automatic-case','problem'=>'Synthetic staff case'];
 $attended=array_replace($session,['id'=>12,'workflow_key'=>null]);
@@ -539,7 +540,7 @@ foreach(['client_autonomy_levels','client_autonomy_stop','client_autonomy_resume
     $rows=tenant_query($pdo,'SELECT * FROM audit_log WHERE action=?',[$action])->fetchAll(PDO::FETCH_ASSOC);
     s4_check(count($rows)>0&&!array_filter($rows,static fn(array $r):bool=>!in_array((int)$r['user_id'],[1,2],true)||(int)$r['tenant_id']!==1),'T12 actor audit '.$action);
 }
-// Render the actual GET twice: escaped content, complete controls, and no page-view mutation.
+// Render the actual GET with an empty recipe history and across the installation states.
 $_GET=['id'=>'1'];$_SERVER['QUERY_STRING']='id=1';$_SERVER['REQUEST_METHOD']='GET';$_SESSION=[];
 $before=$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn();
 ob_start();include $root.'/public/client_autonomy.php';$html=ob_get_clean();
@@ -550,6 +551,13 @@ s4_check(str_contains($html,'as SYSTEM')&&str_contains($html,'for work Westy doe
     &&str_contains($html,"In a technician's own chat, Westy always asks")&&str_contains($html,'queue a person starts by hand')
     &&substr_count($html,'name="csrf"')>=4
     &&$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn()===$before,'T12 page shows scope, attended approval, CSRF and writes nothing');
+$pdo->exec('ALTER TABLE audit_log RENAME TO fixture_recipe_audit');ob_start();include $root.'/public/client_autonomy.php';$html=ob_get_clean();
+s4_check(str_contains($html,'Fixes that may run by themselves')&&str_contains($html,'Not allowed')
+    &&str_contains($html,'Save levels')&&!str_contains($html,'These settings could not be read'),
+    'missing recipe decision storage keeps the client settings readable and the fix unallowed');
+$pdo->exec('ALTER TABLE fixture_recipe_audit RENAME TO audit_log');
 $pdo->exec('DROP TABLE client_autonomy_policies');ob_start();include $root.'/public/client_autonomy.php';$html=ob_get_clean();
-s4_check(str_contains($html,'Autonomy settings are not installed yet.')&&!str_contains($html,'Save levels'),'T5 actual pre-migration page');
+s4_check(str_contains($html,'Autonomy settings are not installed yet.')&&!str_contains($html,'Save levels')
+    &&!str_contains($html,'Fixes that may run by themselves')&&!str_contains($html,'These settings could not be read'),
+    'T5 actual pre-migration page');
 echo "S4 autonomy: $checks assertions passed.\n";
