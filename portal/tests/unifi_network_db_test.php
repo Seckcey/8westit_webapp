@@ -201,6 +201,17 @@ try {
         verify(count(unifi_account_client_sites($pdo, 11)) === 1 && unifi_account_record($pdo)['failure_code'] === 'access_denied', 'failed account refresh retains mapped snapshot');
         verify(denied(fn() => unifi_account_refresh($pdo, $config, static fn() => ['data' => []])), 'empty account refresh is unavailable');
         verify(count(unifi_account_client_sites($pdo, 11)) === 1 && unifi_account_record($pdo)['failure_code'] === 'access_denied', 'empty refresh retains mapped snapshot');
+
+        $cronRequests = 0;
+        $cronResources = [];
+        $cronGet = static function (#[\SensitiveParameter] string $key, string $cursor, string $resource = 'sites') use (&$cronResources, $accountRead): array {
+            $cronResources[] = $resource;
+            return $accountRead($cursor, $resource);
+        };
+        unifi_account_refresh($pdo, $config, unifi_cron_account_reader($cronRequests, PHP_FLOAT_MAX, $cronGet));
+        verify(in_array('hosts', $cronResources, true) && unifi_account_record($pdo)['failure_code'] === '',
+            'cron account refresh reads hosts and clears the previous failure');
+
         unifi_account_unmap($pdo, $siteManagerId);
         verify(unifi_account_client_sites($pdo, 11) === [], 'explicit unmap removes only the assignment');
         $pdo->exec("UPDATE tenants SET status='suspended' WHERE id=1");
