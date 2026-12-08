@@ -22,7 +22,27 @@ function client_autonomy_level_labels():array
 }
 function client_autonomy_find(PDO $pdo,int $client):?array
 {
-    return tenant_query($pdo,'SELECT id,name FROM clients WHERE tenant_id=? AND id=?',[tenant_require(),$client])->fetch(PDO::FETCH_ASSOC)?:null;
+    // The presence of the zone column distinguishes an installed UTC default from an older schema.
+    $row = tenant_query($pdo,'SELECT * FROM clients WHERE tenant_id=? AND id=?',[tenant_require(),$client])->fetch(PDO::FETCH_ASSOC);
+    return $row ? array_intersect_key($row, ['id'=>true,'name'=>true,'update_time_zone'=>true]) : null;
+}
+
+/** Only this page accepts a preview parameter alongside the canonical client id. */
+function client_autonomy_requested_id(array $query, ?string $rawQuery): ?int
+{
+    if (array_key_exists('preview_zone', $query)) {
+        if (!is_string($query['preview_zone']) || strlen($query['preview_zone']) > 64) return null;
+        if ($rawQuery !== null) {
+            $parts = explode('&', $rawQuery);
+            if (count($parts) !== 2) return null;
+            [$idPart, $zonePart] = str_starts_with($parts[0], 'id=') ? $parts : array_reverse($parts);
+            $prefix = 'preview_zone=';
+            if (!str_starts_with($zonePart, $prefix) || urldecode(substr($zonePart, strlen($prefix))) !== $query['preview_zone']) return null;
+            $rawQuery = $idPart;
+        }
+        unset($query['preview_zone']);
+    }
+    return client_dashboard_requested_id($query, $rawQuery);
 }
 function client_autonomy_reason(string $reason):string
 {
@@ -199,6 +219,21 @@ function client_updates_blocked(array $policy, int $nowTs): ?string
     if (($pauseEnd === null && isset($policy['updates_paused_at']))
         || ($pauseEnd !== null && $pauseEnd > gmdate('Y-m-d H:i:s', $nowTs))) return 'updates_paused';
     return null;
+}
+
+function client_update_time_zone_set(PDO $pdo, int $client, ?string $zone): void
+{
+    require_once __DIR__.'/patch_schedule.php';
+    client_autonomy_write($pdo, $client, true, static function (array $actor) use ($pdo, $client, $zone): void {
+        if (!patch_schedule_zone_valid($zone)) throw new DomainException('Time zone not recognised.');
+        $tenant = tenant_require();
+        $prior = tenant_query($pdo, 'SELECT update_time_zone FROM clients WHERE tenant_id=? AND id=?', [$tenant,$client])->fetchColumn();
+        $next = $zone === '' || $zone === 'UTC' ? null : $zone;
+        tenant_query($pdo, 'UPDATE clients SET update_time_zone=? WHERE tenant_id=? AND id=?', [$next,$tenant,$client]);
+        mp_audit_write($pdo, $tenant, (int)$actor['id'], null, 'client_update_time_zone', json_encode([
+            'client_id'=>$client, 'old'=>['update_time_zone'=>$prior], 'new'=>['update_time_zone'=>$next],
+        ], JSON_THROW_ON_ERROR), '', true);
+    });
 }
 
 function client_updates_stop(PDO $pdo,int $client):array

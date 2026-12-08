@@ -449,6 +449,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'client_updates_pause' => 'Paused updates for a client',
     'client_updates_stop' => 'Stopped updates for a client',
     'client_updates_resume' => 'Resumed updates for a client',
+    'client_update_time_zone' => 'Changed a client’s update time zone',
     'client_autonomy_consent' => 'Recorded client consent evidence',
     'client_autonomy_consent_revoke' => 'Revoked client consent evidence',
     'westy_policy_updated'  => 'Changed what Westy may do',
