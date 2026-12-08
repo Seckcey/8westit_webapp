@@ -45,7 +45,7 @@ foreach (['2026-12-01 18:00:00'=>null, '2026-12-02 17:59:59'=>null, $slot=>$slot
 ps_check(patch_schedule_due_slot($standard + ['last_run_at'=>$slot], strtotime($slot.' UTC') + 3600) === null, 'late Wednesday tick cannot repeat the slot');
 ps_check(patch_schedule_due_slot($standard + ['enabled_at'=>'2026-12-02 18:00:01'], strtotime($slot.' UTC') + 3600) === null, 'creation after the slot waits for next Wednesday');
 
-// Both ways of selecting UTC keep the original occurrence rules.
+// Both ways of selecting UTC keep the original occurrence rules for stored slots.
 foreach ([
     [['recurrence'=>'daily','at_time'=>'03:00:00'], '2026-08-12 03:00:00'],
     [['recurrence'=>'daily','at_time'=>'13:00:00'], null],
@@ -67,6 +67,15 @@ foreach (['2026-12-01 18:00:00'=>null, '2026-12-02 17:59:59'=>null, $slot=>$slot
 ps_check(patch_schedule_due_slot($standard + ['last_run_at'=>$slot], strtotime($slot.' UTC')+3600, 'UTC') === null
     && patch_schedule_due_slot($standard + ['enabled_at'=>'2026-12-02 18:00:01'], strtotime($slot.' UTC')+3600, 'UTC') === null,
     'explicit UTC respects standard claim and enable boundaries');
+$utcDaily = ['recurrence'=>'daily','at_time'=>'18:00'];
+$utcTick = strtotime('2027-03-10 19:00:00 UTC');
+foreach ([null,'UTC'] as $zone) {
+    ps_check(patch_schedule_due_slot($utcDaily + ['last_run_at'=>'2027-03-09 18:00:00'], $utcTick, $zone) === '2027-03-10 18:00:00'
+        && patch_schedule_due_slot($utcDaily + ['last_run_at'=>'2027-03-10 18:00:00'], $utcTick, $zone) === null,
+        'a fixed UTC at_time and a last_run_at recorded at the slot allow one run per date');
+    ps_check(patch_schedule_due_slot($utcDaily + ['last_run_at'=>'2027-03-10 12:00:00'], $utcTick, $zone) === null,
+        'a hypothetical earlier same-day UTC claim also blocks a second run');
+}
 
 $ny = 'America/New_York';
 $sydney = 'Australia/Sydney';
@@ -90,6 +99,10 @@ foreach ([
         && patch_schedule_due_slot($schedule, $ts, $zone) === $utc, "$date in $zone maps to $utc UTC");
     ps_check(patch_schedule_due_slot($schedule + ['last_run_at'=>$utc], $ts+4500, $zone) === null, "$zone cannot repeat $utc after a claim");
 }
+ps_check(patch_schedule_due_slot($standard, strtotime('2027-03-11 00:30:00 UTC'), $ny) === '2027-03-10 23:00:00',
+    'a late cron tick after UTC midnight still claims Wednesday evening in New York');
+ps_check(patch_schedule_due_slot($standard, strtotime('2027-03-11 05:30:00 UTC'), $ny) === null,
+    'after New York midnight the late tick cannot claim the previous Wednesday');
 ps_check(patch_schedule_due_slot(array_replace($standard,['at_time'=>'08:00']), strtotime('2027-06-09 22:00:00 UTC'), $sydney) === null,
     'UTC Wednesday evening is already Thursday in Sydney');
 $changed = ['recurrence'=>'daily','at_time'=>'18:00','last_run_at'=>'2027-06-09 18:00:00'];
@@ -128,17 +141,19 @@ ps_check($invalid['next_run_at'] === null && $invalid['next_run_local'] === null
     'invalid stored zone is reported without publishing a UTC estimate');
 foreach ([$ny,$sydney,'UTC'] as $zone) {
     foreach ([$gap,$overlap,$standard,['recurrence'=>'monthly','at_time'=>'20:00','dom'=>1]] as $schedule) {
-        $agrees = true;
-        for ($day=0; $day<400; ++$day) {
-            $tick = $start + $day * 86400;
-            $next = patch_schedule_next_slot($schedule, $tick, $zone);
-            if ($next === null || $next <= $tick || patch_schedule_due_slot($schedule, $next-1, $zone) === gmdate('Y-m-d H:i:s', $next)
-                || patch_schedule_due_slot($schedule, $next, $zone) !== gmdate('Y-m-d H:i:s', $next)) {
-                $agrees = false;
-                break;
+        foreach ([0, 13 * 3600 + 37 * 60] as $offset) {
+            $agrees = true;
+            for ($day=0; $day<400; ++$day) {
+                $tick = $start + $day * 86400 + $offset;
+                $next = patch_schedule_next_slot($schedule, $tick, $zone);
+                if ($next === null || $next <= $tick || patch_schedule_due_slot($schedule, $next-1, $zone) === gmdate('Y-m-d H:i:s', $next)
+                    || patch_schedule_due_slot($schedule, $next, $zone) !== gmdate('Y-m-d H:i:s', $next)) {
+                    $agrees = false;
+                    break;
+                }
             }
+            ps_check($agrees, "400-day preview/cron agreement in $zone at ".gmdate('H:i',$start+$offset)." UTC for ".json_encode($schedule)." (days checked: $day)");
         }
-        ps_check($agrees, "400-day preview/cron agreement in $zone for ".json_encode($schedule)." (days checked: $day)");
     }
 }
 

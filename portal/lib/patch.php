@@ -577,12 +577,15 @@ function patch_rollout_health_view(PDO $pdo, array $rollout, int $nowTs): array
     }
 }
 
-/** Recurring patch-plan templates for the bound tenant. Pre-migration tolerant for the UI. */
+/**
+ * List recurring templates for the bound tenant. Global schedules and scopes without an owning client use UTC.
+ * The unfiltered list also works before the time-zone migration.
+ */
 function patch_rollout_schedules_list(?int $clientId = null): array
 {
     $tenant = tenant_require();
     try {
-        // Resolve the whole list in one read on the polling page. A global plan has no owning client.
+        // Resolve ownership for the whole polling response in one read.
         return tenant_query(db(), "SELECT s.*, c.update_time_zone FROM patch_rollout_schedules s
             LEFT JOIN sites site ON s.scope_type='site' AND site.id=s.scope_id
             LEFT JOIN device_groups g ON s.scope_type='group' AND g.id=s.scope_id

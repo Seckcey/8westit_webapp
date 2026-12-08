@@ -72,20 +72,24 @@ try{
         }
     }
 }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;$available=false;$error='These settings could not be read. Reload and try again.';}
+$autonomyReady = $available && $installed;
 $zoneInstalled = array_key_exists('update_time_zone', $client);
 $currentZone = $client['update_time_zone'] ?? null;
 $showPreview = ($_SERVER['REQUEST_METHOD'] ?? '') === 'GET' && array_key_exists('preview_zone', $_GET);
 $proposedZone = $showPreview ? $_GET['preview_zone'] : $currentZone;
+if ($proposedZone === 'UTC') $proposedZone = '';
 $zoneError = null;
-$zonePreviews = [];
-if ($available && $installed && $zoneInstalled && $showPreview) {
+$zonePreviews = null;
+if ($autonomyReady && $zoneInstalled && $showPreview) {
     if (!patch_schedule_zone_valid($proposedZone)) {
         $zoneError = 'Time zone not recognised.';
     } else {
         require_once __DIR__.'/../lib/patch.php';
         try {
             $now = time();
-            foreach (patch_rollout_schedules_list($clientId) as $schedule) {
+            $schedules = patch_rollout_schedules_list($clientId);
+            $zonePreviews = [];
+            foreach ($schedules as $schedule) {
                 $zonePreviews[] = [
                     'name'=>$schedule['name'], 'enabled'=>(bool)$schedule['is_enabled'],
                     'current'=>patch_schedule_preview($schedule, $now, $currentZone),
@@ -110,7 +114,7 @@ layout_header('Autonomy',$user);
 <?php if($error): ?><div class="alert" role="alert"><?= e($error) ?></div><?php endif; ?>
 <?php if($flash): ?><div class="alert alert-ok" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
 <?php if($available&&!$installed): ?><section class="card"><p>Autonomy settings are not installed yet. Westy continues to use the existing settings.</p></section><?php endif; ?>
-<?php if($available&&$installed): ?>
+<?php if ($autonomyReady): ?>
 <section class="card"><h2>Responsibility</h2>
 <?php if($sponsor): ?><p>Active sponsor: <?= e($sponsorName) ?>. Responsibility accepted <?= e($sponsor['accepted_at']) ?> UTC.</p>
 <?php else: ?><p>There is no active sponsor. Until someone accepts responsibility, nothing above today's usual level is in force, whatever is saved below.</p><?php endif; ?>
@@ -152,8 +156,11 @@ layout_header('Autonomy',$user);
 <button name="action" value="updates_pause" type="submit">Pause updates</button><button name="action" value="updates_stop" type="submit">Stop updates</button>
 <?php if($admin): ?><button name="action" value="updates_resume" type="submit">Resume updates</button><?php endif; ?></form>
 </section>
+<?php endif; ?>
 <section class="card"><h2>Update time zone</h2>
-<?php if (!$zoneInstalled): ?>
+<?php if (!$autonomyReady): ?>
+<p>The update schedule preview is unavailable until this client's autonomy settings can be read.</p>
+<?php elseif (!$zoneInstalled): ?>
 <p>Recurring updates use UTC. Time zone settings are not installed yet.</p>
 <?php else: ?>
 <p>Current time zone: <strong><?= e(patch_schedule_zone_valid($currentZone) ? ($currentZone ?: 'UTC (current default)') : 'Time zone not recognised') ?></strong>.</p>
@@ -164,14 +171,14 @@ layout_header('Autonomy',$user);
 <select id="preview-zone" name="preview_zone">
 <?php if (!patch_schedule_zone_valid($proposedZone)): ?><option selected disabled>Choose a time zone</option><?php endif; ?>
 <option value="" <?= $proposedZone === null || $proposedZone === '' ? 'selected' : '' ?>>UTC (current default)</option>
-<?php foreach (DateTimeZone::listIdentifiers() as $identifier): ?>
+<?php foreach (array_diff(DateTimeZone::listIdentifiers(), ['UTC']) as $identifier): ?>
 <option value="<?= e($identifier) ?>" <?= $identifier === $proposedZone ? 'selected' : '' ?>><?= e($identifier) ?></option>
 <?php endforeach; ?>
 </select>
 <button type="submit">Preview</button>
 </form>
 <?php if ($zoneError !== null): ?><p role="alert"><?= e($zoneError) ?></p>
-<?php elseif ($showPreview): ?>
+<?php elseif ($zonePreviews !== null): ?>
 <?php if (!$zonePreviews): ?><p>This client has no recurring update schedules.</p>
 <?php else: ?>
 <div class="table-wrap"><table data-phone="stack"><thead><tr><th scope="col">Schedule</th><th scope="col">Current next run</th><th scope="col">Next run in proposed zone</th></tr></thead><tbody>
@@ -195,6 +202,7 @@ layout_header('Autonomy',$user);
 <?php else: ?><p>An MSP administrator can save this change.</p><?php endif; ?>
 <?php endif; endif; ?>
 </section>
+<?php if ($autonomyReady): ?>
 <section class="card"><h2>Consent records</h2><p>These optional records keep evidence of an agreement. They do not change Westy's permissions. Only a document fingerprint is kept; the document itself is not stored.</p>
 <?php if(!$evidence): ?><p>No consent records.</p><?php else: ?><div class="table-wrap"><table data-phone="stack"><thead><tr><th>Signer</th><th>Work</th><th>Dates (UTC)</th><th>Document fingerprint</th><th>Status</th></tr></thead><tbody>
 <?php foreach($evidence as $record): ?><tr><td><?= e($record['signer_name']) ?></td><td><?php $names=[];foreach(json_decode($record['classes'],true,8,JSON_THROW_ON_ERROR) as $class)$names[]=client_autonomy_labels()[$class][0]??'Unknown work';echo e(implode(', ',$names)); ?></td>

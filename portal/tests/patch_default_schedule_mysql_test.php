@@ -162,9 +162,10 @@ register_shutdown_function(static function (): void {
 });
 require __DIR__.'/public/patches_action.php';
 PHP);
-$run = static function (string $arg, ?callable $whileLocked = null) use ($root): string {
+$run = static function (string $arg, ?callable $whileLocked = null, ?string $errorLog = null) use ($root): string {
     $input = $whileLocked === null ? STDIN : ['pipe','r'];
-    $proc = proc_open([PHP_BINARY, $root.'/patch_request.php', $arg], [$input,['pipe','w'],STDERR], $pipes);
+    $options = $errorLog === null ? [] : ['-d','error_log='.$errorLog];
+    $proc = proc_open([PHP_BINARY, ...$options, $root.'/patch_request.php', $arg], [$input,['pipe','w'],STDERR], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Patch fixture request unavailable');
     try {
         if ($whileLocked !== null) {
@@ -514,6 +515,15 @@ check($display['time_zone'] === 'America/New_York' && $displayTs !== false
     && patch_schedule_due_slot($schedule($previewId), $displayTs, 'America/New_York') === $display['next_run_at']
     && $display['next_run_local'] === (new DateTimeImmutable('@'.$displayTs))->setTimezone(new DateTimeZone('America/New_York'))->format('Y-m-d H:i:s e')
     && $previewRows[$global]['time_zone'] === 'UTC', 'the actual staff endpoint reports the scheduler-verified device slot and keeps global schedules in UTC');
+$pollLog = $root.'/zone-poll.log';
+file_put_contents($pollLog, '');
+$q('UPDATE patch_rollout_schedules SET enabled_at=UTC_TIMESTAMP() + INTERVAL 90 DAY WHERE tenant_id=1 AND id=?', [$previewId]);
+$pollRows = json_decode($run('data-1', errorLog:$pollLog), true, 512, JSON_THROW_ON_ERROR)['schedules'];
+$unavailable = array_column($pollRows, null, 'id')[$previewId];
+check($unavailable['next_run_at'] === null && $unavailable['next_run_local'] === null && $unavailable['next_run_status'] === 'Next run unavailable'
+    && !str_contains(file_get_contents($pollLog), '[milepost] Update schedule preview unavailable'),
+    'the polling endpoint reports a slot beyond the preview horizon without logging the unavailable prediction');
+$q('UPDATE patch_rollout_schedules SET enabled_at=NULL WHERE tenant_id=1 AND id=?', [$previewId]);
 $q("UPDATE clients SET update_time_zone='US/Eastern' WHERE tenant_id=1 AND id=1");
 $invalidDisplay = array_column(json_decode($run('data-1'),true,512,JSON_THROW_ON_ERROR)['schedules'],null,'id')[$previewId];
 check($invalidDisplay['next_run_at'] === null && $invalidDisplay['next_run_status'] === 'Time zone not recognised'
@@ -594,6 +604,13 @@ foreach ([['America/New_York','America/Los_Angeles'],['America/Los_Angeles',null
             ['client_id'=>1,'old'=>['update_time_zone'=>$oldZone],'new'=>['update_time_zone'=>$newZone]],
         'audit identifies the tenant, administrator, client and zone change');
 }
+$q("UPDATE clients SET update_time_zone='UTC' WHERE tenant_id=1 AND id=1");
+$saveZone(1,1,'UTC');
+$zoneAudits = $audit('client_update_time_zone');
+check($savedZones() === [null,'Australia/Sydney'] && $allSchedules() === $beforeZoneSave && count($zoneAudits) === 3
+    && json_decode($zoneAudits[2], true, 8, JSON_THROW_ON_ERROR) ===
+        ['client_id'=>1,'old'=>['update_time_zone'=>'UTC'],'new'=>['update_time_zone'=>null]],
+    'saving explicit UTC on a legacy UTC row stores and audits NULL without changing any schedule or the other tenant');
 
 $q("UPDATE tenants SET status='suspended' WHERE id=1");
 try { patch_default_schedules_ensure($p, $now); throw new RuntimeException('Inactive tenant unexpectedly accepted'); }

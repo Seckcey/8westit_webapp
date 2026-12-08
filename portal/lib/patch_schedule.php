@@ -56,6 +56,8 @@ function patch_schedule_slot_allowed(array $schedule, int $slot, string $localDa
     $enabled = empty($schedule['enabled_at']) ? false : strtotime($schedule['enabled_at'].' UTC');
     if ($enabled !== false && $enabled > $slot) return false;
     $last = empty($schedule['last_run_at']) ? false : strtotime($schedule['last_run_at'].' UTC');
+    // UTC matches the original slot comparison while at_time is fixed and last_run_at stores a claimed slot.
+    // In America/Nuuk and America/Scoresbysund a spring gap carries daily 23:00–23:59 slots into the next date, so claiming one skips that evening.
     return $last === false || ($last < $slot && (new DateTimeImmutable('@'.$last))->setTimezone($timezone)->format('Y-m-d') !== $localDate);
 }
 
@@ -98,7 +100,7 @@ function patch_schedule_next_slot(array $schedule, int $nowTs, ?string $zone = n
 }
 
 /** Publish a prediction only if the scheduler would claim that same UTC instant. */
-function patch_schedule_preview(array $schedule, int $nowTs, ?string $zone): array
+function patch_schedule_preview(array $schedule, int $nowTs, ?string $zone, bool $logUnavailable = true): array
 {
     $name = $zone === null || $zone === '' ? 'UTC' : $zone;
     $preview = ['time_zone'=>$name, 'next_run_at'=>null, 'next_run_local'=>null, 'next_run_status'=>null];
@@ -109,8 +111,10 @@ function patch_schedule_preview(array $schedule, int $nowTs, ?string $zone): arr
     $next = patch_schedule_next_slot($schedule, $nowTs, $zone);
     if ($next === null || patch_schedule_due_slot($schedule, $next, $zone) !== gmdate('Y-m-d H:i:s', $next)) {
         $preview['next_run_status'] = 'Next run unavailable';
-        error_log(sprintf('[milepost] Update schedule preview unavailable for tenant %d schedule %d',
-            $schedule['tenant_id'] ?? 0, $schedule['id'] ?? 0));
+        if ($logUnavailable) {
+            error_log(sprintf('[milepost] Update schedule preview unavailable for tenant %d schedule %d',
+                $schedule['tenant_id'] ?? 0, $schedule['id'] ?? 0));
+        }
         return $preview;
     }
     $preview['next_run_at'] = gmdate('Y-m-d H:i:s', $next);
@@ -151,7 +155,10 @@ function patch_rollout_halt_verdict(array $byRing, float $maxPct): ?array
     return $check('run', $runFailed, $runTotal);
 }
 
-/** Sites and groups belong to their tenant through the owning client. Global plans use UTC. */
+/**
+ * Sites and groups belong to the bound tenant through their owning client.
+ * Global schedules and scopes without an owning client in this tenant use UTC.
+ */
 function patch_schedule_zone(PDO $pdo, array $schedule): ?string
 {
     $tenant = tenant_require();

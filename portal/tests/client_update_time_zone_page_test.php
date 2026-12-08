@@ -24,7 +24,10 @@ function mp_help_link(...$args): string { return ''; }
 function mp_help_link_action(...$args): array { return []; }
 function westy_stop_lock(PDO $pdo): string { return ''; }
 function westy_stop_retryable_database_error(Throwable $e): bool { return false; }
-function westy_client_policy_row(PDO $pdo, int $client): array { return ['installed'=>true,'row'=>null]; }
+function westy_client_policy_row(PDO $pdo, int $client): array {
+    if ($GLOBALS['fixtureAutonomy'] === 'unreadable') throw new PDOException('Synthetic autonomy read failure');
+    return ['installed'=>$GLOBALS['fixtureAutonomy'] === 'installed','row'=>null];
+}
 function westy_sponsor_active(PDO $pdo): ?array { return null; }
 function westy_autonomy_classes(): array { return array_keys(client_autonomy_labels()); }
 function westy_autonomy_columns(): array { return array_combine(westy_autonomy_classes(),westy_autonomy_classes()); }
@@ -44,11 +47,11 @@ function mp_audit_write(PDO $pdo, int $tenant, int $user, ?int $agent, string $a
 }
 
 if ($argc > 1) {
-    [$script,$fixture,$raw,$role,$stored,$method] = $argv;
+    [$script,$fixture,$raw,$role,$stored,$method,$fixtureAutonomy] = $argv;
     $fixtureUser = ['role'=>$role,'id'=>1,'tenant_id'=>1];
     $fixtureDb = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
     $fixtureDb->exec("CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INT,name TEXT,update_time_zone TEXT);
-        INSERT INTO clients VALUES(1,1,'Office',NULL),(2,1,'Workshop',NULL),(3,2,'Foreign client',NULL);
+        INSERT INTO clients VALUES(1,1,'Office',NULL),(2,1,'Workshop',NULL),(3,2,'Foreign client',NULL),(4,1,'No schedules',NULL);
         CREATE TABLE users(id INT,tenant_id INT,role TEXT,is_active INT);
         CREATE TABLE audit_log(action TEXT);
         CREATE TABLE client_autonomy_consents(id INT,tenant_id INT,client_id INT);
@@ -90,8 +93,8 @@ foreach (['client_autonomy','client_dashboard','patch_schedule','patch'] as $lib
 foreach (['render','help_page','westy_autonomy','bootstrap','tenancy','policy','winget','capabilities','patch_health_gate'] as $lib) {
     file_put_contents($root.'/lib/'.$lib.'.php', '<?php');
 }
-$run = static function (string $query, string $role='admin', string $saved='America/New_York', string $method='GET') use ($root): array {
-    $proc = proc_open([PHP_BINARY,__FILE__,$root,$query,$role,$saved,$method], [STDIN,['pipe','w'],STDERR], $pipes);
+$run = static function (string $query, string $role='admin', string $saved='America/New_York', string $method='GET', string $autonomy='installed') use ($root): array {
+    $proc = proc_open([PHP_BINARY,__FILE__,$root,$query,$role,$saved,$method,$autonomy], [STDIN,['pipe','w'],STDERR], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Cannot render fixture');
     $output = stream_get_contents($pipes[1]); fclose($pipes[1]);
     zone_page_check(proc_close($proc) === 0 && str_contains($output,'__ZONE_STATE__'), 'Settings request failed');
@@ -102,6 +105,19 @@ $query = 'id=1&preview_zone=Australia%2FSydney';
 [$initial] = $run('id=1');
 zone_page_check(str_contains($initial,'Update time zone') && str_contains($initial,'method="get"') && str_contains($initial,'UTC (current default)'),
     'an administrator can choose a canonical zone or the UTC default and preview it');
+foreach (['missing','unreadable'] as $autonomy) {
+    [$unavailable,$state] = $run($query, autonomy:$autonomy);
+    zone_page_check(preg_match('~<section class="card"><h2>Update time zone</h2>(.*?)</section>~s', $unavailable, $card) === 1
+        && str_contains($card[1],'preview is unavailable') && !str_contains($card[1],'no recurring update schedules')
+        && !str_contains($card[1],'<table') && !str_contains($card[1],'<form') && $state === [200,'America/New_York',0],
+        "when autonomy is $autonomy the card reports an unavailable preview without offering Save or claiming an empty list");
+}
+[$legacyUtc] = $run('id=1', saved:'UTC');
+zone_page_check(str_contains($legacyUtc,'<option value="" selected>UTC (current default)</option>') && !str_contains($legacyUtc,'<option value="UTC"'),
+    'a previously stored UTC selects the single UTC default option');
+[$empty] = $run('id=4&preview_zone=UTC');
+zone_page_check(str_contains($empty,'This client has no recurring update schedules.') && str_contains($empty,'name="action" value="update_time_zone"'),
+    'an administrator can save the time zone after a successful preview of an empty schedule list');
 [$html,$state] = $run($query);
 zone_page_check($state === [200,'America/New_York',0], 'preview is a read-only GET');
 [$default,$defaultState] = $run('id=1&preview_zone=');

@@ -178,7 +178,7 @@ foreach (patch_rollout_schedules_list() as $schedule) {
         'ring_order'        => json_decode((string)$schedule['ring_order'], true) ?: [],
         'advance_after_min' => (int)$schedule['advance_after_min'],
         'max_failure_pct'   => (float)$schedule['max_failure_pct'],
-    ] + patch_schedule_preview($schedule, $nowTs, $schedule['update_time_zone'] ?? null);
+    ] + patch_schedule_preview($schedule, $nowTs, $schedule['update_time_zone'] ?? null, logUnavailable: false);
 }
 
 // Patch policy rules (policies whose doc carries a patch_settings key).

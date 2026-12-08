@@ -228,7 +228,7 @@ function client_update_time_zone_set(PDO $pdo, int $client, ?string $zone): void
         if (!patch_schedule_zone_valid($zone)) throw new DomainException('Time zone not recognised.');
         $tenant = tenant_require();
         $prior = tenant_query($pdo, 'SELECT update_time_zone FROM clients WHERE tenant_id=? AND id=?', [$tenant,$client])->fetchColumn();
-        $next = $zone === '' ? null : $zone;
+        $next = $zone === '' || $zone === 'UTC' ? null : $zone;
         tenant_query($pdo, 'UPDATE clients SET update_time_zone=? WHERE tenant_id=? AND id=?', [$next,$tenant,$client]);
         mp_audit_write($pdo, $tenant, (int)$actor['id'], null, 'client_update_time_zone', json_encode([
             'client_id'=>$client, 'old'=>['update_time_zone'=>$prior], 'new'=>['update_time_zone'=>$next],
