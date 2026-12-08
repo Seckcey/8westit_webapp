@@ -168,6 +168,7 @@ const MP_HELP_WESTY_PAGE_LINKS = [
     'mp-unifi-sites' => ['title' => 'UniFi account sites', 'href' => 'unifi_account.php'],
     'mp-alert-emails' => ['title' => 'Alert emails', 'href' => 'msp_settings.php#alert-emails'],
     'mp-company-branding' => ['title' => 'Company branding', 'href' => 'branding.php'],
+    'mp-audit-trail' => ['title' => 'Audit trail', 'href' => 'audit_trail.php'],
 ];
 
 function mp_help_westy_sources(array $matches): array

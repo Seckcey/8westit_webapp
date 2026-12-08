@@ -2,7 +2,7 @@
 
 Milepost keeps one index and one `help-manifest.json` in each of
 `portal/resources/help/customer/` and `portal/resources/help/staff/`. The
-`v0.5.1` release contains 63 customer articles, 43 Milepost guides and 5 Safeharbor desk guides.
+`v0.5.2` release contains 63 customer articles, 49 Milepost guides and 5 Safeharbor desk guides.
 Both directories sit outside the web root and ship with the portal. The staff Help page filters Milepost and
 Safeharbor desk guides by the signed-in person's role. It also includes every non-legacy
 customer guide so staff can help clients. Search uses the same set. A page’s “?” link opens
@@ -16,14 +16,14 @@ From the Milepost repository root, use Bash, Python 3 and PHP CLI. This command
 downloads the release with an authenticated GitHub CLI.
 
 ```sh
-bash tools/help/sync-help-catalog.sh --tag v0.5.1
+bash tools/help/sync-help-catalog.sh --tag v0.5.2
 ```
 
 For an offline sync, point `--from` at the directory containing
-`help-customer-v0.5.1.zip` and `help-staff-v0.5.1.zip`.
+`help-customer-v0.5.2.zip` and `help-staff-v0.5.2.zip`.
 
 ```sh
-bash tools/help/sync-help-catalog.sh --tag v0.5.1 --from /path/to/release-zips
+bash tools/help/sync-help-catalog.sh --tag v0.5.2 --from /path/to/release-zips
 ```
 
 The sync verifies both manifests, exact LF bytes, versions, approvals and audiences
@@ -39,7 +39,7 @@ then run `php portal/tests/help_catalog_test.php` with the PHP mbstring extensio
 | Alert | Staff article ID |
 | --- | --- |
 | Disk space | `mp-alert-disk-space` |
-| Memory or CPU threshold | `mp-alert-memory-cpu` |
+| Memory or CPU use (threshold and baseline alerts) | `mp-alert-memory-cpu` |
 | Stopped service or process | `mp-alert-service-stopped` |
 | Printing | `mp-alert-printing` |
 | Restart pending | `mp-alert-restart-pending` |
@@ -53,4 +53,4 @@ The help-catalog repository owns the articles and their approval. Use the listed
 
 With `WESTY_ALERT_GUIDES_REQUIRE_ARTICLES` enabled, `php portal/tests/help_drift_test.php` fails if a bound staff article is missing. It checks every bound key and label against the recipe registry, verifies that the article names each listed fix by label and flags any script key in its text that is absent from its binding. New recipes without a guide produce a notice.
 
-CPU and memory baseline alerts have reviewed helper repairs. The v0.5.1 memory/CPU article describes those alerts as diagnosis-only. Restore the `baseline:cpu` and `baseline:mem` bindings when an approved staff article covers the two baseline repairs by their registry labels.
+For `baseline:mem`, the guide names the reviewed fix **Windows helper memory recovery (unusual behaviour)**. For `baseline:cpu`, it names **Windows helper CPU recovery (unusual behaviour)**.
