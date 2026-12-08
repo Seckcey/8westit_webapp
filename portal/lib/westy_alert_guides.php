@@ -14,10 +14,10 @@ const WESTY_ALERT_GUIDES = [
         'maint_recycle_cleanup_d'=>'Old Recycle Bin cleanup','maint_recycle_cleanup_e'=>'Old Recycle Bin cleanup',
         'maint_recycle_cleanup_f'=>'Old Recycle Bin cleanup','maint_recycle_cleanup_g'=>'Old Recycle Bin cleanup',
         'maint_recycle_cleanup_h'=>'Old Recycle Bin cleanup','fix_component_cleanup_low_disk'=>'Component store cleanup']],
-    // The v0.5.1 article calls baseline alerts diagnosis-only. Restore baseline:mem and
-    // baseline:cpu when an approved staff article documents their reviewed fixes.
-    'mp-alert-memory-cpu'=>['families'=>['mem','cpu'],'fixes'=>[
-        'maint_memory_helper_restart'=>'Windows helper memory recovery','maint_cpu_helper_restart'=>'Windows helper CPU recovery']],
+    'mp-alert-memory-cpu'=>['families'=>['mem','cpu','baseline:mem','baseline:cpu'],'fixes'=>[
+        'maint_memory_helper_restart'=>'Windows helper memory recovery','maint_cpu_helper_restart'=>'Windows helper CPU recovery',
+        'maint_memory_helper_baseline'=>'Windows helper memory recovery (unusual behaviour)',
+        'maint_cpu_helper_baseline'=>'Windows helper CPU recovery (unusual behaviour)']],
     'mp-alert-service-stopped'=>['families'=>['svc_running','proc_running'],'fixes'=>[
         'fix_restart_spooler'=>'Print Spooler recovery','fix_restart_audiosrv'=>'Windows Audio recovery',
         'fix_restart_wsearch'=>'Windows Search recovery','fix_update_service_wuauserv'=>'Windows Update service repair',
