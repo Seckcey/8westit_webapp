@@ -4,9 +4,10 @@ require_once __DIR__ . '/bitdefender_workspace.php';
 require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/bitdefender_customer_view.php';
 require_once __DIR__ . '/bitdefender_customer_install_view.php';
+require_once __DIR__ . '/bitdefender_auto_provision.php';
 
 /** The setup panel accepts only the client ID and closed queue labels. It never renders a gateway receipt. */
-function mp_bd_auto_render_queue(?array $requests, int $clientId, bool $canRetry, bool $offerCompanySetup = false): void
+function mp_bd_auto_render_queue(?array $requests, int $clientId, bool $canRetry, bool $offerCompanySetup = false, ?string $edrMode = null): void
 {
     if ($clientId <= 0) return;
     if ($requests === null) {
@@ -31,7 +32,10 @@ function mp_bd_auto_render_queue(?array $requests, int $clientId, bool $canRetry
       <?php foreach ($items as $request):
           $kind = $request['kind'] ?? ''; $state = $request['state'] ?? '';
           if (!in_array($kind, ['company','package'], true) || !isset($states[$state])) continue;
-          $templateNotice = match ($request['template_reason'] ?? null) {
+          $template = $request['template_reason'] ?? null;
+          if ($kind === 'package' && $edrMode !== null) $template = $edrMode === 'off' ? 'edr_off_admin' : null;
+          $templateNotice = match ($template) {
+              'edr_off_admin' => MP_BD_EDR_OFF_NOTICE,
               'edr_off_essentials' => 'The package request leaves EDR off for Secure Essentials.',
               'edr_off_license' => "Created without EDR: Bitdefender rejected the EDR setting for this client's license.",
               default => null,
@@ -212,7 +216,9 @@ function mp_bd_workspace_render(array $m): void
   <?php endif; ?>
 
   <?php if (is_string($m['provisionNotice'] ?? null)): ?><p class="bd-notice" role="status"><?= e($m['provisionNotice']) ?></p><?php endif; ?>
-  <?php if (array_key_exists('autoRequests', $m)) mp_bd_auto_render_queue($m['autoRequests'], $clientId, ($m['user']['role'] ?? '') === 'admin', ($m['autoOfferCompanySetup'] ?? false) === true); ?>
+  <?php if (array_key_exists('autoRequests', $m)) mp_bd_auto_render_queue($m['autoRequests'], $clientId, ($m['user']['role'] ?? '') === 'admin',
+      ($m['autoOfferCompanySetup'] ?? false) === true, $m['edrChoice']['edr_mode'] ?? null); ?>
+  <?php mp_bd_edr_choice_render($m); ?>
   <?php if (($m['canProvision'] ?? false)===true): ?>
     <?php if (($m['provisionOperations'] ?? null)===null): ?><p class="bd-notice">Creation status could not be refreshed. Check again before submitting another creation.</p>
     <?php elseif ($m['provisionOperations']!==[]): ?>

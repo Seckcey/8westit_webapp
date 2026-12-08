@@ -201,7 +201,7 @@ $s15_ai['change_reply'] = static function (array $answer) use (&$model): array {
     $answer['model'] = $model;
     $answer['auth'] = 'api_key';
     $answer['model_info'] = ['label' => 'Fixture model', 'efforts' => ['low'], 'default_effort' => 'low',
-        'max_input_tokens' => 16000, 'max_output_tokens' => 4000, 'capabilities' => ['text'],
+        'max_input_tokens' => 16000, 'max_output_tokens' => 4000, 'capabilities' => ['text', 'structured'],
         'rates_basis' => 'provider', 'rates' => ['input' => 1, 'cached_input' => 0, 'cache_write' => 0,
             'cache_write_1h' => 0, 'output' => 1]];
     return $answer;

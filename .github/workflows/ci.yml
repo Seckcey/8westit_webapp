@@ -115,6 +115,7 @@ jobs:
           php portal/tests/help_catalog_test.php
           php portal/tests/help_page_test.php
           php portal/tests/help_westy_test.php
+          php portal/tests/help_westy_setup_guides_test.php
           php portal/tests/westy_help_health_test.php
           php portal/tests/help_drift_test.php
           php portal/tests/westy_alert_guides_test.php
@@ -137,6 +138,7 @@ jobs:
           php portal/tests/work_queue_page_test.php
           php portal/tests/bitdefender_provisioning_test.php
           php portal/tests/bitdefender_auto_provision_test.php
+          php portal/tests/bitdefender_edr_choice_test.php
           php portal/tests/bitdefender_customer_deployment_test.php
           php portal/tests/customer_benefit_protection_test.php
           php portal/tests/customer_protection_replacements_test.php
@@ -172,6 +174,7 @@ jobs:
           php portal/tests/patch_restart_gate_test.php
           php portal/tests/maintenance_window_purpose_test.php
           php portal/tests/patch_planner_test.php
+          php portal/tests/patch_schedule_test.php
           php portal/tests/repair_print_schedule_test.php
           pwsh -NoProfile -NonInteractive -File portal/tests/westy_adaptive_install_test.ps1
           php portal/tests/customer_health_result_test.php
@@ -310,6 +313,7 @@ jobs:
           php portal/tests/updates_page_test.php
           php portal/tests/client_filter_test.php
           php portal/tests/approvals_inbox_page_test.php
+          php portal/tests/client_update_time_zone_page_test.php
           php portal/tests/automatic_fixes_page_test.php
           php portal/tests/schedule_scope_tenant_test.php
           php portal/tests/security_tiles_test.php
@@ -433,6 +437,7 @@ jobs:
           php portal/tests/bitdefender_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_customer_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_provision_requests_migration_mysql_test.php
+          php portal/tests/bitdefender_client_protection_migration_mysql_test.php
           php portal/tests/self_healing_v2_migration_mysql_test.php
           php portal/tests/central_devices_migration_mysql_test.php
           php portal/tests/self_healing_v2_runtime_mysql_test.php
@@ -505,6 +510,7 @@ jobs:
           php portal/tests/patch_rollout_install_mysql_test.php
           php portal/tests/patch_planner_mysql_test.php
           php portal/tests/patch_default_schedule_mysql_test.php
+          php portal/tests/client_update_time_zone_migration_mysql_test.php
           php portal/tests/maintenance_window_purpose_mysql_test.php
           php portal/tests/repair_component_cleanup_mysql_test.php
           php portal/tests/repair_service_restart_mysql_test.php

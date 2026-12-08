@@ -18,6 +18,7 @@ require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/jobs.php';
 require_once __DIR__ . '/bitdefender_deploy.php';
 require_once __DIR__ . '/bitdefender_customer_deploy_store.php';
+require_once __DIR__ . '/bitdefender_edr_choice.php';
 
 /** Typed refusal when a deployment cannot be created for this endpoint right now. */
 final class MpBitdefenderDeployRefused extends RuntimeException {}
@@ -584,7 +585,7 @@ function bd_deploy_allowed_tenant_slug(PDO $pdo, ?array $rawConfig): ?string
  *   catalogue_error:?string, may_request:bool, may_review_client:bool
  * }|null
  */
-function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $rawConfig = null): ?array
+function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $rawConfig = null, ?callable $transport = null): ?array
 {
     if ($rawConfig === null) {
         $configured = cfg('security_gateway', []);
@@ -638,8 +639,8 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     $catalogueError = null;
     if (mp_bd_customer_deployment_pending($rawConfig, $slug)) {
         $owner = bd_customer_storage_ready($pdo) ? bd_customer_agent_owner($pdo, (int)$agentRow['id']) : null;
-        $catalogue = $owner === null ? ['ok' => false] : bd_customer_read($slug, $owner['suite_customer_id'], 'packages', $rawConfig);
-        $inventory = $owner === null ? ['ok' => false] : bd_customer_read($slug, $owner['suite_customer_id'], 'endpoints', $rawConfig);
+        $catalogue = $owner === null ? ['ok' => false] : bd_customer_read($slug, $owner['suite_customer_id'], 'packages', $rawConfig, $transport);
+        $inventory = $owner === null ? ['ok' => false] : bd_customer_read($slug, $owner['suite_customer_id'], 'endpoints', $rawConfig, $transport);
         $reason = bd_customer_evidence_reason($owner, $catalogue, $inventory);
         if ($reason !== null) {
             $eligibility = ['ok' => false, 'reason' => $reason];
@@ -661,8 +662,22 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
 
     $roleAllowed = bd_deploy_role_allowed($user, $rawConfig);
     $customerConfig = mp_bd_customer_config($rawConfig);
-    return [
-        'packages' => $packages,
+    $settings = null;
+    if ($customer !== null) {
+        try {
+            $settings = mp_bd_edr_settings($pdo, $customer['client_id']);
+            if (($settings['package_generation'] ?? 0) > 0) {
+                $settings['package_state'] = tenant_query($pdo, "SELECT r.state FROM bitdefender_provision_requests r
+                    JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
+                    WHERE r.tenant_id = ? AND r.client_id = ? AND r.kind = 'package'",
+                    [tenant_require(), $customer['client_id']])->fetchColumn();
+            }
+        } catch (PDOException) {
+            // An unreadable choice leaves the full catalogue available. An unreadable queue only hides the progress notice.
+        }
+    }
+    $offers = mp_bd_edr_package_offers($packages, $settings);
+    return $offers + [
         'customer' => $customer,
         'eligibility' => $eligibility,
         'deployment' => $deployment,
@@ -670,7 +685,7 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         'catalogue_error' => $catalogueError,
         'provider_endpoint' => $providerEndpoint,
         // Authorized admin or tech, gate on, eligible, with a currently offered package.
-        'may_request' => $roleAllowed && $eligibility['ok'] && $packages !== [],
+        'may_request' => $roleAllowed && $eligibility['ok'] && $offers['packages'] !== [],
         'may_review_client' => $roleAllowed && $customerConfig !== null && mp_security_gateway_tenant_allowed($slug, $customerConfig),
         // Founder ruling: ask when unsure. Only an authorized admin or tech may choose.
         'match_choices' => $choices,

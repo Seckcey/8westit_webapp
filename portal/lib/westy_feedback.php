@@ -61,6 +61,23 @@ function mp_feedback_link(array $query, int $page, bool $export = false): string
     return ($export?'westy_feedback_export.php':'westy.php').'?'.http_build_query($params,'','&',PHP_QUERY_RFC3986).($export?'':'#westy-feedback');
 }
 
+function mp_feedback_quick_link(array $query, string $reaction): string
+{
+    if (!in_array($reaction,['','down','up'],true)) throw new InvalidArgumentException('Invalid quick reaction filter.');
+    $query['filters']['reaction']=$reaction;
+    return mp_feedback_link($query,1);
+}
+
+function mp_feedback_export_filename(array $query): string
+{
+    return match ($query['filters']['reaction'] ?? '') {
+        'down' => 'westy-feedback-not-helpful-first-1000.csv',
+        'up' => 'westy-feedback-helpful-first-1000.csv',
+        'none' => 'westy-feedback-cleared-first-1000.csv',
+        default => 'westy-feedback-first-1000.csv',
+    };
+}
+
 /** A CSV cell cannot become an Excel/Sheets formula, including after leading whitespace. */
 function mp_feedback_csv_cell(mixed $value): string
 {

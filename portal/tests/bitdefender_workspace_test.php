@@ -364,4 +364,27 @@ $model = $replacementModel; $model['installationReplacement']['enabled'] = false
 bd_workspace_check(!str_contains($render($model, $replacementContext), 'replacement_install'), 'replacement admission off: no INSTALL form for a recorded step');
 $model['installationReplacement']['step'] = null;
 bd_workspace_check($render($model, $replacementContext) === '', 'replacement admission off and no step: no section at all');
+$replacementContext['current_package_name'] = '<b>AV</b>';
+$html = $render($replacementModel, $replacementContext);
+bd_workspace_check(str_contains($html, 'Current package for this client') && preg_match('/<input[^>]*name="package_ref"[^>]*checked/', $html) === 1
+    && str_contains($html, '&lt;b&gt;AV&lt;/b&gt;'), 'replacement preselects and escapes the current package');
+$packageFacts = ['modules' => array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'unknown'), 'warnings' => [], 'removes_competitors' => 'no'];
+$installContext = ['deployment' => null, 'provider_endpoint' => null, 'eligibility' => ['ok' => true], 'may_request' => true,
+    'packages' => [['name' => 'Manual', 'package_ref' => 'manual'] + $packageFacts, ['name' => '<b>AV</b>', 'package_ref' => 'current'] + $packageFacts],
+    'current_package_name' => '<b>AV</b>'];
+ob_start();
+bd_customer_install_render(['installationContext' => $installContext, 'installationAgent' => ['display_name' => 'Desk', 'os_name' => 'Windows'],
+    'installationReview' => 'review', 'client' => ['name' => 'Harbor']]);
+$html = ob_get_clean();
+bd_workspace_check(substr_count($html, ' checked') === 1 && preg_match('/value="current"[^>]* checked/', $html) === 1
+    && str_contains($html, 'Current package for this client') && str_contains($html, '&lt;b&gt;AV&lt;/b&gt;'), 'install review preselects only the exact escaped current package');
+$settingsModel = ['user' => ['role' => 'admin'], 'autoVisible' => true, 'edrChoice' => ['edr_mode' => 'off'], 'clientSubscription' => null,
+    'autoRequests' => [['kind' => 'package', 'state' => 'done', 'reason_code' => 'verified', 'template_reason' => 'edr_off_license']]] + $selected;
+$html = $show($settingsModel);
+bd_workspace_check(str_contains($html, 'EDR for this client') && str_contains($html, 'EDR: Off') && str_contains($html, 'Save EDR choice')
+    && str_contains($html, 'EDR is off for this client. An administrator chose this.') && !str_contains($html, 'Created without EDR:'),
+    'adopting the existing fallback replaces its license notice in Protection');
+$settingsModel['user'] = ['role' => 'tech'];
+bd_workspace_check(!str_contains($show($settingsModel), 'Save EDR choice') && str_contains($show($settingsModel), 'An administrator can change this.'),
+    'Protection renders the technician status without an EDR form');
 echo "BITDEFENDER WORKSPACE TESTS PASSED ($passed checks)\n";

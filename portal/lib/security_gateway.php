@@ -402,6 +402,9 @@ function mp_security_gateway_protection_route(string $operation, mixed $customer
 function mp_security_gateway_route(string $tenant, string $operation, ?string $reference = null): ?array
 {
     $root = '/v1/tenants/' . rawurlencode($tenant);
+    if ($operation === 'customer_subscription' && mp_security_gateway_reference_valid($reference, 'customer')) {
+        return ['method' => 'GET', 'path' => $root . '/customers/' . rawurlencode($reference) . '/subscription', 'success_statuses' => [200]];
+    }
     if (in_array($operation,['customer_provision_reconcile','customer_provision_review','customer_provision_adopt'],true) && is_string($reference)) {
         $parts=explode('/',$reference);
         if (count($parts)!==2 || !mp_security_gateway_reference_valid($parts[0],'customer') || preg_match('/^op_[a-f0-9]{32}$/D',$parts[1])!==1) return null;
@@ -586,6 +589,13 @@ function mp_security_gateway_request(
         return ['ok' => false, 'error' => 'invalid_response'];
     }
     try {
+        if ($resource === 'customer_subscription') {
+            // Associative decoding alone would accept {} and {"0":"..."} as lists.
+            $view = json_decode($response['body'], false, 64, JSON_THROW_ON_ERROR);
+            if (!$view instanceof stdClass || !is_array($view->changeable_to ?? null)) {
+                return ['ok' => false, 'error' => 'invalid_response'];
+            }
+        }
         if ($resource === 'customer_provision_review') {
             // Associative decoding turns {} and {"0":"description"} into PHP lists.
             $review = json_decode($response['body'], false, 64, JSON_THROW_ON_ERROR)->review ?? null;

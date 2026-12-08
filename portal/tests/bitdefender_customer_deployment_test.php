@@ -13,7 +13,12 @@ require_once __DIR__ . '/../lib/bitdefender_reconcile_worker.php';
 // Execute the real SQL with only MySQL's locking suffix removed. Linux CI separately executes
 // the real DDL and MySQL tests; this fixture exercises application transactions and boundaries.
 class CustomerFixturePDO extends PDO {
+    public ?Throwable $choiceReadError = null;
+
     public function prepare(string $query, array $options = []): PDOStatement|false {
+        if ($this->choiceReadError !== null && str_contains($query, 'bitdefender_client_protection')) {
+            throw $this->choiceReadError;
+        }
         return parent::prepare(str_replace(' FOR UPDATE', '', $query), $options);
     }
 }
@@ -128,6 +133,68 @@ foreach (['client_id=22','is_archived=1','tenant_id=8'] as $mutation) {
     customer_check(bd_customer_validate_job($pdo,$deployment,[],false,$readPackages)['error']==='customer_ownership_changed','claim and delivery reject '.$mutation);
     $pdo->exec('UPDATE agents SET client_id=21,is_archived=0,tenant_id=7 WHERE id=11');
 }
+$config=['enabled'=>true,'base_url'=>'https://gateway.example.invalid','key_id'=>'reader','hmac_secret'=>str_repeat('r',32),'tenant_slugs'=>['tenant-a'],
+    'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['tenant-a'],'deploy_enabled'=>true,'deploy_key_id'=>'deployer','deploy_hmac_secret'=>str_repeat('d',32)];
+$otherPackage = ['package_ref' => 'pkg_' . str_repeat('b',32), 'name' => 'North - Windows - EDR on (2)'] + $package;
+$pdo->exec('CREATE TABLE bitdefender_provision_requests (tenant_id INTEGER, client_id INTEGER, kind TEXT, state TEXT, PRIMARY KEY(tenant_id,client_id,kind))');
+$pdo->exec("INSERT INTO bitdefender_provision_requests VALUES (7,21,'company','queued'),(7,22,'package','submitted'),(8,21,'package','queued')");
+$pdo->exec("INSERT INTO agents VALUES (14,7,21,0,'NEW-PC','','Windows 11','1.25.2','[\"bitdefender_install\"]')");
+$newAgent = $pdo->query('SELECT * FROM agents WHERE id=14')->fetch();
+$visible = [$package, $otherPackage];
+$pickerTransport = static function ($url, $headers, $timeout, $max, $method, $body) use ($binding, &$visible): array {
+    $items = str_ends_with($url, '/packages') ? $visible : [];
+    return ['status' => 200, 'error' => '', 'body' => json_encode(['binding' => $binding, 'source_mode' => 'live', 'observed_at' => gmdate('c'), 'items' => $items])];
+};
+$picker = static fn() => bd_deploy_page_context($pdo, $newAgent, ['id'=>7,'role'=>'tech'], $config, $pickerTransport);
+$fullCatalogue = static fn(array $context): bool => $context['customer']['client_id'] === 21 && $context['may_request']
+    && $context['current_package_name'] === null && $context['package_preparing'] === false
+    && array_column($context['packages'], 'package_ref') === [$package['package_ref'], $otherPackage['package_ref']];
+customer_check($fullCatalogue($picker()), 'a missing choice table still offers every package in the bound customer catalogue');
+
+// An already queued install keeps its receipt, even after the current package changes for new reviews.
+$pdo->exec('CREATE TABLE bitdefender_client_protection (tenant_id INTEGER, client_id INTEGER, edr_mode TEXT, package_generation INTEGER, current_package_name TEXT, retired_package_names TEXT, updated_by INTEGER)');
+$pdo->prepare('INSERT INTO bitdefender_client_protection VALUES (7,21,?,1,?,?,7)')->execute(['on', $otherPackage['name'], json_encode([$package['name']])]);
+$pdo->choiceReadError = new PDOException('choice table read denied');
+customer_check($fullCatalogue($picker()), 'an unreadable choice table keeps the same customer catalogue available');
+foreach ([new TenantScopeMissing(), new TenantNotScoped()] as $scopeError) {
+    $pdo->choiceReadError = $scopeError;
+    try {
+        $picker();
+        throw new RuntimeException('install context swallowed ' . get_class($scopeError));
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        customer_check($e === $scopeError, 'the choice read preserves ' . get_class($scopeError));
+    }
+}
+$pdo->choiceReadError = null;
+$visible = [$package];
+$context = $picker();
+customer_check($context['may_request'] && !$context['package_preparing'] && array_column($context['packages'], 'name') === [$package['name']],
+    'a company request or another client or tenant package request cannot announce a replacement');
+$pdo->exec("INSERT INTO bitdefender_provision_requests VALUES (7,21,'package','queued')");
+$context = $picker();
+customer_check($context['may_request'] && $context['package_preparing'] && array_column($context['packages'], 'name') === [$package['name']],
+    'the earlier package is still selectable until the confirmed successor appears');
+$earlierReview = bd_customer_review($session, $context['customer']['owner'], $binding, $context['packages']);
+foreach (['submitted' => true, 'needs_admin' => false, 'done' => false] as $state => $preparing) {
+    $pdo->prepare("UPDATE bitdefender_provision_requests SET state=? WHERE tenant_id=7 AND client_id=21 AND kind='package'")->execute([$state]);
+    $context = $picker();
+    customer_check($context['package_preparing'] === $preparing && $context['may_request'] && $context['current_package_name'] === null
+        && array_column($context['packages'], 'name') === [$package['name']], 'missing successor with package queue state ' . $state);
+}
+$visible[] = $otherPackage;
+$context = $picker();
+$latestReview = bd_customer_review($session, $context['customer']['owner'], $binding, $context['packages']);
+customer_check($context['current_package_name'] === $otherPackage['name'] && !$context['package_preparing']
+    && array_column($context['packages'], 'name') === [$otherPackage['name']]
+    && bd_customer_review_selection($session, $latestReview, $context['customer']['owner'], $binding, $package) === null
+    && bd_customer_review_selection($session, $earlierReview, $context['customer']['owner'], $binding, $package) !== null
+    && !in_array($post['package_ref'], array_column($context['packages'], 'package_ref'), true),
+    'even a ref from a valid older review is absent from the fresh POST catalogue');
+$pdo->exec('DROP TABLE bitdefender_provision_requests');
+$context = $picker();
+customer_check($context['current_package_name'] === $otherPackage['name'] && $context['package_preparing'] === false
+    && array_column($context['packages'], 'name') === [$otherPackage['name']], 'losing queue storage still honors the confirmed choice and retired package list');
+customer_check(bd_customer_validate_job($pdo, $deployment, [], false, $readPackages)['ok'], 'retirement preserves the original queued job and its package receipt');
 customer_check(bd_deploy_consume_ticket($pdo,$deployment['id'],11,$created['ticket']),'private ticket delivered once');
 customer_check(!bd_deploy_consume_ticket($pdo,$deployment['id'],11,$created['ticket']),'ticket replay refused');
 bd_deploy_walk($pdo,$deployment['id'],'awaiting_enrollment','','agent');
@@ -136,8 +203,6 @@ $agent=$pdo->query('SELECT * FROM agents WHERE id=11')->fetch();
 $detail=['endpoint_ref'=>'ep_'.str_repeat('a',32),'name'=>'TEST-PC','fqdn'=>'test-pc.example.invalid','milepost_linked'=>false,'milepost_agent_id'=>null,
     'detail_state'=>'complete','observed_at'=>gmdate('c'),'protection_state'=>'attention_required','policy'=>['state'=>'applied'],
     'security_agent'=>['product_version'=>'8.test'],'modules'=>$modules,'license_state'=>'unknown'];
-$config=['enabled'=>true,'base_url'=>'https://gateway.example.invalid','key_id'=>'reader','hmac_secret'=>str_repeat('r',32),'tenant_slugs'=>['tenant-a'],
-    'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['tenant-a'],'deploy_enabled'=>true,'deploy_key_id'=>'deployer','deploy_hmac_secret'=>str_repeat('d',32)];
 // No stored owner and no advertised install capability, so neither customer nor legacy mode reads a provider.
 $panelAgent = ['id' => 99, 'client_id' => 21, 'os_name' => 'Windows 11', 'capabilities_json' => '[]'];
 $mayReviewClient = static fn(string $role, array $raw): ?bool =>
