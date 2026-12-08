@@ -228,6 +228,23 @@ test('a standard schedule shows its tag, UTC time and toggle while custom schedu
   assert.match(second.textContent, /Delete/);
 });
 
+test('weekly update plans show the client clock and the verified UTC occurrence', async () => {
+  const data = GOOD();
+  const plan = { id: 1, name: 'Standard weekly updates', is_enabled: 1, is_default: 1, recurrence: 'weekly', dow: 3,
+    at_time: '18:00', time_zone: 'America/New_York', next_run_at: '2027-03-17 22:00:00',
+    next_run_local: '2027-03-17 18:00:00 America/New_York' };
+  data.schedules = [plan, { ...plan, id: 2, time_zone: 'Mars/Olympus', next_run_at: null, next_run_local: null,
+    next_run_status: 'Time zone not recognised' }];
+  const p = open({ replies: [data] });
+  await p.settle();
+  const rows = p.$('ro-schedule-list').textContent;
+  assert.match(rows, /Wednesday at 18:00 America\/New_York/);
+  assert.match(rows, /2027-03-17 18:00:00 America\/New_York/);
+  assert.match(rows, /2027-03-17 22:00:00 UTC/);
+  assert.match(rows, /Time zone not recognised/);
+  assert.doesNotMatch(rows, /Wednesday at 18:00 UTC/);
+});
+
 test('the plan editor explains the wait only when the selected scope has no enabled window', async () => {
   const data = GOOD();
   data.scopes.agents = [{ id: 20, name: 'Office PC', client_id: 5, site_id: null, group_id: null }];

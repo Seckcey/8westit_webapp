@@ -53,6 +53,16 @@
         link.setAttribute('href', source.href);
         link.textContent = source.title;
         item.appendChild(link);
+        var page = source.page;
+        if (page && typeof page.title === 'string' && typeof page.href === 'string' &&
+            /^[a-z][a-z0-9_-]*\.php(#[a-z][a-z0-9-]{0,63})?$/.test(page.href)) {
+          var pageLink = document.createElement('a');
+          pageLink.className = 'westy-card-link';
+          pageLink.setAttribute('href', page.href);
+          pageLink.textContent = 'Open ' + page.title;
+          item.appendChild(document.createElement('br'));
+          item.appendChild(pageLink);
+        }
       } else {
         item.textContent = source.title;
       }

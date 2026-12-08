@@ -21,17 +21,20 @@ function westy_outcome_funnel(PDO $pdo,int $tenantId,int $days=90):array
     $args=[$tenantId,$cutoff];
     $cohort='FROM westy_alert_queue_items i JOIN westy_alert_queues q ON q.tenant_id=i.tenant_id AND q.id=i.queue_id ';
     $window=' WHERE i.tenant_id=? AND q.created_at>=? ';
-    $report=[];$items=[];$workflows=[];$available=[];$currentMatches=[];
+    $report=[];$items=[];$sessions=[];$workflows=[];$available=[];$currentMatches=[];
     $add=static function(string $family,string $counter)use(&$report):void{
         $report[$family][$counter]=1+($report[$family][$counter]??0);
     };
-    $rows=tenant_query($pdo,'SELECT i.id,i.agent_id,i.alert_id,i.session_id,i.rule_key,i.status,i.reason,s.workflow_key '.$cohort
+    $rows=tenant_query($pdo,'SELECT i.id,i.agent_id,i.alert_id,i.session_id,i.rule_key,i.status,i.reason,s.id AS bound_session_id,s.workflow_key '.$cohort
         .'LEFT JOIN westy_diag_sessions s ON s.tenant_id=i.tenant_id AND s.id=i.session_id AND s.agent_id=i.agent_id'.$window,$args);
     foreach($rows as $row){
         $family=westy_outcome_family($row['rule_key']);$id=(int)$row['id'];
         $items[$id]=[$family,(int)$row['agent_id']];$add($family,'admitted');
         if ($row['workflow_key']!==null) $workflows[$row['workflow_key']]=[$family,(int)$row['agent_id'],(int)$row['alert_id']];
-        if ($row['session_id']!==null) $add($family,'session_started');
+        if ($row['session_id']!==null) {
+            $add($family,'session_started');
+            if ($row['bound_session_id']!==null) $sessions[(int)$row['bound_session_id']]=[$family,(int)$row['agent_id']];
+        }
         if (in_array($row['status'],['verified','seen'],true)) $add($family,$row['status']);
         if (in_array($row['status'],['deferred','needs_human'],true)) {
             $reason=westy_queue_reason($row['reason'])===westy_queue_reason('')?'other':$row['reason'];
@@ -92,10 +95,16 @@ function westy_outcome_funnel(PDO $pdo,int $tenantId,int $days=90):array
         JOIN jobs j ON j.id=ex.job_id AND j.agent_id=i.agent_id AND j.status='expired' AND j.exit_code IS NULL AND j.picked_at IS NOT NULL".$window,$args);
     foreach($unknown as $row)$add($items[$row['id']][0],'probe_unknown.'.(westy_adaptive_saved_stage($row)['name']??'unstaged'));
     $audit=$pdo->prepare("SELECT agent_id,action,detail FROM audit_log WHERE tenant_id=? AND created_at>=?
-        AND action IN ('westy_repair','westy_queue_tick_error')");
+        AND action IN ('westy_repair','westy_queue_tick_error','westy_install_deferred')");
     $audit->execute($args);
     foreach($audit as $row){
-        if ($row['action']==='westy_queue_tick_error') {
+        if ($row['action']==='westy_install_deferred') {
+            if (preg_match('/\Asession=([1-9][0-9]*) reason=outside_window\z/',$row['detail'],$m)
+                && isset($sessions[$m[1]]) && $sessions[$m[1]][1]===(int)$row['agent_id']) {
+                $add($sessions[$m[1]][0],'install_deferred.outside_window');
+                unset($sessions[$m[1]]);
+            }
+        } elseif ($row['action']==='westy_queue_tick_error') {
             if (!preg_match('/\Aitem=(\d+) class=(\S+)\z/D',$row['detail'],$m) || !isset($items[$m[1]]) || $items[$m[1]][1]!== (int)$row['agent_id']) continue;
             $class=in_array($m[2],['RuntimeException','PDOException','Error','TypeError','LogicException','WestyQueueRefused','DesktopRefused','JsonException'],true)?$m[2]:'other';
             $add($items[$m[1]][0],'tick_error.'.$class);

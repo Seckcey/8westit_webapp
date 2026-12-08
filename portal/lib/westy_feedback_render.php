@@ -9,6 +9,12 @@ function mp_feedback_render(array $query, ?array $data, ?string $error = null): 
 <section class="card" id="westy-feedback" aria-labelledby="westy-feedback-title">
   <h3 id="westy-feedback-title">Reply feedback</h3>
   <p class="muted small">Review the latest reaction to each saved response. Changed and cleared reactions keep their original history in Safeharbor.</p>
+  <nav class="filters" aria-label="Filter reply feedback by reaction">
+    <?php foreach ([''=>'All reactions','down'=>'Not helpful','up'=>'Helpful'] as $reaction=>$label):
+        $current = $query['filters']['reaction'] === $reaction; ?>
+      <a class="btn-sm <?= $current ? 'btn-primary' : 'btn-ghost' ?>" href="<?= e(mp_feedback_quick_link($query,$reaction)) ?>"<?= $current ? ' aria-current="true"' : '' ?>><?= e($label) ?></a>
+    <?php endforeach; ?>
+  </nav>
   <form method="get" action="westy.php#westy-feedback" class="inline-form">
     <label>Model <input name="fb_model" value="<?= $value('model') ?>" maxlength="64" placeholder="Any model"></label>
     <label>Model version <select name="fb_model_version">
@@ -45,7 +51,10 @@ function mp_feedback_render(array $query, ?array $data, ?string $error = null): 
   <?php elseif ($data===null): ?><p class="muted">Apply filters to load current feedback.</p>
   <?php elseif ($data!==null): ?>
   <p class="muted small">Page <?= (int)$query['page'] ?> · up to 50 replies per page · reaction dates in UTC.
-    <?php if ($data['items']): ?><a class="btn-sm" href="<?= e(mp_feedback_link($query,1,true)) ?>">Export up to 1,000 matches</a><?php endif; ?>
+    <?php if ($data['items']): ?>
+      <a class="btn-sm" href="<?= e(mp_feedback_link($query,1,true)) ?>"><?= e($query['filters']['reaction'] === 'down'
+          ? 'Export up to 1,000 not-helpful matches' : 'Export up to 1,000 matches') ?></a>
+    <?php endif; ?>
   </p>
   <p class="muted small">The CSV starts at the first match with these filters, uses one source read, and is limited to 1,000 rows or 4 MiB. It includes the actual exported count and whether more results were omitted. Narrow the filters when an export is truncated.</p>
   <?php if (!$data['items']): ?><p class="muted">No retained feedback matches these filters.</p>

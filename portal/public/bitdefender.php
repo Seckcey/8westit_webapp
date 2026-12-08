@@ -50,6 +50,7 @@ if (isset($query['agent_id'])) {
 $replacementPost = $method === 'POST' && in_array($_POST['action'] ?? '', MP_CPRP_ACTIONS, true);
 $installationPost = $method === 'POST' && (($_POST['action'] ?? '') === 'install_computer' || $replacementPost);
 $retryProvision = $method === 'POST' && in_array($_POST['action'] ?? '', ['retry_provision', 'setup_provision'], true);
+$setEdrChoice = $method === 'POST' && ($_POST['action'] ?? '') === 'set_edr_choice';
 // Validate role, owned client and CSRF before any provider read or mapping request.
 if ($method === 'POST') {
     session_start_secure();
@@ -57,7 +58,8 @@ if ($method === 'POST') {
         || $client === null || $query['tab'] !== 'computers') {
         http_response_code(403); exit('Unavailable');
     }
-    if ((!$installationPost && !$retryProvision && !mp_bd_customer_form_valid($_POST, $_SESSION))
+    if ((!$installationPost && !$retryProvision && !$setEdrChoice && !mp_bd_customer_form_valid($_POST, $_SESSION))
+        || ($setEdrChoice && !mp_bd_edr_form_valid($_POST, $_SESSION))
         || ($retryProvision && !mp_bd_auto_retry_form_valid($_POST, $_SESSION))
         || ($installationPost && ($installationAgent === null
             || !($replacementPost ? mp_cprp_form_valid($_POST, $_SESSION) : bd_customer_install_form_valid($_POST, $_SESSION))))) {
@@ -80,6 +82,9 @@ $slug = bd_deploy_tenant_slug(db(), $tenantId);
 $autoConfig = mp_bd_auto_config($rawConfig);
 $autoVisible = $client !== null && $autoConfig !== null && $slug !== null && mp_security_gateway_tenant_allowed($slug, $autoConfig);
 $autoRequests = [];
+$edrChoice = null;
+$clientSubscription = null;
+if ($setEdrChoice && !$autoVisible) { http_response_code(403); exit('Unavailable'); }
 if ($retryProvision) {
     $setup = ($_POST['action'] ?? '') === 'setup_provision';
     $outcome = null;
@@ -100,6 +105,7 @@ if ($retryProvision) {
 if ($autoVisible && $method === 'GET') {
     try {
         $autoRequests = mp_bd_auto_client_requests(db(), $clientId);
+        $edrChoice = mp_bd_edr_settings(db(), $clientId);
     } catch (PDOException) {
         $autoRequests = null;
     }
@@ -117,7 +123,7 @@ $provisionFlash=$_SESSION['bd_provision_notice'] ?? null;
 if (is_array($provisionFlash) && ($provisionFlash['tenant_id'] ?? null)===$tenantId && ($provisionFlash['client_id'] ?? null)===$clientId) {
     $provisionNotice=$provisionFlash['message'];unset($_SESSION['bd_provision_notice']);
 }
-if ($canProvision) {
+if ($canProvision && !$setEdrChoice) {
     $result = mp_bd_provision_operations($slug, $client['suite_customer_id'], $provisionConfig);
     $provisionOperations = $result['data']['operations'] ?? null;
 }
@@ -127,7 +133,7 @@ if ($installationPost) {
             : bd_deploy_handle_request(db(), $installationAgent, $user, $_POST, $rawConfig)];
     header('Location: ' . bd_customer_install_url($clientId, (int)$installationAgent['id']), true, 303); exit;
 }
-if ($method === 'POST') {
+if ($method === 'POST' && !$setEdrChoice) {
     if (!$customerCanMap) { http_response_code(403); exit('Client connections are not enabled.'); }
     $result = mp_bd_customer_connect($slug, $client, $user,
         ['company_ref' => $_POST['company_ref'], 'confirmation' => $_POST['confirmation']], $rawConfig);
@@ -157,6 +163,27 @@ $customerCatalogue = null;
 if ($customerVisible && ($clientId > 0 || in_array($query['tab'],['computers','products'],true))) {
     $result = mp_bd_customer_read($slug, $rawConfig);
     $customerCatalogue = $result['ok'] ? $result['data'] : null;
+}
+$mapping = $customerCatalogue['bindings'][$client['suite_customer_id'] ?? ''] ?? null;
+if ($autoVisible && $canProvision && $mapping !== null && ($method === 'GET' || $setEdrChoice)) {
+    $binding = ['tenant' => $slug, 'customer_id' => $mapping['customer_id'], 'company_ref' => $mapping['company_ref'],
+        'mapping_revision' => $mapping['mapping_revision']];
+    $clientSubscription = mp_bd_edr_bound_subscription($binding, $provisionConfig);
+}
+if ($setEdrChoice) {
+    // A failed catalogue cannot establish that the company is unbound. A failed G1 read still retains its catalogue binding.
+    $saved = $customerCatalogue === null && mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null)
+        ? ['code' => 'catalogue_unavailable']
+        : mp_bd_edr_choice_save(db(), $slug, $rawConfig, $clientId, $_POST['edr'], (int)$user['id'], $clientSubscription);
+    $_SESSION['bd_provision_notice'] = ['tenant_id' => $tenantId, 'client_id' => $clientId, 'message' => match ($saved['code']) {
+        'saved' => 'EDR choice saved.',
+        'saved_new_package' => 'EDR choice saved. A new Windows package is being made for this client.',
+        'setup_in_progress' => 'Setup is still running for this client. Try again when it finishes.',
+        'edr_needs_plan' => MP_BD_EDR_PLAN_BLOCKED,
+        'catalogue_unavailable' => 'The client connection could not be verified. Refresh and try again.',
+        default => 'The EDR choice could not be saved. Refresh and check your access.',
+    }];
+    header('Location: ' . mp_bd_workspace_url('computers', $clientId), true, 303); exit;
 }
 $autoOfferCompanySetup = $autoVisible && is_array($autoRequests) && is_array($customerCatalogue)
     && !isset($customerCatalogue['bindings'][(string)($client['suite_customer_id'] ?? '')]);
@@ -249,7 +276,8 @@ $model = compact('user', 'clientLead', 'query', 'clientId', 'client', 'clients',
     'visibleEndpoints', 'summary', 'connected', 'packages', 'deployEnabled', 'deployments',
     'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
     'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash',
-    'installationReplacement', 'canProvision','provisionNotice','provisionOperations','autoRequests','autoOfferCompanySetup','waitingRequests', 'unlinkedEndpoints');
+    'installationReplacement', 'canProvision','provisionNotice','provisionOperations','autoRequests','autoOfferCompanySetup',
+    'autoVisible', 'edrChoice', 'clientSubscription', 'waitingRequests', 'unlinkedEndpoints');
 // While an install review is open, its one-time review_token is in the page's forms
 // (lib/bitdefender_customer_install_view.php prints them exactly when it is set), so the page draws the
 // secret-page shell: a self-only policy (no Westy script beside the token), no search, nothing cached.

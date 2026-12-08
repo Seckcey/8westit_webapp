@@ -152,7 +152,18 @@ test('staff-created templates start off and enabled schedules expand once per te
   assert.match(MIGRATION, /is_enabled\s+TINYINT\(1\) NOT NULL DEFAULT 0/);
   assert.match(MIGRATION, /enabled_at\s+DATETIME NULL/);
   assert.match(MIGRATION, /UNIQUE KEY uq_prollout_schedule_slot \(schedule_id, scheduled_for\)/);
-  assert.match(SCHEDULE, /function patch_schedule_due_slot\(array \$schedule, int \$nowTs\): \?string/);
+  assert.match(SCHEDULE, /^function patch_schedule_due_slot\(array \$schedule, int \$nowTs, \?string \$zone = null\): \?string$/m);
+  const expand = SCHEDULE.slice(SCHEDULE.indexOf('function patch_schedule_expand(')).split('\n}')[0];
+  assert.match(expand, /\$slot = patch_schedule_due_slot\(\$schedule, \$nowTs, patch_schedule_zone\(\$pdo, \$schedule\)\);/);
+  const zone = SCHEDULE.slice(SCHEDULE.indexOf('function patch_schedule_zone(')).split('\n}')[0];
+  const lookups = [...zone.matchAll(/'(\w+)'\s*=>\s*tenant_query\(\$pdo,\s*'([^']+)',\s*\[\$tenant,\s*\$id\]\)/g)];
+  assert.deepStrictEqual(lookups.map(match => match[1]).sort(), ['client', 'device', 'group', 'site']);
+  assert.strictEqual(lookups.length, (zone.match(/\bSELECT\b/gi) || []).length, 'check every zone lookup');
+  assert.strictEqual(lookups.length, (zone.match(/\btenant_query\s*\(/g) || []).length, 'every lookup binds the tenant and scope ID');
+  assert.doesNotMatch(zone, /\$pdo->(?:query|prepare|exec)\s*\(/, 'zone lookups use the tenant query helper');
+  for (const [, scope, sql] of lookups) {
+    assert.match(sql, /\b(?:WHERE|AND)\s+(?:[ca]\.)?tenant_id\s*=\s*\?/i, scope + ' must bind the tenant in its own query');
+  }
   assert.match(CRON, /SELECT \* FROM patch_rollout_schedules[\s\S]*FOR UPDATE/);
   assert.match(CRON, /SELECT \* FROM patch_rollout_schedules[^']*FOR UPDATE[\s\S]*?patch_schedule_expand\(\$transactionPdo, \$schedule, \$nowTs\)/);
   assert.match(SCHEDULE, /INSERT INTO patch_rollouts[\s\S]*'running'/);

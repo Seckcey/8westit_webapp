@@ -266,4 +266,140 @@ foreach (['wuauserv','BITS'] as $name) foreach (['healthy','refusal','repeat_thr
     if ($closed) check(westy_case_qa_enqueue($p,$workflow(),'passed','verified')!==true,'seen close has no repair QA');
 }
 unset($GLOBALS['queue_handoff_receiver']);
-echo "Reviewed Windows service verdicts and handoffs passed.\n";
+// Drive the same SYSTEM transport as service checks. Only the producer of the original signal changes.
+$catalog=array_column(mp_builtin_script_catalog(),null,'key');
+$source=$catalog['diag_pending_reboot']; $key='diag_restart_signal_state';
+$p->prepare("INSERT INTO scripts(id,tenant_id,name,description,language,platform,body,risk_level,review_required,catalog_key,catalog_revision,catalog_imported_at)
+    VALUES(9001,1,?,?,?,?,?,?,0,?,?,UTC_TIMESTAMP())")->execute([$source['name'],$source['description'],$source['language'],$source['language'],
+        $source['body'],$source['risk_level'],$source['key'],mp_catalog_revision($source)]);
+$related=static function(int $id,int $agent,int $tenant)use($p):void {
+    $p->prepare("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at)
+        SELECT ?,ag.id,'custom_restart_overdue_days:Windows','custom_restart_overdue_days','Windows','warning','open',UTC_TIMESTAMP()
+        FROM agents ag WHERE ag.tenant_id=? AND ag.id=?")->execute([$id,$tenant,$agent]);
+};
+$signalCloses=[];
+$GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$signalCloses):?array{
+    $event=json_decode($body,true,32,JSON_THROW_ON_ERROR);
+    if ($event['action']!=='close_no_action') return null;
+    $signalCloses[]=$event;
+    return ['ok'=>true]+array_intersect_key($event,array_flip(['event_key','tenant_slug','customer_id','alert_key','workflow_key','action']))
+        +['receipt_id'=>$event['event_key'],'version'=>$event['expected_version']+1,'state'=>'closed_no_action','ticket_id'=>10,
+          'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=10'];
+};
+foreach (['deferred','watched','third','missing','fresh_restart','stale_restart','rename','changed','foreign','server','became_server','unstamped','custom'] as $scenario) {
+    $resetS1();
+    $signalCloses=[];
+    $p->prepare('UPDATE agents SET os_name=? WHERE tenant_id=1 AND id=3')->execute([$scenario==='server'?'Windows Server 2022':'Windows 11']);
+    $p->prepare("UPDATE alerts SET rule_key='script_signal',metric_key=?,instance='schedule#1',message='Reboot pending' WHERE agent_id=3 AND id=100")
+        ->execute([$scenario==='custom'?'script#1':'script#9001']);
+    $q=$startS1(); $sid=(int)queue_item($q)['session_id'];
+    $session=static fn()=>westy_diag_session_get($p,1,$sid);
+    $workflow=static fn()=>westy_workflow_for_session($p,$sid);
+    check((westy_autonomy_effective($p,$session(),'C2')['limits']['route']??null)==='propose','diagnose-only route still caps changes');
+    $GLOBALS['queue_provider_reply']=$ordinary();
+    if ($scenario==='unstamped') {
+        $probe=westy_diag_probe_add($p,$sid,1,'Restart signal','Read restart indicators',$catalog[$key]['body'],'read_only','auto');
+        $refusal=null;
+        try {
+            mp_job_insert($p,3,null,'powershell',$catalog[$key]['body'],['execution'=>['kind'=>'westy','subject_id'=>(int)$probe['id'],'session_id'=>$sid]]);
+        } catch (RuntimeException $e) { $refusal=$e->getMessage(); }
+        check($refusal==='The restart signal check requires its server-selected case probe.'
+            && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'the unstamped first probe cannot mint the catalog job');
+        continue;
+    }
+    if ($scenario==='server') tenant_query($p,'DELETE FROM endpoint_shell_presence WHERE tenant_id=? AND agent_id=?',[1,3]);
+    westy_queue_tick($p);
+    $probes=westy_diag_probes_for($p,$sid);
+    if ($scenario==='server') {
+        check(westy_case_check_rule($p,$workflow())===null && !$probes && $session()['status']==='error',
+            'the inventoried server goes to a person without a device check');
+        westy_workflow_reconcile($p,$session());
+        check($workflow()['remote_state']==='needs_human' && !$signalCloses && !(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn(),
+            'no restart check or repair on the server');
+        continue;
+    }
+    check(count($probes)===1,'only one first probe for '.$scenario);
+    $probe=$probes[0];
+    if ($scenario==='custom') {
+        check($probe['script']===westy_adaptive_assessment_script() && westy_case_check_rule($p,$workflow())===null,
+            'same message from an unrelated source follows the ordinary diagnostic path');
+        continue;
+    }
+    check($probe['script']===$catalog[$key]['body'] && westy_case_check_record($p,$workflow(),'script_signal')['owned'],'exact stamped first check');
+    if ($scenario==='became_server') {
+        $p->exec("UPDATE agents SET os_name='Windows Server 2022' WHERE tenant_id=1 AND id=3");
+        $poll=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
+        $receipt=tenant_query($p,'SELECT delivered_at FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=?',
+            [1,3,$probe['job_id']])->fetch(PDO::FETCH_ASSOC);
+        check($poll['state']==='idle' && !isset($poll['terminal']) && $receipt && $receipt['delivered_at']===null,
+            'updated server inventory prevents delivery of an already reserved first check');
+        continue;
+    }
+    $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
+    $owner=$identity($claim);
+    $system(3,'terminal_start',$owner+['approved'=>false]);
+    $facts=['workstation'=>true,'cbs_pending'=>$scenario!=='rename','wu_pending'=>false,'file_renames'=>$scenario==='rename',
+        'rename_pending'=>false,'uptime_days'=>7];
+    $system(3,'terminal_progress',$owner+['progress'=>$owner+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>0,
+        'stdout'=>'MP-CHECK-V1 '.json_encode($facts,JSON_THROW_ON_ERROR),'stderr'=>'','duration_ms'=>10,'truncated'=>false]]);
+    if (in_array($scenario,['deferred','changed'],true)) $related(401,3,1);
+    if ($scenario==='foreign') $related(401,2,2);
+    if (in_array($scenario,['watched','third','fresh_restart','stale_restart'],true)) {
+        $p->prepare("INSERT INTO alert_state(agent_id,rule_key,breach_level,last_eval_at)
+            VALUES(3,'custom_restart_overdue_days:Windows','none',DATE_SUB(UTC_TIMESTAMP(),INTERVAL ? MINUTE))")
+            ->execute([match ($scenario) {'fresh_restart'=>179,'stale_restart'=>181,default=>60}]);
+    }
+    if ($scenario==='third') {
+        for ($n=1;$n<=2;++$n) {
+            $p->prepare("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at)
+                VALUES(?,3,'script_signal','script#9001','schedule#1','critical','open',UTC_TIMESTAMP())")->execute([410+$n]);
+            $old=westy_diag_session_create($p,1,1,3,'Historical restart signal check','auto');
+            $prior=westy_workflow_attach($p,$old,westy_workflow_alert($p,410+$n));
+            $p->prepare("UPDATE westy_alert_workflows SET remote_state='closed_no_action',pending_payload=NULL,remote_version=2 WHERE tenant_id=1 AND id=?")->execute([$prior['id']]);
+            check(westy_diag_session_close($p,1,$old,'done','Prior verified restart check.','closed:seen_no_action'),'prior seen session');
+            check(westy_case_log_step($p,$prior['id'],'close:seen_no_action','finding','Prior verified restart check.',
+                ['system'=>true,'evidence_sha256'=>hash('sha256','previous signal '.$n)])!==null,'prior finding');
+        }
+    }
+    if ($scenario==='changed') {
+        $w=$workflow(); $record=westy_case_check_record($p,$w,'script_signal');
+        $p->exec("UPDATE alerts SET status='resolved',resolved_at=UTC_TIMESTAMP() WHERE agent_id=3 AND id=401");
+        $related(402,3,1);
+        check(!westy_case_close_no_action($p,$session(),$w,'deferred',$record['evidence'])
+            && $workflow()['pending_payload']===null,'replacing the open restart alert invalidates the previous close evidence');
+        $p->beginTransaction();
+        try {
+            $p->exec('UPDATE agents SET tenant_id=2,client_id=NULL WHERE id=3');
+            check(westy_case_verdict_context($p,$w,'script_signal')===[] && westy_case_check_record($p,$w,'script_signal')===null,
+                'original tenant loses its signal and related restart alerts on a moved device');
+        } finally { $p->rollBack(); }
+        continue;
+    }
+    $reason=match($scenario){'third'=>'seen_repeated','fresh_restart'=>'watched','missing','foreign','stale_restart'=>'restart_check_missing','rename'=>'other_restart_reason',default=>$scenario};
+    $closed=in_array($reason,['deferred','watched'],true);
+    westy_queue_tick($p);
+    $w=$workflow(); $payload=json_decode($w['pending_payload'],true,32,JSON_THROW_ON_ERROR);
+    check($payload['summary']===westy_case_verdict_sentence($reason,'restart_signal') &&
+        $payload['action']===($closed?'close_no_action':'escalate'),'one fixed disposition for '.$scenario);
+    if ($closed) {
+        check(queue_item($q)['status']==='seen' && (int)$payload['job_id']===(int)$probe['job_id']
+            && $payload['verification_method']==='agent_read_only_check','seen ticket and the read-only proof');
+        westy_workflow_reconcile($p,$session());
+        westy_workflow_seen_outbox($p);
+        check($workflow()['remote_state']==='closed_no_action' && $workflow()['pending_payload']===null && count($signalCloses)===1
+            && $signalCloses[0]['evidence_sha256']===$payload['evidence_sha256'] && queue_item($q)['status']==='seen',
+            'one accepted seen close carries the proof from the read-only job');
+    } else {
+        $entries=array_column(westy_case_log_rows($p,$w['id']),null,'step_key');
+        $handoff=$entries['event:'.$payload['event_key']]??null;
+        check(($handoff['cause_code']??null)==='escalation:'.$reason && westy_case_log_wire_cause($handoff)==='unknown',
+            'the local handoff records the exact cause and keeps it private for '.$scenario);
+        westy_queue_tick($p); westy_queue_tick($p);
+        check(queue_item($q)['status']==='needs_human','ordinary handoff for '.$scenario);
+    }
+    check((int)$p->query("SELECT COUNT(*) FROM alerts WHERE agent_id=3 AND id=100 AND status='open'")->fetchColumn()===1
+        && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1 && westy_repair_current_attempt($p,$w)===null,
+        'signal stays open and only the diagnostic job exists');
+}
+unset($GLOBALS['queue_handoff_receiver']);
+echo "Reviewed service and restart signal verdicts and handoffs passed.\n";

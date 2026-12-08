@@ -38,7 +38,7 @@ function mp_glossary(): array
         'retired' => [
             'endpoint'            => ['computer', ['Endpoint protection', 'Endpoint Protection'], false],
             'machine'             => ['computer', [], false],
-            'customer'            => ['client', ['Customer portal data is unavailable right now', 'Load customer portal data'], false],
+            'customer'            => ['client', ['Customer portal data is unavailable right now', 'Load customer portal data', 'Customer location', 'Customer-wide', 'Choose the UniFi site for this customer to start monitoring'], false],
             'tenant'              => ['your team, or another MSP', [], false],
             'patch'               => ['update', [], false],
             'Remote In'           => ['Connect', [], false],

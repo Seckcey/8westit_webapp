@@ -170,6 +170,7 @@ layout_header('Westy',$user);
   <a class="btn-sm btn-ghost" href="#westy-tasks">Tasks &amp; history</a>
   <a class="btn-sm btn-ghost" href="#westy-runbooks">Lessons and runbooks</a>
   <a class="btn-sm btn-ghost" href="westy.php?fb_sort=date_desc#westy-feedback">Reply feedback</a>
+  <a class="btn-sm btn-ghost" href="westy.php?fb_reaction=down&amp;fb_sort=date_desc#westy-feedback">Not helpful replies</a>
   <?php if ($showHelpHealth): ?><a class="btn-sm btn-ghost" href="<?= e(mp_help_health_link($healthDays,$healthPage)) ?>">Help health</a><?php endif; ?>
 </nav>
 <section class="card" id="westy-queries" aria-labelledby="westy-queries-title">

@@ -99,6 +99,14 @@ function endpoint_terminal_alert_probe(PDO $pdo,array $session,array $probe):?ar
         ||$saved['review']['decision']==='refuse')throw new DesktopRefused('tool_restriction');
     return $saved;
 }
+function endpoint_terminal_alert_install_window(PDO $pdo,array $session,array $probe,?array $saved): void
+{
+    if (($saved['stage']['name']??null)!=='install_updates' || $probe['decision']!=='auto') return;
+    require_once __DIR__.'/westy_adaptive.php';
+    if (westy_autonomy_unattended($pdo,(int)$session['id']) && !westy_adaptive_install_window($pdo,(int)$session['agent_id'],time()))
+        throw new DesktopRefused('outside_window');
+}
+
 function endpoint_terminal_alert_automatic(PDO $pdo,int $sid,int $probeId,string $script):bool
 {
     try{
@@ -143,6 +151,7 @@ function endpoint_terminal_alert_reserve_scoped(PDO $pdo,int $agent,int $job,str
     if(!endpoint_terminal_installed($pdo)||!endpoint_terminal_alert_presence($pdo,$agent))throw new DesktopRefused('terminal_offline');
     $saved=endpoint_terminal_alert_probe($pdo,$staff,$probe);
     if(($saved['stage']['name']??null)==='install_updates'){
+        endpoint_terminal_alert_install_window($pdo,$staff,$probe,$saved);
         require_once __DIR__.'/westy_adaptive.php';
         if(westy_adaptive_active_update($pdo,$agent,$job)!==null)throw new WestyAdaptiveUpdateBusy('A Windows update is already queued or running.');
     }

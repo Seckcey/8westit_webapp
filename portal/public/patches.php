@@ -345,7 +345,7 @@ layout_header('Updates', $user);
       <h5 class="upd-step-title" id="ro-step-2"><span class="upd-step-n" aria-hidden="true">2</span> When</h5>
       <div class="rule-editor-row">
         <label>Run<select id="ro-recurrence"><option value="once">One time</option><option value="monthly">Every month</option><option value="weekly">Every week</option><option value="daily">Every day</option></select></label>
-        <label id="ro-at-wrap" hidden>At (UTC)<input type="time" id="ro-at" value="03:00"><span class="upd-local-hint" id="ro-at-local"></span></label>
+        <label id="ro-at-wrap" hidden>Time in the client's update time zone<input type="time" id="ro-at" value="03:00"><span class="upd-local-hint" id="ro-at-local">Use UTC for clients without a time zone and for all-computer plans.</span></label>
         <label id="ro-dow-wrap" hidden>Day<select id="ro-dow"><option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option></select></label>
         <label id="ro-dom-wrap" hidden>Day of month<input type="number" id="ro-dom" value="1" min="1" max="28"></label>
         <label>Restart during<select id="ro-window"><option value="">Any maintenance window for the computer</option></select></label>
@@ -501,8 +501,7 @@ layout_header('Updates', $user);
   const REBOOT = { if_required: 'Restart only if needed', never: 'Never restart', force: 'Restart in a maintenance window' };
   const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const CLS = { SecurityUpdates: 'Security', CriticalUpdates: 'Critical', UpdateRollups: 'Rollups', Updates: 'Updates', Drivers: 'Drivers', FeaturePacks: 'Feature' };
-  // Stored times are UTC. These only change what is shown: the viewer's own clock beside the stored one.
-  const localTime = (hhmm) => { const m = /^(\d{1,2}):(\d{2})/.exec(hhmm || ''); if (!m) return ''; const d = new Date(); d.setUTCHours(parseInt(m[1], 10), parseInt(m[2], 10), 0, 0); return d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
+  // Run history and verified occurrences arrive as UTC timestamps.
   const localStamp = (utc) => { if (!utc) return 'Never'; const d = new Date(String(utc).replace(' ', 'T') + 'Z'); return isNaN(d.getTime()) ? String(utc) : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); };
   const onOff = (on) => el('span', on ? 'tag tag-done' : 'tag', on ? 'On' : 'Off');
 
@@ -720,12 +719,18 @@ layout_header('Updates', $user);
       const name = tr.appendChild(el('td', null, s.name + ' '));
       if (s.is_default) name.appendChild(el('span', 'tag', 'Standard'));
       tr.appendChild(el('td', 'muted', s.scope_label));
-      const cadence = s.recurrence === 'daily' ? `Every day at ${s.at_time} UTC`
-        : s.recurrence === 'weekly' ? `Every week on ${DOW[s.dow] || 'an unknown day'} at ${s.at_time} UTC`
-        : `Every month on day ${s.dom} at ${s.at_time} UTC`;
-      const when = el('td', 'muted', cadence);
-      const mine = localTime(s.at_time);
-      if (mine) when.appendChild(el('div', 'muted small', mine + ' your time'));
+      const zone = s.time_zone || 'UTC';
+      const cadence = s.recurrence === 'daily' ? 'Every day'
+        : s.recurrence === 'weekly' ? `Every week on ${DOW[s.dow] || 'an unknown day'}` : `Every month on day ${s.dom}`;
+      const when = el('td', 'muted', `${cadence} at ${s.at_time} ${zone}`);
+      if (s.next_run_at && s.next_run_local) {
+        const label = s.is_enabled ? 'Next run' : 'If enabled';
+        const utc = zone === 'UTC' ? '' : ` (${s.next_run_at} UTC)`;
+        when.appendChild(el('div', 'muted small', `${label}: ${s.next_run_local}${utc}`));
+        when.appendChild(el('div', 'muted small', localStamp(s.next_run_at) + ' your time'));
+      } else {
+        when.appendChild(el('div', 'muted small', s.next_run_status || 'Next run unavailable'));
+      }
       tr.appendChild(when);
       tr.appendChild(el('td', 'muted small', localStamp(s.last_run_at)));
       const on = el('td'); on.appendChild(onOff(!!s.is_enabled)); tr.appendChild(on);
@@ -815,11 +820,6 @@ layout_header('Updates', $user);
     const warn = $('ro-window-warn'); if (!warn) return;
     warn.hidden = !loadedOnce || !Array.isArray(data.enabled_window_scopes) || planHasWindow();
   }
-  function updateRoAtHint() {
-    const hint = $('ro-at-local'); if (!hint) return;
-    const mine = localTime($('ro-at').value);
-    hint.textContent = mine ? 'That is ' + mine + ' your time.' : '';
-  }
   function updateRoRecurrence() {
     const rec = $('ro-recurrence').value;
     $('ro-server-wrap').hidden = rec !== 'once';
@@ -830,7 +830,6 @@ layout_header('Updates', $user);
     $('ro-at-wrap').hidden = rec === 'once';
     $('ro-dow-wrap').hidden = rec !== 'weekly';
     $('ro-dom-wrap').hidden = rec !== 'monthly';
-    updateRoAtHint();
   }
   function fillTarget(typeSel, wrapId, idSel) {
     const type = $(typeSel).value, wrap = $(wrapId), sel = $(idSel);
@@ -958,7 +957,6 @@ layout_header('Updates', $user);
       const on = stageBoxes.filter(x => x.checked).map(x => x.value).join(',');
       presets.forEach(r => { r.checked = PRESETS[r.value] === on; });
     }));
-    $('ro-at').addEventListener('input', updateRoAtHint);
     $('ro-editor').addEventListener('submit', async (e) => {
       e.preventDefault();
       const rings = Array.from(document.querySelectorAll('.ro-ring')).filter(c => c.checked).map(c => c.value);

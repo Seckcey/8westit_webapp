@@ -51,6 +51,8 @@ try{
     s3page_check(str_contains($admin,'AI provider and model'),'T23 administrator positive control for the provider section');
     $tech=$render('tech');
     s3page_check(!str_contains($tech,'AI provider and model'),'T23 technician is not shown the provider section');
+    s3page_check(str_contains($admin,'href="https://id.8westit.com/ai-settings.php"') && !str_contains($tech,'ai-settings.php'),
+        'Only the administrator sees the link to the workspace AI settings in 8 West ID');
     s3page_check(str_contains($admin,'href="help.php#mp-westy-settings"') && !str_contains($tech,'href="help.php#mp-westy-settings"'),
         'The Westy settings guide appears for administrators and stays hidden for technicians');
     s3page_check(str_contains($tech,'value="ai_staff_stop"')&&!str_contains($tech,'value="ai_staff_resume"')&&!str_contains($tech,'value="ai_staff_caps"'),'T23 technician sees Stop without administrator controls');

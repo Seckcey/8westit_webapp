@@ -3,7 +3,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli' || getenv('CI') !== 'true' || getenv('MILEPOST_TEST_DB_ALLOW_DROP') !== 'YES'
     || !in_array(getenv('MILEPOST_TEST_DB_HOST'), ['127.0.0.1','localhost'], true)) exit(2);
-$scenarios=['absent','server','rejected','memory_fix','verified','adaptive'];
+$scenarios=['absent','server','rejected','memory_fix','verified','verified_v3','adaptive'];
 if ($argc===1) {
     foreach ($scenarios as $scenario) {
         $child=proc_open([PHP_BINARY,__FILE__,$scenario],[STDIN,STDOUT,STDERR],$pipes);
@@ -70,6 +70,10 @@ if ($scenario==='absent') {
 }
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-29_self_heal_device_wide_trigger.sql'));
 check(self_healing_v2_device_wide_ready($p),'both existing checks are enforced');
+if ($scenario==='verified_v3') {
+    mp_test_execute_sql_file($p,mp_test_migration('2026-12-07_self_heal_baseline_trigger.sql'));
+    check(self_healing_v2_device_wide_ready($p,3),'verify the original CPU helper through setup, delivery and recovery on v3');
+}
 if ($scenario==='server') {
     $p->exec("UPDATE agents SET os_name='Windows Server 2022' WHERE tenant_id=1 AND id=1");
     check(!$tick() && !$tick() && !$jobs() && $ledger()===[]

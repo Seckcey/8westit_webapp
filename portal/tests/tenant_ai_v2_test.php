@@ -47,6 +47,8 @@ function v2_answers():array
         'v1'=>['version'=>1,'provider'=>'openai','model'=>'gpt-6-luna','effort'=>'low','catalog'=>WESTY_TENANT_AI_CATALOG],
         'xai'=>['version'=>2,'provider'=>'xai','auth'=>'api_key','model'=>'grok-4-7','effort'=>'high',
             'model_info'=>v2_info(['label'=>'Grok 4.7']),'key'=>'xai-'.str_repeat('synthetic',4)],
+        'no_structured'=>['version'=>2,'provider'=>'xai','auth'=>'api_key','model'=>'grok-text-only','effort'=>'low',
+            'model_info'=>v2_info(['capabilities'=>['text','tools']]),'key'=>'xai-'.str_repeat('synthetic',4)],
         'google'=>['version'=>2,'provider'=>'google','auth'=>'api_key','model'=>'gemini-3-pro','effort'=>'low',
             'model_info'=>v2_info(['label'=>'Gemini 3 Pro','max_output_tokens'=>4000]),'key'=>'AIza'.str_repeat('Synthetic',4)],
         'unpriced'=>['version'=>2,'provider'=>'openai','auth'=>'api_key','model'=>'gpt-9-unlisted','effort'=>'low',
@@ -85,7 +87,8 @@ function v2_use(string $answer,?array $runner=null):void
     // `role_fail` maps a role to how many of its next requests fail, and `bump_at` is the request (counted
     // from 1) from which every answer carries the next revision. `requests` lists every request as [action, role].
     $GLOBALS['v2']=['answer'=>$answer,'revision'=>($GLOBALS['v2']['revision']??10)+1,'lab'=>[],'runner'=>[],'usage'=>true,'resolve'=>null,'roles'=>[],
-        'pinned'=>null,'role_down'=>null,'role_fail'=>[],'bump_at'=>null,'role_revision'=>null,'requests'=>[],'data'=>['decision'=>'ordinary']];
+        'pinned'=>null,'role_down'=>null,'role_fail'=>[],'bump_at'=>null,'role_revision'=>null,'requests'=>[],'data'=>['decision'=>'ordinary'],
+        'id_down'=>false,'lab_status'=>200];
     $GLOBALS['CONFIG']['tenant_ai']=['enabled'=>true,'service_secret'=>str_repeat('a',64)]+($runner===null?[]:['runner'=>$runner]);
     $GLOBALS['CONFIG']['ai']=['enabled'=>true,'max_tokens'=>8000,'rate_limit'=>20];
 }
@@ -100,13 +103,14 @@ function v2_id_http(array $headers,string $body):array
     if($request['version']!==1)throw new LogicException('The request format must not change');
     $role=$request['role']??null;$override=$role!==null&&isset($f['roles'][$role]);
     $f['requests'][]=[$request['action'],$role];
+    if($role===null && $f['id_down'])return ['status'=>503,'body'=>'','signature'=>''];
     if($f['bump_at']!==null&&count($f['requests'])===$f['bump_at'])++$f['revision'];
     if($role!==null&&$role===$f['role_down'])return ['status'=>503,'body'=>'','signature'=>''];
     if($role!==null&&($f['role_fail'][$role]??0)>0){--$f['role_fail'][$role];return ['status'=>503,'body'=>'','signature'=>''];}
     $name=$override?$f['roles'][$role]:($request['action']==='resolve'&&$f['resolve']!==null?$f['resolve']:$f['answer']);
     if($role===null&&$request['action']==='status'&&$request['expected_revision']!==null&&$f['pinned']!==null)$name=$f['pinned'];
     $answer=v2_answers()[$name];$key=$answer['key']??null;$runner=$answer['runner']??null;unset($answer['key'],$answer['runner']);
-    $reply=['version'=>$answer['version'],'app'=>'milepost','tenant_id'=>41,'tenant_slug'=>'synthetic','local_tenant_key'=>$request['local_tenant_key'],
+    $reply=['version'=>$answer['version'],'app'=>'milepost','tenant_id'=>41,'tenant_slug'=>'synthetic','local_tenant_key'=>$f['reply_local_tenant_key']??$request['local_tenant_key'],
         'status'=>'active','revision'=>$f['revision'],'credential_version'=>1,'role_overrides'=>array_keys($f['roles'])]+$answer;
     if($role!==null)$reply+=['role'=>$role,'role_source'=>$override?'override':'base','base_provider'=>v2_answers()[$f['answer']]['provider']];
     if($role!==null&&$f['role_revision']!==null)$reply['revision']=$f['role_revision'];
@@ -122,6 +126,7 @@ function v2_lab_http(array $selection,array $body,bool $countOnly=false):array
     $f=&$GLOBALS['v2'];
     [$url,$headers]=westy_tenant_ai_endpoint(westy_tenant_ai_route($selection),$selection['api_key']??null);
     $f['lab'][]=['provider'=>$selection['provider'],'url'=>$url,'auth_header'=>explode(':',$headers[1])[0],'body'=>$body,'role'=>$selection['role']??null];
+    if($f['lab_status']!==200)return ['status'=>$f['lab_status'],'body'=>'{}'];
     $text=json_encode($f['data'],JSON_THROW_ON_ERROR);
     if($selection['provider']==='google'){
         $reply=['modelVersion'=>$selection['model'],'candidates'=>[['finishReason'=>'STOP','content'=>['role'=>'model','parts'=>[['text'=>$text]]]]],
@@ -200,7 +205,7 @@ tenant_scope(1,static function()use($p,$schema):void{
         'models'=>[['id'=>'grok-4-7','label'=>'Grok 4.7','efforts'=>['high']]]]],'the picker names the third lab and the model label from 8 West ID');
     $public=ai_tenant_readiness(1);
     v2_check($public['ready']===true && $public['auth']==='api_key' && $public['model_label']==='Grok 4.7'
-        && !isset($public['api_key']) && !isset($public['model_info']) && ai_provider_ready('xai'),'readiness exposes the auth mode and label only');
+        && !isset($public['api_key']) && !isset($public['model_info']) && ai_provider_ready('xai') && ai_enabled(),'readiness exposes the auth mode and label only');
     $r=$ask();
     v2_check($r['ok'] && $r['data']===['decision'=>'ordinary'] && $r['provider']==='xai' && $r['auth']==='api_key' && $r['cost_micro_usd']===260,
         'the xAI call succeeds and is priced from the rates in the signed answer');
@@ -563,7 +568,7 @@ tenant_scope(1,static function()use($p,$schema):void{
     v2_check($is($on('v1_sol'),'approved','tenant_ai_activation'),'between two version 1 answers the approval carries as it always did');
     foreach(['sol_key','luna_key'] as $answer)
         v2_check($is($on($answer),'approved','tenant_ai_activation'),'the approval carries to a reviewed model on a version 2 API key ('.$answer.')');
-    foreach(['unpriced','google','xai'] as $answer){
+    foreach(['unpriced','google','xai','xai_other'] as $answer){
         $s=$on($answer);$context=$review($answer);
         v2_check($is($s,'stale','approval_history') && ($context['model_review_required']??null)===true && $context['review_holds']===['model']
             && str_contains($context['explanation'],'an approval of any other configuration does not carry over to it'),
@@ -842,5 +847,93 @@ tenant_scope(1,static function()use($p,$schema):void{
         $r=ai_assistant_record_decision('approved','',5,$fp);
         v2_check($r['ok']===true && !in_array('reviewer',array_column($f['requests'],1),true),'with no role override an approval reads no role, as before');
     }finally{$GLOBALS['fixturePdo']=$p;}
+
+    // MP-PRE-008: the host asks for structured output on every call.
+    v2_use('no_structured',V2_RUNNER);
+    $textOnly=ai_resolve_selection([]);
+    v2_check(array_column(ai_provider_catalog()['xai']['models'],'id')===['grok-text-only']
+        && !ai_provider_ready('xai') && !ai_enabled() && ai_tenant_readiness(1)['ready']===false,
+        'the signed model is visible but cannot be offered for a structured reply');
+    $r=$ask($textOnly);
+    v2_check($r['ok']===false && ($r['reason']??null)==='model_unsupported' && ($r['rejected_before_inference']??null)===true
+        && str_contains($r['error'],'needs setup') && $f['lab']===[] && $f['runner']===[],
+        'a model without structured output is refused before sending anything');
+    $before=$rows();
+    $r=$staff($textOnly);$row=$last();
+    v2_check($r['ok']===false && ($r['reason']??null)==='model_unsupported' && $rows()===$before+1
+        && $row['model']===$textOnly['model'] && (int)$row['reserve_micro_usd']>0 && $row['cost_micro_usd']!==null
+        && (int)$row['cost_micro_usd']===0 && $row['settled_at']!==null && $row['usage_json']===null
+        && $f['lab']===[] && $f['runner']===[],'the AI staff hold is released at zero without inference');
+
+    v2_use('v1',V2_RUNNER);
+    $f['roles']=['reviewer'=>'no_structured'];
+    $reviewer=ai_resolve_selection([],'reviewer');
+    $r=$ask($reviewer);
+    v2_check(ai_provider_ready('openai') && $reviewer['_tenant_ai_role_source']==='override' && $reviewer['model']==='grok-text-only'
+        && $r['ok']===false && ($r['reason']??null)==='model_unsupported' && ($r['rejected_before_inference']??null)===true
+        && $f['lab']===[] && $f['runner']===[],'a reviewer without structured output is refused before dispatch even when the base model is ready');
+
+    v2_use('xai',V2_RUNNER);
+    $selection=ai_resolve_selection([]);
+    v2_check(!ai_tenant_answers(['status'=>'active']) && !ai_tenant_answers(['status'=>'disabled']+ai_tenant_context()),
+        'an invalid route or an inactive selection cannot answer');
+    $decide(ai_assistant_approval_state()['fingerprint']);
+    $approval=ai_assistant_approval_state();$count=$decisions();
+    v2_check($approval['state']==='approved','the signed selection has a recorded approval before the provider failure');
+    $f['lab_status']=404;
+    $r=$ask($selection);
+    v2_check($r['ok']===false && ($r['rejected_before_inference']??null)===true
+        && str_contains($r['error'],'no longer available from the provider') && str_contains($r['error'],'administrator')
+        && str_contains($r['error'],'8 West ID AI settings'),'a retired model points the administrator to the ID model settings');
+    v2_check(count($f['lab'])===1 && $f['lab'][0]['url']==='https://api.x.ai/v1/responses'
+        && $f['lab'][0]['body']['model']===$selection['model'] && $f['runner']===[],
+        'the provider receives just one request for the signed model, even when it is retired');
+    v2_check(ai_resolve_selection([])===$selection && ai_assistant_approval_state()===$approval && $decisions()===$count,
+        'retirement preserves the selection, approval and decision history');
+
+    $f['lab_status']=200;$f['lab']=[];$f['id_down']=true;
+    v2_check(ai_provider_catalog()===[] && !ai_enabled(),'an unreadable ID answer leaves the picker empty and AI unavailable');
+    $r=$ask($selection);
+    v2_check($r['ok']===false && ($r['rejected_before_inference']??null)===true && $f['lab']===[] && $f['runner']===[],
+        'a previously selected model cannot be dispatched while ID is down');
+    $f['id_down']=false;
+    v2_check(ai_resolve_selection([])===$selection && ai_assistant_approval_state()===$approval && $decisions()===$count,
+        'ID recovery restores the same selection and approval without creating a decision');
+    $r=$ask($selection);
+    v2_check($r['ok']===true && count($f['lab'])===1 && $f['lab'][0]['url']==='https://api.x.ai/v1/responses'
+        && $f['lab'][0]['body']['model']===$selection['model'] && $f['runner']===[],'after recovery only the signed model answers');
+
+    // MP-PRE-009: ID owns the selection. The reviewed-model approval loop above also checks the gate after a switch to xai_other.
+    // ai_staff_settings_test.php renders the administrator and technician views of the ID settings link.
+    v2_use('xai',V2_RUNNER);
+    $signed=ai_resolve_selection([]);
+    $fromBrowser=ai_resolve_selection(['provider'=>'anthropic','model'=>'claude-opus-5-5','effort'=>'high']);
+    v2_check($fromBrowser===$signed && ai_resolve_selection(['effort'=>'low'])===$signed
+        && $signed['provider']==='xai' && $signed['model']==='grok-4-7' && $signed['effort']==='high',
+        'a constructed browser request still resolves to the signed xAI selection');
+    $r=$ask($fromBrowser);
+    v2_check($r['ok']===true && count($f['lab'])===1 && $f['lab'][0]['url']==='https://api.x.ai/v1/responses'
+        && $f['lab'][0]['body']['model']==='grok-4-7' && $f['runner']===[],'only the signed model receives the browser request');
+
+    v2_use('google',V2_RUNNER);
+    $r=$ask($signed);
+    v2_check(ai_tenant_context(1,$signed['_tenant_ai_revision'],'resolve')['status']==='revision_changed'
+        && $r['ok']===false && str_contains($r['error'],'changed') && ($r['rejected_before_inference']??null)===true
+        && $f['lab']===[] && $f['runner']===[],'an administrator changing the model invalidates a pending selection before inference');
+    $fresh=ai_resolve_selection([]);
+    $r=$ask($fresh);
+    v2_check($fresh['provider']==='google' && $fresh['model']==='gemini-3-pro' && $fresh['_tenant_ai_revision']>$signed['_tenant_ai_revision']
+        && $r['ok']===true && count($f['lab'])===1 && $f['lab'][0]['url']==='https://generativelanguage.googleapis.com/v1beta/models/gemini-3-pro:generateContent'
+        && $f['runner']===[],'a fresh request uses the newly signed Gemini model and its Google endpoint');
+
+    v2_use('xai',V2_RUNNER);
+    $signed=ai_resolve_selection([]);
+    $r=ai_provider_complete('s','u',$schema,null,2);
+    v2_check(ai_tenant_context(2)['status']==='unavailable' && $r['ok']===false && ($r['rejected_before_inference']??null)===true
+        && $f['lab']===[] && $f['runner']===[],'an explicit tenant outside the current scope cannot dispatch');
+    $f['reply_local_tenant_key']='2';
+    $r=$ask($signed);
+    v2_check(ai_tenant_context(1)['status']==='unavailable' && $r['ok']===false && ($r['rejected_before_inference']??null)===true
+        && $f['lab']===[] && $f['runner']===[],'a correctly signed ID response for a different local tenant cannot dispatch');
 });
 echo $checks." tenant AI version 2 host checks passed.\n";

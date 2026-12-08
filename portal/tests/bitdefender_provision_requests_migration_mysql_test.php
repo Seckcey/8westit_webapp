@@ -16,7 +16,7 @@ function mp_audit_write(PDO $pdo, ?int $tenantId, ?int $userId, ?int $agentId, s
 PHP
 );
 foreach (['tenancy.php', 'managed_customer.php', 'security_gateway.php', 'bitdefender_customers.php',
-    'bitdefender_customer_deployment.php', 'bitdefender_provisioning.php', 'bitdefender_auto_provision.php'] as $file) {
+    'bitdefender_customer_deployment.php', 'bitdefender_provisioning.php', 'bitdefender_auto_provision.php', 'bitdefender_edr_choice.php'] as $file) {
     if (!copy(__DIR__ . '/../lib/' . $file, $fixture . '/' . $file)) throw new RuntimeException('fixture copy');
 }
 require_once $fixture . '/managed_customer.php';
@@ -42,6 +42,7 @@ try {
     $migration = mp_test_migration('2026-12-07_bitdefender_provision_requests.sql');
     mp_test_execute_sql_file($pdo, $migration);
     mp_test_execute_sql_file($pdo, $migration);
+    mp_test_execute_sql_file($pdo, mp_test_migration('2026-12-08_bitdefender_client_protection.sql'));
     $keys = $pdo->query("SELECT CONSTRAINT_NAME, REFERENCED_TABLE_NAME FROM information_schema.KEY_COLUMN_USAGE
         WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='bitdefender_provision_requests' AND REFERENCED_TABLE_NAME IS NOT NULL")->fetchAll(PDO::FETCH_KEY_PAIR);
     foreach (['tenant_id' => 'tenants', 'client_id' => 'clients', 'requested_by' => 'users'] as $col => $parent) {
@@ -95,6 +96,7 @@ try {
         if (!preg_match('~^/v1/tenants/tenant-a/customers/([^/]+)/(.*)$~D', $path, $m)) throw new RuntimeException('unexpected route');
         [, $customer, $route] = $m;
         $id = (int)substr($customer, -12);
+        if ($method === 'GET' && $route === 'subscription') return ['status' => 404, 'error' => '', 'body' => ''];
         if ($method === 'GET' && $route === 'provisions') {
             if ($afterRead !== null) { $hook = $afterRead; $afterRead = null; $hook(); }
             return $ok(['operations' => array_values($ops[$id] ?? [])]);

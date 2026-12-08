@@ -1,4 +1,5 @@
 # Exercise the parameterless catalog bodies using only synthetic computer data.
+param([string]$RestartSignalFixturePath)
 $ErrorActionPreference = 'Stop'
 $source = [IO.File]::ReadAllText((Resolve-Path (Join-Path $PSScriptRoot '../lib/westy_workflow_policy.php')))
 function Get-CheckBody([string] $name) {
@@ -62,7 +63,19 @@ try {
 } finally {
     $env:ProgramW6432=$previous[0]; $env:ProgramData=$previous[1]; $env:SystemDrive=$previous[2]
 }
-'Reviewed event and updater checks passed with synthetic Windows data.'
+$restartFixture = Join-Path $PSScriptRoot 'repair_restart_signal_test.ps1'
+if ($RestartSignalFixturePath) {
+    $records = @(& $restartFixture -EmitChecks)
+    Confirm-Case ($records.Count -eq 6) 'Expected six restart-signal records'
+    foreach ($record in $records) {
+        Confirm-Case ($record -is [string] -and $record -notmatch '[\r\n]') 'Expected a single restart-signal text record'
+    }
+    $ascii = [Text.Encoding]::GetEncoding('us-ascii', [Text.EncoderFallback]::ExceptionFallback, [Text.DecoderFallback]::ExceptionFallback)
+    [IO.File]::WriteAllBytes($RestartSignalFixturePath, $ascii.GetBytes(($records -join "`n") + "`n"))
+} else {
+    & $restartFixture
+}
+'Reviewed event, updater and restart signal checks passed with synthetic Windows data.'
 $restart = Get-CheckBody 'pending_restart'
 $services = Get-CheckBody 'stopped_auto_services'
 function Get-ItemProperty($LiteralPath,$Name) { return $null }

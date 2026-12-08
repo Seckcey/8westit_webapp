@@ -9,7 +9,8 @@ register_shutdown_function(static function() use ($root):void {
     foreach (glob($root.'/*.php') as $file) unlink($file);
     rmdir($root);
 });
-foreach (['westy_repair','repair_recipes','script_catalog','self_healing','westy_queue_policy','westy_cleanup_stop'] as $lib)
+foreach (['westy_repair','repair_recipes','westy_case_check_parser','script_catalog','self_healing','westy_queue_policy','westy_cleanup_stop',
+    'baseline_repair','baseline_alerts','alert_rule_keys','script_catalog_pins'] as $lib)
     copy(__DIR__.'/../lib/'.$lib.'.php',$root.'/'.$lib.'.php');
 foreach (['script_runs','automation_dispatch','repair_execution','repair_observation','patch'] as $lib)
     file_put_contents($root.'/'.$lib.'.php','<?php');
