@@ -24,11 +24,12 @@ test('R1/R2 every parameterless recipe passes its prefix checks or matches its r
   assert.match(registry, /foreach \(MP_DATA_DRIVE_LETTERS as \$letter\)/);
   keys.push(...drives.map(entry => entry.key));
   assert.deepEqual(keys.sort(), ['fix_component_cleanup_low_disk', 'fix_restart_audiosrv', 'fix_restart_overdue', 'fix_restart_spooler', 'fix_restart_wsearch', 'fix_update_service_bits', 'fix_update_service_wuauserv', 'maint_clear_print_queue', 'maint_clear_temp',
-    'maint_cpu_helper_restart', 'maint_memory_helper_restart', 'maint_recycle_cleanup_d', 'maint_recycle_cleanup_e', 'maint_recycle_cleanup_f', 'maint_recycle_cleanup_g', 'maint_recycle_cleanup_h', 'sec_defender_update_sigs']);
+    'maint_cpu_helper_baseline', 'maint_cpu_helper_restart', 'maint_memory_helper_baseline', 'maint_memory_helper_restart', 'maint_recycle_cleanup_d', 'maint_recycle_cleanup_e', 'maint_recycle_cleanup_f', 'maint_recycle_cleanup_g', 'maint_recycle_cleanup_h', 'sec_defender_update_sigs']);
   const catalog = read('portal/lib/script_catalog.php');
   const cases = [];
   for (const key of keys) {
-    const entry = catalog.split("'key' => '" + key + "'")[1]?.split("\n        ],")[0];
+    const sourceKey = key.replace(/^(maint_(?:memory|cpu)_helper)_baseline$/, '$1_restart');
+    const entry = catalog.split("'key' => '" + sourceKey + "'")[1]?.split("\n        ],")[0];
     const service = services.find(service => service.key === key);
     const drive = drives.find(entry => entry.key === key);
     const update = Object.entries(updates).find(([name]) => key === 'fix_update_service_' + name.toLowerCase());
@@ -43,7 +44,7 @@ test('R1/R2 every parameterless recipe passes its prefix checks or matches its r
         cases.push({label: key + ' / ' + before, body: changed, expected: false});
       }
     }
-    if (key === 'maint_memory_helper_restart') {
+    if (sourceKey === 'maint_memory_helper_restart') {
       // These edits exercise the complete-body pin. The Windows fixture runs the actual actions.
       for (const [label, candidate] of [
         ['early stop', body.replace("'MP-PRESTATE-V1", "Stop-Process -Id 1\n'MP-PRESTATE-V1")],
@@ -57,7 +58,7 @@ test('R1/R2 every parameterless recipe passes its prefix checks or matches its r
     }
     if (drive) cases.push({label: key + ' / delete immediately before marker',
       body: body.replace("\n'MP-PRESTATE-V1", "\n[IO.File]::Delete('x')\n'MP-PRESTATE-V1"), expected: false});
-    if (key === 'maint_cpu_helper_restart') {
+    if (sourceKey === 'maint_cpu_helper_restart') {
       for (const [original, replacement] of [
         ["'MP-PRESTATE-V1", "Stop-Process -Id 1\n'MP-PRESTATE-V1"],
         ['Restart-Service -Name WSearch', 'Restart-Service -Name Spooler'],

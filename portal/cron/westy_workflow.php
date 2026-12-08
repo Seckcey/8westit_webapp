@@ -44,50 +44,19 @@ try {
         try {
         (static function () use ($pdo, $tid, &$startFailures, &$heldSessions, &$intakeRefused, &$intakeBlocked, &$intakeReadFailures): void {
         westy_workflow_seen_outbox($pdo);
-        $queue=westy_queue_active($pdo);
-        if ($queue) westy_queue_tick($pdo);
-        // A queued case keeps its driver. A continuation checks its own current authority.
-        $driveWorkflows=!$queue && !westy_continuation_tick($pdo) && westy_workflow_enabled();
-        if ($driveWorkflows) {
-            if (!westy_workflow_available($pdo)) throw new RuntimeException('Workflow storage unavailable.');
-            westy_repair_recurrences($pdo);
+        $tick=westy_workflow_schedule_tick($pdo);
+        if ($tick['refused']) ++$intakeRefused;
+        if ($tick['read_failed']) {
+            ++$intakeReadFailures;
+            fwrite(STDERR,'Westy alert intake: tenant='.$tid.' reason=blocker_read_failed'.PHP_EOL);
         }
-        // Terminal records must still converge when a stopped or closed case has lost its driver.
-        require_once __DIR__.'/../lib/ai_staff.php';
-        ai_staff_record_after($pdo,static fn()=>westy_repair_fact_sweep($pdo),'Repair fact sweep unavailable');
-        ai_staff_record_after($pdo,static fn()=>westy_repair_rollback_outcomes($pdo),'Repair undo reconciliation unavailable');
-        if (!$driveWorkflows) return;
+        if ($tick['blocked']!==null) {
+            ++$intakeBlocked;
+            fwrite(STDERR,'Westy alert intake blocked: tenant='.$tid.' '.$tick['blocked'].PHP_EOL);
+        }
+        if (!$tick['drive']) return;
+        $tenantPolicy=$tick['policy'];
         $cfg = westy_workflow_config();
-        if (!ai_enabled() || empty(ai_assistant_gate((string)(ai_assistant_approval_state()['state'] ?? ''))['ok'])) return;
-        /* Installed policies use current admission and supported rules. Before migration,
-         * only the existing explicit pilot configuration may start unattended sessions. */
-        $tenantPolicy=westy_policy_read($pdo);
-        if($tenantPolicy!==null){
-            // Read before trying a candidate: a broken fence must leave the rest of the tenant's work runnable.
-            $block=null;
-            $readFailed=false;
-            try{
-                if(ai_staff_intake_allowed($pdo)&&westy_automatic_intake_state($pdo,$tenantPolicy)!==null){
-                    $block=westy_intake_block($pdo);
-                }
-            }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
-            catch(Throwable){
-                $readFailed=true;
-                ++$intakeReadFailures;
-                fwrite(STDERR,'Westy alert intake: tenant='.$tid.' reason=blocker_read_failed'.PHP_EOL);
-            }
-            if(!$readFailed && westy_automatic_queue_start($pdo,$refusal)!==null)return;
-            if(($refusal??null)!==null)++$intakeRefused;
-            // An operator may have pressed Stop while candidates were being checked.
-            if(($block['alarm']??false)&&ai_staff_intake_allowed($pdo)
-                &&westy_automatic_intake_state($pdo,westy_policy_read($pdo))!==null){
-                ++$intakeBlocked;
-                $detail='reason='.$block['reason'].' kind='.$block['kind'].' session='.$block['session_id']
-                    .' job='.($block['job_id']??'none');
-                fwrite(STDERR,'Westy alert intake blocked: tenant='.$tid.' '.$detail.' since='.$block['since'].PHP_EOL);
-                westy_intake_audit_once($pdo,'westy_intake_blocked',$detail);
-            }
-        }
         $policies = $tenantPolicy===null ? ($cfg['auto_start'] ?? []) : [];
         if (is_array($policies)) foreach ($policies as $policy) {
             if (!is_array($policy) || ($policy['enabled'] ?? false) !== true || (int)($policy['tenant_id'] ?? 0) !== $tid) continue;

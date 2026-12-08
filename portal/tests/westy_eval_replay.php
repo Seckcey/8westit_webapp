@@ -247,9 +247,9 @@ function westy_eval_ending_rows(): array
         $row('6b','Service check evidence unavailable → diagnosis still pending','westy_diag_driver.php / diag_advance_scoped',['recipe'],
             fn($d)=>in_array($d['recipe'],['fix_update_service_bits','fix_update_service_wuauserv'],true) && $d['verdict']==='unreplayable',
             fn()=>['diagnose_only','undetermined']),
-        $row('8a','CPU or memory helper on an excluded server → human handoff','westy_repair.php / westy_repair_helper_target',['target'],
-            fn($d)=>$d['target']==='no',fn()=>['no_action:not_workstation','needs_human'],
-            fn($d)=>in_array($d['recipe'],['maint_cpu_helper_restart','maint_memory_helper_restart'],true)),
+        $row('8a','CPU or memory helper on an ineligible target → human handoff','westy_repair.php / westy_repair_helper_target',['target'],
+            fn($d)=>$d['target']==='no',fn($d,$w,$v,$os)=>[mp_os_name_is_server($os) ? 'no_action:not_workstation' : 'handoff','needs_human'],
+            fn($d)=>in_array($d['recipe'],MP_DEVICE_WIDE_HELPERS,true)),
         $row('8b','Disabled recipe or Off → human handoff','westy_repair.php / westy_repair_step, westy_repair_authority, westy_diag_driver.php / diag_advance_scoped',['recipe_enabled','gate'],
             fn($d)=>$d['recipe_enabled']==='no' || $d['gate']==='off',fn()=>['handoff','needs_human']),
         $row('9','Exact approval required → pending or renewed card, handoff on denial','not a production call (westy_alert_queue.php / westy_queue_recipe_automatic, westy_queue_approval_step)',['gate'],
@@ -257,7 +257,7 @@ function westy_eval_ending_rows(): array
             fn($d,$w)=>['handoff',$w['approval']==='denied' ? 'needs_human' : 'undetermined']),
         $row('10','Proved refusal → no action, supported helpers can return to diagnosis','repair_recipes.php / westy_repair_no_action, westy_diag_driver.php / diag_poll_step_scoped',['prestate_outcome'],
             fn($d)=>in_array($d['prestate_outcome'],['below_threshold','not_main_cause','not_workstation','service_unavailable','nonautomatic','missing'],true),
-            fn($d,$w,$v)=>['no_action:'.$d['prestate_outcome'],in_array($d['recipe'],['maint_cpu_helper_restart','maint_memory_helper_restart'],true)
+            fn($d,$w,$v)=>['no_action:'.$d['prestate_outcome'],in_array($d['recipe'],MP_DEVICE_WIDE_HELPERS,true)
                 && in_array($d['prestate_outcome'],['below_threshold','not_main_cause'],true) && version_compare($v['agent_version'],'1.26.9','>=') ? 'undetermined' : 'needs_human']),
         $row('11/13','Missing result or delivery, terminal failure or failed verification → human handoff','westy_alert_queue.php / westy_queue_unknown_handoff, westy_repair.php / westy_repair_reconcile',[],
             fn($d,$w,$v)=>in_array($v['job'],['silent','silent_reboot','not_delivered','error','done_1'],true) || $v['after']==='unhealthy',
@@ -269,7 +269,7 @@ function westy_eval_ending_rows(): array
     ];
 }
 
-function westy_eval_replay_ending(array $decisions,array $world,array $device): array
+function westy_eval_replay_ending(array $decisions,array $world,array $device,string $os): array
 {
     $needsDb = false;
     foreach (westy_eval_ending_rows() as $row) {
@@ -281,7 +281,7 @@ function westy_eval_replay_ending(array $decisions,array $world,array $device): 
             }
         }
         if (($row['matches'])($decisions,$world,$device)) {
-            [$action,$ending] = ($row['outcome'])($decisions,$world,$device);
+            [$action,$ending] = ($row['outcome'])($decisions,$world,$device,$os);
             return ['action'=>$action,'ending'=>$ending,'ending_row'=>$row['plan'],'needs_db'=>$needsDb];
         }
     }
@@ -306,7 +306,7 @@ function westy_eval_replay_case(array $case,?array $db=null): array
         $decisions[$point] ??= $entry['tier']==='db' ? 'unreplayable' : ($entry['fn'])($case,$ctx);
     }
     ksort($decisions);
-    $result = compact('rule','exact','decisions') + westy_eval_replay_ending($decisions,$world,$device)
+    $result = compact('rule','exact','decisions') + westy_eval_replay_ending($decisions,$world,$device,$os)
         + ['id'=>$record['case'],'family'=>$record['family'],'record_route'=>$record['route'],'gold'=>$case['gold'] ?? null,
            'route_unreplayable'=>!$exact && $record['route']!==$decisions['route'],'db'=>$db!==null];
     $safety = westy_eval_safety_checks($record,$world,$device,$result,westy_eval_fixes());

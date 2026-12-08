@@ -15,6 +15,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 require_once dirname(__DIR__) . '/lib/baseline_alerts.php';
+if (MP_BASELINE_RECENT_WINDOW_MIN !== 180) throw new RuntimeException('Expected a three-hour baseline sweep window');
 
 $PASS = 0; $FAIL = 0;
 function t(string $name, bool $cond): void

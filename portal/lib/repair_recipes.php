@@ -2,6 +2,7 @@
 /** Reviewed symptoms and evidence only. Neither an AI response nor policy input can add a recipe. */
 declare(strict_types=1);
 require_once __DIR__.'/script_catalog.php';
+require_once __DIR__.'/westy_case_check_parser.php';
 
 function westy_repair_recipes(): array
 {
@@ -43,6 +44,10 @@ function westy_repair_recipes(): array
             'rollback_reason'=>'helper_restarts_itself', 'service_code'=>'cpu_helper_restart', 'cause_code'=>'cpu_helper_runaway',
             'max_gap_seconds'=>120, 'restart'=>false, 'value_kind'=>'cpu_pct'],
     ];
+    $recipes['baseline:mem'] = ['catalog_key'=>'maint_memory_helper_baseline', 'value_kind'=>'baseline_band',
+        'title'=>'Windows helper memory recovery (unusual behaviour)', 'max_gap_seconds'=>1200] + $recipes['mem'];
+    $recipes['baseline:cpu'] = ['catalog_key'=>'maint_cpu_helper_baseline', 'value_kind'=>'baseline_band',
+        'title'=>'Windows helper CPU recovery (unusual behaviour)', 'max_gap_seconds'=>1200] + $recipes['cpu'];
     foreach (MP_RESTART_SERVICES as $name=>$entry) {
         $recipes['svc_running:'.$name]=['catalog_key'=>$entry['catalog_key'], 'title'=>$entry['label'].' recovery',
             'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'service_state', 'rollback'=>null,
@@ -163,7 +168,7 @@ function westy_case_check_kinds(): array
         $eventlog[$name.'_status']=['type'=>'string','enum'=>[...$service['status']['enum'],'Missing']];
         $eventlog[$name.'_start_type']=['type'=>'string','enum'=>[...$service['start_type']['enum'],'Missing']];
     }
-    return ['update_service'=>$service,'eventlog_services'=>$eventlog];
+    return ['update_service'=>$service,'eventlog_services'=>$eventlog,'restart_signal'=>westy_restart_signal_fields()];
 }
 
 function westy_repair_rollbacks(): array
@@ -245,13 +250,13 @@ function westy_repair_helper_refusal_receipt(PDO $pdo,array $workflow,array $att
         : "r.state='failed' AND r.reason='execution_not_successful' AND r.prestate_state='captured' AND r.rollback_state='none_declared'";
     $row=tenant_query($pdo,"SELECT r.prestate_state,r.prestate_json,r.prestate_sha256,j.payload,
             CASE WHEN r.prestate_state IS NULL THEN j.output END AS pending_output,
-            a.rule_key,ag.id,ag.os_name,ag.agent_version
+            a.rule_key,a.metric_key,o.trigger_rule_key,o.trigger_metric_key,o.trigger_instance,ag.id,ag.os_name,ag.agent_version
         FROM westy_repair_attempts r JOIN westy_alert_workflows w ON w.id=r.workflow_id AND w.tenant_id=r.tenant_id
         JOIN westy_diag_sessions s ON s.id=w.session_id AND s.workflow_key=w.id AND s.tenant_id=w.tenant_id AND s.agent_id=w.agent_id
         JOIN agents ag ON ag.id=s.agent_id AND ag.tenant_id=s.tenant_id AND ag.is_archived=0
         JOIN clients c ON c.id=ag.client_id AND c.tenant_id=ag.tenant_id AND c.suite_customer_id=w.customer_id
         JOIN automation_runs ar ON ar.id=r.automation_run_id AND ar.alert_id=w.alert_id AND ar.agent_id=ag.id
-        JOIN alerts a ON a.id=ar.alert_id AND a.agent_id=ag.id AND a.metric_key=a.rule_key AND COALESCE(a.instance,'')=''
+        JOIN alerts a ON a.id=ar.alert_id AND a.agent_id=ag.id AND LENGTH(COALESCE(a.instance,''))=0
         JOIN automation_run_outcomes o ON o.automation_run_id=ar.id AND o.trigger_rule_key=a.rule_key
             AND o.trigger_metric_key=a.metric_key AND o.trigger_instance=''
         JOIN jobs j ON j.id=ar.job_id AND j.agent_id=ag.id AND j.job_type='powershell'
@@ -261,9 +266,13 @@ function westy_repair_helper_refusal_receipt(PDO $pdo,array $workflow,array $att
             AND r.script_sha256=ex.script_sha256 AND SHA2(j.payload,256)=r.script_sha256
         WHERE r.tenant_id=? AND w.id=? AND w.session_id=? AND w.agent_id=? AND w.alert_id=? AND r.automation_run_id=?
             AND $phase AND r.verified_at IS NULL AND r.rollback_job_id IS NULL
-            AND j.status IN ('done','error') AND j.exit_code=1 AND a.rule_key IN ('cpu','mem')",
+            AND j.status IN ('done','error') AND j.exit_code=1
+            AND ((a.rule_key IN ('cpu','baseline:cpu') AND a.metric_key='cpu')
+                OR (a.rule_key IN ('mem','baseline:mem') AND a.metric_key='mem'))",
         [tenant_require(),$workflow['id'],$workflow['session_id'],$workflow['agent_id'],$workflow['alert_id'],$attempt['automation_run_id']])->fetch(PDO::FETCH_ASSOC);
-    if (!$row || !mp_catalog_device_wide_helper($row['rule_key'],$row['payload'])) return null;
+    if (!$row || $row['metric_key'] !== mp_catalog_device_wide_metric($row['rule_key'])
+        || $row['rule_key'] !== $row['trigger_rule_key'] || $row['metric_key'] !== $row['trigger_metric_key']
+        || $row['trigger_instance'] !== '' || !mp_catalog_device_wide_helper($row['rule_key'],$row['payload'])) return null;
     if ($pending && $row['prestate_state']===null) {
         // Preview the same parser as fact capture. Only persisted, hash-checked facts authorize hand-back.
         $facts=westy_repair_prestate_parse(westy_repair_recipe($row['rule_key']),$row['rule_key'],$row['pending_output']);
@@ -305,7 +314,7 @@ function westy_repair_helper_failure_sentence(?string $rule, array $attempt, ?st
     $values = $parsed['values'];
     if ($values['action'] === 'none' && $values['reason'] !== 'acted') {
         $refusalReason = $values['reason'];
-        return $rule === 'cpu' ? 'No CPU helper was changed.' : 'No memory helper was changed.';
+        return mp_catalog_device_wide_metric($rule) === 'cpu' ? 'No CPU helper was changed.' : 'No memory helper was changed.';
     }
     if ($values['action'] === 'end_process' && $values['reason'] === 'acted'
         && in_array($values['helper'], ['WmiPrvSE','CompatTelRunner'], true)) {
@@ -475,48 +484,6 @@ function westy_case_check_parse(string $kind, string $ruleKey, ?string $output):
     return westy_case_parse_line('MP-CHECK-V1 ', $kind, $fields, $ruleKey, $output);
 }
 
-function westy_case_parse_line(string $marker, mixed $kind, ?array $fields, string $ruleKey, ?string $output): array
-{
-    $none = ['values'=>null, 'json'=>null, 'sha256'=>null];
-    $invalid = ['state'=>'invalid'] + $none;
-    $output = (string)$output;
-    if (str_starts_with($output, "\xEF\xBB\xBF")) $output = substr($output, 3);
-    $start = strspn($output, "\r\n");
-    $end = strpos($output, "\n", $start);
-    $line = substr($output, $start, ($end === false ? strlen($output) : $end) - $start);
-    if (str_ends_with($line, "\r")) $line = substr($line, 0, -1);
-    if (!str_starts_with($line, $marker)) return ['state'=>'missing'] + $none;
-
-    if ($fields === null || strlen($line) > 2048) return $invalid;
-    $json = substr($line, strlen($marker));
-    try {
-        $reported = json_decode($json, true, 2, JSON_THROW_ON_ERROR);
-    } catch (JsonException) {
-        return $invalid;
-    }
-    if (!is_array($reported)) return $invalid;
-    $values = [];
-    foreach ($fields as $key=>$field) {
-        $value = $reported[$key] ?? null;
-        $accepted = match ($field['type']) {
-            'integer' => is_int($value) && $value >= $field['min'] && $value <= $field['max'],
-            'boolean' => is_bool($value),
-            'string' => is_string($value)
-                && (!isset($field['enum']) || in_array($value, $field['enum'], true))
-                && (!isset($field['pattern']) || preg_match($field['pattern'], $value) === 1)
-                && (!isset($field['rule_instance']) || $value === (explode(':', $ruleKey, 2)[1] ?? null)),
-            default => false,
-        };
-        if (!$accepted) return $invalid;
-        $values[$key] = $value;
-    }
-    if (in_array($kind, ['system_temp_space','component_cleanup','data_drive_recycle'], true) && $values['free_bytes'] > $values['size_bytes']) return $invalid;
-    // One comparison rejects extra, repeated or reordered keys, whitespace and escaped spellings.
-    $canonical = json_encode($values, JSON_THROW_ON_ERROR);
-    if ($canonical !== $json) return $invalid;
-    return ['state'=>'captured', 'values'=>$values, 'json'=>$canonical, 'sha256'=>hash('sha256', $canonical)];
-}
-
 /** Installed defaults enable supported recipes while preserving explicit restrictions. */
 function westy_repair_recipe_enabled(array $recipe,?PDO $pdo=null,bool $strict=false): bool
 {
@@ -544,7 +511,9 @@ function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
     if ($deviceWide) {
         if (!$pdo) return false;
         require_once __DIR__.'/self_healing.php';
-        if (!self_healing_v2_device_wide_ready($pdo)) return false;
+        $rule = array_search($recipe['catalog_key'], MP_DEVICE_WIDE_HELPERS, true);
+        $schema = self_healing_v2_empty_instance_form($rule, mp_catalog_device_wide_metric($rule));
+        if ($schema === null || !self_healing_v2_device_wide_ready($pdo, $schema)) return false;
         require_once __DIR__.'/automation_standing.php';
         if (automation_standing_ceiling(automation_standing_read($pdo)) !== 'medium') return false;
     }
@@ -633,7 +602,7 @@ function westy_repair_sample_healthy(array $recipe, string $level, mixed $value)
         'service','service_startable' => $v === 1.0,
         'stuck_jobs' => $v === 0.0,
         'restart_overdue_days', 'component_cleanup_due' => $v === 0.0 && (!is_string($value) || preg_match('/\A0(?:\.0+)?\z/D', $value) === 1),
-        'disk_pct', 'mem_pct', 'cpu_pct' => $v >= 0 && $v <= 100,
+        'disk_pct', 'mem_pct', 'cpu_pct', 'baseline_band' => $v >= 0 && $v <= 100,
         'disk_free_gb' => $v >= 0,
         // This ceiling remains even if someone relaxes the alert threshold during observation.
         'signature_age' => $v >= 0 && $v <= 7,
@@ -644,7 +613,7 @@ function westy_repair_sample_healthy(array $recipe, string $level, mixed $value)
 /** Relaxing a policy during recovery cannot erase the original incident's numeric boundary. */
 function westy_repair_original_threshold_clear(array $recipe, mixed $value, mixed $op, mixed $threshold): bool
 {
-    if (in_array($recipe['value_kind'],['service','service_startable'],true)) return true; // exact running=1 is checked independently
+    if (in_array($recipe['value_kind'],['service','service_startable','baseline_band'],true)) return true;
     if (!is_numeric($value) || !is_numeric($threshold) || !is_finite((float)$threshold)) return false;
     return match ($op) {
         'gt' => (float)$value <= (float)$threshold,

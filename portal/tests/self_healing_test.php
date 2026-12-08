@@ -17,11 +17,15 @@ $cleanup = static function () use (&$root, $tmpParent, $prefix): void {
     @rmdir($real);
 };
 register_shutdown_function($cleanup);
-if (!@mkdir($root . '/portal/lib', 0700, true)
-    || !@copy(dirname(__DIR__) . '/lib/script_runs.php', $root . '/portal/lib/script_runs.php')
-    || !@copy(dirname(__DIR__) . '/lib/script_catalog.php', $root . '/portal/lib/script_catalog.php')
-    || !@copy(dirname(__DIR__) . '/lib/self_healing.php', $root . '/portal/lib/self_healing.php')) {
+if (!@mkdir($root . '/portal/lib', 0700, true)) {
     fwrite(STDERR, "fixture setup failed\n"); exit(2);
+}
+foreach (['script_runs.php','script_catalog.php','self_healing.php','script_catalog_pins.php',
+    'baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','repair_observation.php','repair_execution.php',
+    'repair_recipes.php','westy_case_check_parser.php','westy_alert_queue.php','westy_queue_policy.php'] as $file) {
+    if (!copy(dirname(__DIR__) . '/lib/' . $file, $root . '/portal/lib/' . $file)) {
+        fwrite(STDERR, "fixture copy failed: $file\n"); exit(2);
+    }
 }
 echo "MP_TEMP_ROOT=$root\n";
 require_once $root . '/portal/lib/self_healing.php';
@@ -329,6 +333,16 @@ $freshHealed = ['lineage_valid' => true, 'alert_present' => true, 'alert_status'
 $r = self_healing_v2_outcome_reconcile($pending, $freshHealed, strtotime('2026-08-21 12:03:00 UTC'));
 t('outcome: fresh resolved clean evidence heals', $r['state'] === 'healed' && $r['reason_code'] === 'alert_resolved');
 t('outcome: healed records the evaluation timestamp', $r['evidence_observed_at'] === '2026-08-21 12:01:00');
+foreach (['baseline:mem'=>'mem','baseline:cpu'=>'cpu'] as $rule=>$metric) {
+    $snapshot=$pending+['trigger_rule_key'=>$rule,'trigger_metric_key'=>$metric,'trigger_instance'=>''];
+    $deadline=strtotime($due.' UTC');
+    t('baseline clean sweep in the window heals '.$rule,self_healing_v2_outcome_reconcile($snapshot,$freshHealed,$deadline)['state']==='healed');
+    foreach ([null,$jobAt,'2026-08-21 12:15:01'] as $invalidAt) {
+        $evidence=mut($freshHealed,['last_eval_at'=>$invalidAt,'resolved_at'=>null]);
+        t('baseline requires a fresh in-window sweep '.$rule.' '.($invalidAt??'missing'),
+            self_healing_v2_outcome_reconcile($snapshot,$evidence,$deadline+1)['state']!=='healed');
+    }
+}
 $sameSecond = mut($freshHealed, ['last_eval_at' => $jobAt]);
 $r = self_healing_v2_outcome_reconcile($pending, $sameSecond, strtotime('2026-08-21 12:15:00 UTC'));
 t('outcome: evidence equal to terminal time is not fresh', $r['state'] === 'no_fresh_evidence' && $r['reason_code'] === 'no_fresh_evidence');

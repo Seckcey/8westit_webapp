@@ -46,7 +46,8 @@ test('only the three service restarts and exact update-service, overdue, whole-c
     + "&& westy_queue_item_for_session($pdo,(int)$w['session_id'])!==null)"));
   const queue = read('portal/lib/westy_alert_queue.php');
   assert.ok(queue.includes("$deviceWide = mp_catalog_device_wide_helper($item['rule_key'], $job['payload']);"));
-  assert.ok(queue.includes("BINARY a.metric_key=BINARY a.rule_key AND LENGTH(COALESCE(a.instance,''))=0 AND LENGTH(o.trigger_instance)=0"));
+  assert.ok(queue.includes("BINARY a.metric_key=? AND LENGTH(COALESCE(a.instance,''))=0 AND LENGTH(o.trigger_instance)=0"));
+  assert.ok(queue.includes("mp_catalog_device_wide_metric($item['rule_key'])"));
   assert.ok(queue.includes("BINARY a.rule_key=? AND a.status='resolved'") && queue.includes("$job['id'],$item['rule_key']"));
   assert.ok(queue.replace(/\s+/g, ' ').includes(
     "if (($recipe['value_kind'] ?? null) !== 'service' && !mp_catalog_window_restart($item['rule_key'], $job['payload']) "
@@ -56,7 +57,10 @@ test('only the three service restarts and exact update-service, overdue, whole-c
   assert.ok(windowRule.includes("if ($rule !== 'custom_restart_overdue_days:Windows') return false;"));
   assert.ok(windowRule.includes("['fix_restart_overdue']") && windowRule.includes('return hash_equals($reviewed, $body);'));
   const helperRule = catalog.split('function mp_catalog_device_wide_helper(')[1].split('\n}')[0];
-  assert.ok(catalog.includes("const MP_DEVICE_WIDE_HELPERS = ['mem'=>'maint_memory_helper_restart', 'cpu'=>'maint_cpu_helper_restart'];"));
+  const helpers = catalog.match(/const MP_DEVICE_WIDE_HELPERS = \[([\s\S]*?)\];/)[1];
+  assert.deepEqual([...helpers.matchAll(/'([^']+)'\s*=>\s*'([^']+)'/g)].map(pair => pair.slice(1)),
+    [['mem','maint_memory_helper_restart'],['cpu','maint_cpu_helper_restart'],
+     ['baseline:mem','maint_memory_helper_baseline'],['baseline:cpu','maint_cpu_helper_baseline']]);
   assert.ok(helperRule.includes('if (!isset(MP_DEVICE_WIDE_HELPERS[$rule])) return false;')
     && helperRule.includes("$reviewed[$rule] ??= array_column(mp_builtin_script_catalog(), 'body', 'key')[MP_DEVICE_WIDE_HELPERS[$rule]];")
     && helperRule.includes('return hash_equals($reviewed[$rule], $body);'));
