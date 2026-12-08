@@ -13,6 +13,8 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 require_once dirname(__DIR__) . '/lib/patch_health_gate.php';
 require_once dirname(__DIR__) . '/lib/patch_schedule.php';
+require_once dirname(__DIR__) . '/lib/patch_hold.php';
+require_once dirname(__DIR__) . '/lib/patch_restart_gate.php';
 
 $PASS = 0; $FAIL = 0;
 function t(string $name, bool $cond): void

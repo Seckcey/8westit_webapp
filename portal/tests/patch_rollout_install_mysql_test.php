@@ -88,6 +88,9 @@ $tick();
 $t = $target(11);
 check($t['state'] === 'installed' && $t['reboot_job_id'] === null && $t['last_error'] === '' && $jobs(11) === ['patch_install'],
     'the installed computer waits for a restart window even after a fresh scan and zero grace');
+require_once $root . '/lib/patch.php';
+$restartWait = patch_rollout_hold_latest($p, 1)[11];
+check($restartWait['state'] === 'held' && $restartWait['reason'] === 'restart_window', 'a declined mint is observed as a restart wait');
 
 $p->exec("INSERT INTO maintenance_windows(id,tenant_id,scope_type,scope_id,starts_at,ends_at,recurrence,is_enabled,purpose)
           VALUES(1,1,'client',3,UTC_TIMESTAMP() - INTERVAL 1 HOUR,UTC_TIMESTAMP() + INTERVAL 1 HOUR,'none',1,'restarts_only')");
@@ -103,6 +106,8 @@ check($jobs(14) === ['patch_install', 'winget_install'] && $t['state'] === 'inst
 check($jobs(13) === ['winget_install'] && $target(13)['state'] === 'installing', 'the apps-only computer proceeds in the window');
 check($jobs(11) === ['patch_install', 'restart'] && (int)$target(11)['reboot_job_id'] > 0 && $target(11)['app_list'] === '',
     'the window releases the restart without adding the skipped app to this plan');
+$restartResult = patch_rollout_hold_latest($p, 1)[11];
+check($restartResult['state'] === 'resumed' && $restartResult['result'] === 'restart sent', 'a linked restart ends the hold with its actual outcome');
 
 // Deliver that exact restart with the telemetry table still missing.
 require_once $root . '/lib/job_rt_claim.php';
@@ -208,4 +213,65 @@ foreach ([28 => ['patch_install','patch_scan','patch_scan'], 29 => ['patch_insta
         "a failed or expired rescan fails computer $id without requeuing it or counting an earlier boot's failure");
 }
 check($failedTicks === 1, 'the intentionally rejected rescan audit was the only nonzero cron exit');
+
+// One plan crosses two clients. Each blocked computer has a real approved update to install.
+$p->exec('ALTER TABLE clients ADD UNIQUE KEY uq_hold_fixture_client(tenant_id,id)');
+$p->exec('INSERT INTO clients(id,tenant_id) VALUES(4,1),(5,1)');
+mp_test_execute_sql_file($p, mp_test_migration('2026-11-19_client_autonomy.sql'));
+$pauseUntil = gmdate('Y-m-d H:i:s', time() + 86400);
+$p->prepare('UPDATE client_autonomy_policies SET updates_paused_at=UTC_TIMESTAMP(),updates_paused_until=?
+    WHERE tenant_id=1 AND client_id=5')->execute([$pauseUntil]);
+$p->exec("INSERT INTO patch_rollouts(id,tenant_id,scope_type,scope_id,ring_order,status) VALUES(2,1,'group',501,'[\"broad\"]','running')");
+foreach ([41=>4, 42=>5, 43=>4] as $id => $client) {
+    $p->prepare("INSERT INTO agents(id,tenant_id,client_id,group_id,os_name,agent_version,last_seen_at,capabilities_json)
+        VALUES(?,1,?,501,'Windows 11','1.24.0',UTC_TIMESTAMP(),?)")->execute([$id, $client, json_encode($capabilities)]);
+    $scan->execute([$id, json_encode($kbs)]);
+}
+$p->exec('UPDATE agents SET last_seen_at=NULL WHERE id=41');
+repair_test_seed_unknown_job($p, 51000, 43, 'synthetic past delivery');
+$expiry = $p->prepare('SELECT DATE_ADD(finished_at, INTERVAL ? DAY) FROM jobs WHERE id=51000');
+$expiry->execute([repair_execution_hold_days()]);
+$expectedHolds = [41=>['offline',null], 42=>['updates_paused',$pauseUntil], 43=>['earlier_command',$expiry->fetchColumn()]];
+$events = static function () use ($p): array {
+    return $p->query("SELECT tenant_id,agent_id,detail FROM audit_log WHERE action='patch_rollout_target_hold'
+        AND detail LIKE 'rollout#2 %' ORDER BY agent_id,id")->fetchAll(PDO::FETCH_ASSOC);
+};
+$tick();
+$firstHolds = $events();
+check(count($firstHolds) === 3, 'exactly three computer holds recorded on the first tick');
+foreach ($firstHolds as $row) {
+    $id = (int)$row['agent_id'];
+    $event = json_decode(substr($row['detail'], strlen('rollout#2 ')), true, 512, JSON_THROW_ON_ERROR);
+    check((int)$row['tenant_id'] === 1 && $event['state'] === 'held' && [$event['reason'],$event['until']] === $expectedHolds[$id],
+        "computer $id records its actual gate and UTC deadline for tenant 1");
+    unset($expectedHolds[$id]);
+}
+check(!$expectedHolds, 'each computer has its own hold');
+$tick();
+check($events() === $firstHolds, 'an unchanged tick produces no additional hold events');
+$p->exec('UPDATE client_autonomy_policies SET updates_paused_at=NULL,updates_paused_until=NULL WHERE tenant_id=1 AND client_id=5');
+$p->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND group_id=501');
+$tick();
+$after = $events();
+check(count($after) === 5 && $jobs(43) === ['powershell'], 'the fenced computer stays held while its peers resume');
+foreach ([41=>1,42=>3] as $id=>$index) {
+    $event = json_decode(substr($after[$index]['detail'], strlen('rollout#2 ')), true, 512, JSON_THROW_ON_ERROR);
+    check((int)$after[$index]['agent_id'] === $id && (int)$after[$index]['tenant_id'] === 1
+        && $event['state'] === 'resumed' && $event['result'] === 'install started' && $jobs($id) === ['patch_install'],
+        "computer $id resumes with its actual install job");
+}
+// A transaction-losing error must roll back the job, while an ordinary audit outage must let it proceed.
+$p->exec('UPDATE jobs SET picked_at=UTC_TIMESTAMP()-INTERVAL 40 DAY, finished_at=UTC_TIMESTAMP()-INTERVAL 40 DAY WHERE id=51000');
+$p->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND id=43');
+$p->exec("CREATE TRIGGER hold_fixture_deadlock BEFORE INSERT ON audit_log FOR EACH ROW
+    BEGIN IF NEW.agent_id=43 AND NEW.action='patch_rollout_target_hold' THEN
+        SIGNAL SQLSTATE '40001' SET MESSAGE_TEXT='Synthetic serialization failure'; END IF; END");
+check(denied($tick) && $jobs(43) === ['powershell'], 'serialization failure propagates and rolls back the install');
+$p->exec('DROP TRIGGER hold_fixture_deadlock');
+$p->exec("CREATE TRIGGER hold_fixture_outage BEFORE INSERT ON audit_log FOR EACH ROW
+    BEGIN IF NEW.agent_id=43 AND NEW.action='patch_rollout_target_hold' THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic audit outage'; END IF; END");
+$tick();
+check($jobs(43) === ['powershell','patch_install'] && $events() === $after, 'an ordinary audit failure neither blocks the install nor claims a release');
+$p->exec('DROP TRIGGER hold_fixture_outage');
 echo "Patch rollout install MySQL checks passed\n";

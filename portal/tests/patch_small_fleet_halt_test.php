@@ -28,6 +28,8 @@ function tenant_query(PDO $pdo, string $sql, array $params): PDOStatement {
 }
 function cfg(string $key, mixed $default): mixed { return $default; }
 function patch_rollout_health_observe(PDO $pdo, array $ro, string $ring, array $verdict, string $now): void {}
+function patch_rollout_hold_latest(PDO $pdo, int $rolloutId): array { return []; }
+function patch_rollout_hold_observe(PDO $pdo, array $ro, array $target, ?array $previous, ?array $hold, string $now): void {}
 function patch_ring_agents(array $ro, string $ring): array { return $GLOBALS['ringAgents'][$ring]; }
 function patch_target_step(PDO $pdo, array $ro, array $target, int $now, array &$failedInstallAgents, callable $clientBlocked): void
 {
