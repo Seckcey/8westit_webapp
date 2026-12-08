@@ -60,9 +60,6 @@ jobs:
       - name: Exercise component cleanup with synthetic disk and servicing readings
         shell: powershell
         run: ./portal/tests/repair_component_cleanup_test.ps1
-      - name: Exercise CompactOS with synthetic Windows readings
-        shell: powershell
-        run: ./portal/tests/repair_compact_os_test.ps1
       - name: Exercise memory recovery with synthetic processes and services
         shell: powershell
         run: ./portal/tests/repair_memory_helper_test.ps1
@@ -115,7 +112,6 @@ jobs:
           git ls-files -z 'portal/**/*.php' | xargs -0 -n1 php -l > /dev/null
       - name: PHP tests (no database, or SQLite)
         run: |
-          disk_failed=0
           php portal/tests/help_catalog_test.php
           php portal/tests/help_page_test.php
           php portal/tests/help_westy_test.php
@@ -173,8 +169,7 @@ jobs:
           php portal/tests/csrf_check_test.php
           php portal/tests/computer_setup_test.php
           php portal/tests/customer_monitoring_test.php
-          php portal/tests/repair_recipes_test.php || disk_failed=1
-          php portal/tests/job_dispatch_test.php || disk_failed=1
+          php portal/tests/job_dispatch_test.php
           php portal/tests/repair_data_drive_test.php
           php portal/tests/repair_restart_overdue_test.php
           php portal/tests/patch_restart_gate_test.php
@@ -211,7 +206,6 @@ jobs:
           php portal/tests/employee_invitation_authority_test.php
           php portal/tests/suite_revocation_test.php
           php portal/tests/audit_write_test.php
-          php portal/tests/script_catalog_test.php || disk_failed=1
           php portal/tests/script_community_test.php
           php portal/tests/script_library_surface_test.php
           php portal/tests/script_library_controller_test.php
@@ -239,7 +233,7 @@ jobs:
           php portal/tests/westy_admin_enable_test.php
           php portal/tests/westy_case_setup_test.php
           php portal/tests/automation_standing_test.php
-          php portal/tests/westy_recipe_allow_test.php || disk_failed=1
+          php portal/tests/westy_recipe_allow_test.php
           php portal/tests/westy_failure_test.php
           php portal/tests/westy_failure_dispatch_driver_test.php
           php portal/tests/westy_drafts_test.php
@@ -256,7 +250,6 @@ jobs:
           php portal/tests/westy_eval_routing_test.php
           php portal/tests/westy_eval_replay_test.php
           php portal/tests/westy_case_log_test.php
-          php portal/tests/westy_hardware_test.php || disk_failed=1
           php portal/tests/westy_workflow_driver_test.php
           php portal/tests/westy_autonomy_test.php
           php portal/tests/westy_autonomy_policy_test.php
@@ -374,7 +367,16 @@ jobs:
           php portal/tests/central_devices_test.php
           php portal/tests/intune_management_test.php
           php portal/tests/customer_mobile_test.php
-          exit "$disk_failed"
+
+      - name: Repair recipe evidence
+        if: ${{ !cancelled() }}
+        run: php portal/tests/repair_recipes_test.php
+      - name: Script catalog contracts
+        if: ${{ !cancelled() }}
+        run: php portal/tests/script_catalog_test.php
+      - name: Hardware cleanup evidence
+        if: ${{ !cancelled() }}
+        run: php portal/tests/westy_hardware_test.php
 
   mysql:
     name: MySQL tests
@@ -420,7 +422,6 @@ jobs:
         run: php portal/tests/customer_mobile_test.php
       - name: Two-tenant isolation and the other MySQL suites
         run: |
-          disk_failed=0
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
           php portal/tests/staff_device_access_mysql_test.php
@@ -463,7 +464,6 @@ jobs:
           php portal/tests/westy_failure_mysql_test.php
           php portal/tests/westy_diagnostics_mysql_test.php
           php portal/tests/westy_alert_workflows_migration_mysql_test.php
-          MP_HARDWARE_MYSQL=YES php portal/tests/westy_hardware_test.php || disk_failed=1
           php portal/tests/westy_workflow_start_lock_mysql_test.php
           php portal/tests/enrollment_customer_mysql_test.php
           php portal/tests/customer_portal_mysql_test.php
@@ -524,8 +524,7 @@ jobs:
           php portal/tests/client_update_time_zone_migration_mysql_test.php
           php portal/tests/maintenance_window_purpose_mysql_test.php
           php portal/tests/repair_component_cleanup_mysql_test.php
-          php portal/tests/westy_recipe_allow_mysql_test.php || disk_failed=1
-          php portal/tests/repair_compact_os_mysql_test.php || disk_failed=1
+          php portal/tests/westy_recipe_allow_mysql_test.php
           php portal/tests/repair_service_restart_mysql_test.php
           php portal/tests/self_heal_device_wide_migration_mysql_test.php
           php portal/tests/self_heal_baseline_migration_mysql_test.php
@@ -613,9 +612,11 @@ jobs:
           php portal/tests/network_map_db_test.php
           php portal/tests/network_inventory_db_test.php
           php portal/tests/linux_inventory_db_test.php
-          exit "$disk_failed"
       # The real Stop parent is root:eightwest-milepost. Extras also read config.php through cfg()
       # and a root-owned admission, with no explicit settings array passed to a producer.
+      - name: Hardware cleanup evidence on MySQL
+        if: ${{ !cancelled() }}
+        run: MP_HARDWARE_MYSQL=YES php portal/tests/westy_hardware_test.php
       - name: SNMP collector moves and ongoing health extras
         run: |
           sudo groupadd -f eightwest-milepost

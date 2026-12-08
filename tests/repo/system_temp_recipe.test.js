@@ -35,7 +35,7 @@ test('temp body deletes only by handle', () => {
   assert.ok(prestate >= 0 && deletion > prestate, 'emit prestate before deleting a unit');
 });
 test('allow-recipe bodies are ASCII and pinned', () => {
-  for (const key of ['maint_clear_temp', 'fix_compact_os']) {
+  for (const key of ['maint_clear_temp']) {
     const script = body(key);
     assert.doesNotMatch(script, /[^\t\n\x20-\x7e]/);
     assert.equal(createHash('sha256').update(script).digest('hex'), pin(key), key);
@@ -56,4 +56,10 @@ test('stale temp cleanup claims are gone', () => {
     'docs/SELF_HEALING_V2_SLICE1.md', 'docs/westy-capability-policy.md']) {
     assert.ok(!/Old recursive\/profile cleanup cannot|WindowsTemp-only|older than 24 hours directly inside|remains the bounded Windows system-temp preview/i.test(read(file)), file);
   }
+});
+
+test('temp cleanup history scopes its evidence to the tenant', () => {
+  const code = read('portal/lib/repair_recipes.php').match(/^function westy_temp_cleanup_tried\([\s\S]*?^}/m)?.[0];
+  assert.ok(code && /\btenant_id\b/i.test(code) && /\btenant_require\(/.test(code));
+  assert.doesNotMatch(code, /tenant_prepare\s*\([^;]*\bFROM agents\b(?:(?!\bJOIN\b)[^;])*;/i);
 });

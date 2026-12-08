@@ -158,6 +158,20 @@ check($ready[3]['review']['rules']==='auto'&&$ready[3]['review']['decision']==='
     &&westy_autonomy_gate($p,$ready[0],$install,$ready[3],true)==='run','T19 the exact non-restarting install proceeds under an automatic hold');
 $job=$dispatch($ready,$install);$deliver($job);
 
+// The pinned recipe can also arrive as an automatically reviewed free-form probe.
+$resetS4();$q=$startS1();
+$cleanup=array_column(mp_builtin_script_catalog(),'body','key')['maint_clear_temp'];
+$ready=$prepare($q,$cleanup);
+$blocked=false;
+try { $dispatch($ready,$cleanup); } catch (WestyRecipeNotAllowed) { $blocked=true; }
+check($blocked && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'unallowed auto-decided native probe cannot mint the pinned body');
+s4m_post($p,fn()=>client_autonomy_recipe_allow($p,1,1,'maint_clear_temp','Approved for the scoped device'));
+$ready=$prepare($q,$cleanup); // The allow advanced the client revision. Review the same bytes against it.
+$job=$dispatch($ready,$cleanup);
+check($job>0 && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1,'the same reviewed native probe mints once after the client allow');
+$authorityControl($job);$deliver($job);
+s4m_post($p,fn()=>client_autonomy_recipe_stop($p,1,0,'maint_clear_temp','End of native probe case'));
+
 // T22: unattended C4, real review, reservation, native claim/start, accounting and result.
 $resetS4();$q=$startS1();$ready=$prepare($q,$script);$job=$dispatch($ready,$script);$authorityControl($job);$deliver($job);
 $rows=tenant_query($p,"SELECT * FROM ai_actions WHERE tenant_id=? AND job_id=? AND phase IN ('reserved','delivered') ORDER BY id",[1,$job])->fetchAll();

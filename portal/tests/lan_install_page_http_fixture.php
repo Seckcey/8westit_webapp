@@ -9,7 +9,7 @@ function p3_with_page(string $root, callable $test): void
     mkdir("$web/public",0700,true);
     mkdir("$web/sessions",0700);
     p3_check(copy(__DIR__ . '/../public/network.php',"$web/public/network.php"), 'copy actual controller');
-    foreach (['tenancy','lan','lan_deploy','lan_install','lan_install_page','installer_delivery','jobs'] as $lib) {
+    foreach (['tenancy','lan','lan_deploy','lan_install','lan_install_page','installer_delivery','jobs','westy_recipe_allow','script_catalog_pins','automation_approval'] as $lib) {
         core_test_put("$web/lib/$lib.php","<?php require_once dirname(__DIR__,2) . '/lib/$lib.php';");
     }
     foreach (['client_filter','network_navigation','client_dashboard','snmp_monitoring_gate_notice'] as $lib) {

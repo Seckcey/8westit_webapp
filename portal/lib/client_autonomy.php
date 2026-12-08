@@ -330,10 +330,25 @@ function client_autonomy_consent_revoke(PDO $pdo,int $client,int $id):void
 
 function client_autonomy_recipe_allow(PDO $pdo, int $client, int $revision, string $catalogKey, string $reason): void
 {
-    throw new DomainException('Not available yet.');
+    if (!in_array($catalogKey, WESTY_ALLOW_RECIPES, true) || !isset(MP_SCRIPT_CATALOG_PINS[$catalogKey])) throw new DomainException('Unknown fix.');
+    client_autonomy_write($pdo, $client, true, static function (array $actor, array $old) use ($pdo, $client, $revision, $catalogKey, $reason): void {
+        if (!function_exists('ai_staff_current')) require_once __DIR__.'/ai_staff.php';
+        if (ai_staff_current() !== null) throw new DomainException('A signed-in administrator must allow this fix.');
+        client_autonomy_revision($old, $revision);
+        client_autonomy_store($pdo, $old, $old, $actor, $reason);
+        mp_audit_write($pdo, tenant_require(), (int)$actor['id'], null, 'client_recipe_allow',
+            westy_recipe_allow_detail($client, $catalogKey, MP_SCRIPT_CATALOG_PINS[$catalogKey], 'allowed'), '', true);
+    });
 }
 
 function client_autonomy_recipe_stop(PDO $pdo, int $client, int $revision, string $catalogKey, string $reason): void
 {
-    throw new DomainException('Not available yet.');
+    if (!in_array($catalogKey, WESTY_ALLOW_RECIPES, true) || !isset(MP_SCRIPT_CATALOG_PINS[$catalogKey])) throw new DomainException('Unknown fix.');
+    client_autonomy_write($pdo, $client, false, static function (array $actor, array $old) use ($pdo, $client, $catalogKey, $reason): void {
+        client_autonomy_store($pdo, $old, $old, $actor, $reason);
+        mp_audit_write($pdo, tenant_require(), (int)$actor['id'], null, 'client_recipe_allow',
+            westy_recipe_allow_detail($client, $catalogKey, MP_SCRIPT_CATALOG_PINS[$catalogKey], 'stopped'), '', true);
+        require_once __DIR__.'/repair_execution.php';
+        westy_recipe_allow_cancel_queued($pdo, $client, $catalogKey);
+    });
 }

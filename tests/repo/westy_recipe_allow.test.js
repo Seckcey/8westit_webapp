@@ -30,11 +30,13 @@ function definition(file, name) {
 
 test('client_recipe_allow has exactly one writer file', () => {
   const action = /['"]client_recipe_allow['"]/;
-  assert.deepEqual(owners(action), ['lib/client_autonomy.php', 'lib/westy_recipe_allow.php']);
+  assert.deepEqual(owners(action), ['lib/audit_trail.php', 'lib/client_autonomy.php', 'lib/westy_recipe_allow.php']);
+  assert.doesNotMatch(sources.get('lib/audit_trail.php').replace(/^\s*'client_recipe_allow'\s*=>\s*'[^']+',\s*$/m, ''), action);
   for (const name of ['client_autonomy_recipe_allow', 'client_autonomy_recipe_stop']) {
     assert.match(definition('client_autonomy', name), /mp_audit_write\s*\([^;]*['"]client_recipe_allow['"]/);
   }
-  const reader = definition('westy_recipe_allow', 'westy_recipe_allowed');
+  const reader = definition('westy_recipe_allow', 'westy_recipe_allow_decision');
+  assert.match(definition('westy_recipe_allow', 'westy_recipe_allowed'), /return westy_recipe_allow_decision\(\$pdo, \$clientId, \$catalogKey\)\['state'\] === 'allowed'/);
   assert.match(reader, /SELECT\b[^;]*['"]client_recipe_allow['"]/i);
   assert.doesNotMatch(sources.get('lib/westy_recipe_allow.php').replace(reader, ''), action);
   assert.doesNotMatch(reader, /\bmp_audit_write\s*\(|\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+audit_log\b/i);
@@ -67,6 +69,7 @@ test('the mint guard sits inside mp_job_insert before the insert', () => {
   const mint = definition('jobs', 'mp_job_insert_scoped');
   const lock = mint.indexOf('FOR UPDATE', mint.indexOf('FROM agents'));
   const call = mint.search(/^\s*westy_recipe_allow_guard\(\$pdo,\s*\$agentId,\s*\$payload,\s*\$opts\);/m);
+  assert.match(mint.slice(0, lock), /FROM tenants[^;]*FOR UPDATE/);
   assert.ok(lock >= 0 && call > lock && call < mint.indexOf('INSERT INTO jobs'), 'guard every payload under the agent lock');
   const between = mint.slice(lock, call).split('\n').slice(1).join('\n');
   assert.equal((between.match(/{/g) || []).length, (between.match(/}/g) || []).length, 'guard is at transaction scope');
@@ -83,6 +86,7 @@ test('changing the temp pin requires a refusing mint and delivery guard', () => 
 });
 test('dispatch forwards execution and person_act on all three branches', () => {
   const dispatch = definition('job_dispatch', 'mp_job_dispatch_rt');
+  assert.match(dispatch, /\$authority = array_intersect_key\(\$opts, \['execution'=>true, 'person_act'=>true\]\);/);
   const calls = [...dispatch.matchAll(/\bmp_job_insert\(\s*\$pdo\s*,\s*\$agentId\s*,\s*\$createdBy\s*,\s*\$type\s*,\s*\$payload\s*,\s*([\s\S]*?)\);/g)];
   assert.equal(calls.length, 3);
   for (const [index, call] of calls.entries()) {
@@ -95,6 +99,7 @@ test('dispatch forwards execution and person_act on all three branches', () => {
       assert.ok(assignment, 'options initialized for mint ' + (index + 1));
       options = before.slice(assignment.index);
     }
+    if (/^\$authority\b|^\$mintOpts\s*=\s*\$authority\b/.test(options.trim())) continue;
     for (const field of ['execution', 'person_act']) {
       assert.ok(options.includes("$opts['" + field + "']") || options.includes('...$opts'),
         'mint ' + (index + 1) + ' forwards ' + field);
@@ -105,6 +110,9 @@ test('the payload key is found only by mp_approval_body_hash', () => {
   const matcher = definition('westy_recipe_allow', 'westy_recipe_allow_key_for_payload');
   assert.match(matcher, /mp_approval_body_hash\(\$payload\)/);
   assert.match(matcher, /hash_equals\(/);
+  const lazy = "if (!function_exists('mp_approval_body_hash')) require_once __DIR__.'/automation_approval.php';";
+  assert.ok(matcher.includes(lazy), 'use the loaded approval helper or require the real implementation');
+  assert.doesNotMatch(matcher.replace(lazy, ''), /require|function_exists|\bis_file\s*\(/);
   assert.doesNotMatch(matcher, /\bhash\(/);
   assert.doesNotMatch(definition('westy_recipe_allow', 'westy_recipe_allow_guard'), /\[['"]catalog_key['"]\]/);
 });
@@ -114,11 +122,26 @@ test('delivery recheck is in check_authority', () => {
   assert.ok(call >= 0 && call < authority.indexOf('return true'), 'check allow before a receipt grants delivery');
 });
 test('the newest allow record is locked and judged before filtering its actor', () => {
-  const reader = definition('westy_recipe_allow', 'westy_recipe_allowed');
+  const reader = definition('westy_recipe_allow', 'westy_recipe_allow_decision');
   assert.match(reader, /ORDER BY (?:\w+\.)?id DESC\s+LIMIT 1/i);
   assert.match(reader, /FOR SHARE/i);
   const where = reader.match(/\bWHERE\b([\s\S]*?)ORDER BY/i);
   assert.ok(where, 'tenant and detail prefix lookup');
   assert.match(where[1], /tenant_id/);
   assert.doesNotMatch(where[1], /\b(user_id|actor_type|ai_staff_id)\b/);
+});
+
+test('allow and cancellation scope every client read to the tenant', () => {
+  for (const [module, name] of [
+    ['westy_recipe_allow', 'westy_recipe_allow_decision'],
+    ['westy_recipe_allow', 'westy_recipe_allow_client'],
+    ['westy_recipe_allow', 'westy_recipe_person_act'],
+    ['westy_recipe_allow', 'westy_recipe_allow_cancel_queued'],
+    ['script_runs', 'script_run_admin_body'],
+  ]) {
+    const source = definition(module, name);
+    assert.match(source, /\btenant_id\b/i);
+    assert.match(source, /\btenant_require\(/);
+    assert.doesNotMatch(source, /tenant_prepare\s*\([^;]*\bFROM agents\b(?:(?!\bJOIN\b)[^;])*;/i);
+  }
 });

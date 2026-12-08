@@ -64,7 +64,7 @@ foreach ([
         subject_id INT, fingerprint CHAR(64), decision VARCHAR(20), KEY (tenant_id, subject_type, subject_id))',
     'script_dispatch_links (job_id INT PRIMARY KEY, schedule_id INT, script_id INT, agent_id INT)',
     'audit_log (id INT PRIMARY KEY AUTO_INCREMENT, tenant_id INT, user_id INT, agent_id INT,
-        action VARCHAR(64), detail TEXT, ip VARCHAR(45), created_at DATETIME DEFAULT CURRENT_TIMESTAMP)',
+        actor_type VARCHAR(20), ai_staff_id INT, action VARCHAR(64), detail TEXT, ip VARCHAR(45), created_at DATETIME DEFAULT CURRENT_TIMESTAMP)',
     'westy_device_cleanup_stops (tenant_id INT, agent_id INT, client_id INT, customer_id CHAR(36),
         agent_identity_sha256 CHAR(64), stopped INT, revision INT, PRIMARY KEY (tenant_id, agent_id))',
 ] as $definition) {
@@ -136,6 +136,18 @@ $check = static function (bool $ok, string $label) use (&$checks): void {
 $cleanup = array_column(mp_builtin_script_catalog(), 'body', 'key')['maint_clear_temp'];
 
 $mixed = $schedule('powershell', null, $cleanup);
+$due = $progress($mixed);
+$dispatch('recipe_not_allowed=1');
+$check($jobsFor($mixed) === [] && $progress($mixed) === $due,
+    'Missing client allow leaves the global schedule due with no jobs or run count');
+$pdo->prepare("INSERT INTO audit_log(tenant_id,user_id,actor_type,action,detail) VALUES(1,1,'user','client_recipe_allow',?)")
+    ->execute([westy_recipe_allow_detail(1,'maint_clear_temp',MP_SCRIPT_CATALOG_PINS['maint_clear_temp'],'allowed')]);
+$pdo->prepare('INSERT INTO clients VALUES (12,1,?)')->execute([$customer]);
+$pdo->exec('UPDATE agents SET client_id=12 WHERE tenant_id=1 AND id=7');
+$dispatch('recipe_not_allowed=1');
+$check($jobsFor($mixed) === [] && $progress($mixed) === $due,
+    'A single unallowed client leaves the entire multi-client schedule due without partial dispatch');
+$pdo->exec('UPDATE agents SET client_id=1 WHERE tenant_id=1 AND id=7');
 $dispatch('fired=1');
 $job = static fn(int $id, string $language, string $body): array => [
     'agent_id' => $id, 'job_type' => $language, 'payload' => $body, 'status' => 'queued', 'created_by' => null,

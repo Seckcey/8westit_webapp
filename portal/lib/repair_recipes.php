@@ -638,13 +638,3 @@ function westy_repair_reclaimed_bytes(array $prestateValues, string $valueKind, 
 {
     return null;
 }
-
-function westy_repair_compact_failure_note(string $rule, array $attempt, string $status, mixed $exitCode): string
-{
-    return '';
-}
-
-function westy_repair_compact_gain(array $prestateValues, mixed $afterFreeValue, string $valueKind): array
-{
-    return ['state'=>'unknown', 'gain_bytes'=>null];
-}

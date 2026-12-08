@@ -81,23 +81,39 @@ function Add-Profile([string]$name, [string]$sid, [bool]$special=$false, [bool]$
     $tempPath = Make-Dir (Join-Path $homePath 'AppData\Local\Temp')
     return (Make-File (Join-Path $tempPath 'old.tmp'))
 }
-function Write-FixtureRecipe([string]$targetRoot) {
+function ConvertTo-FixtureRecipe([string]$body, [string]$fixture, [string]$windows, [string]$targetRoot, [string]$users) {
+    $fixturePrefix = [IO.Path]::GetFullPath($fixture).TrimEnd('\') + '\'
+    $roots = @{ WindowsTemp = $targetRoot; SystemRoot = $windows; UsersRoot = $users }
+    foreach ($path in $roots.Values) {
+        if (![IO.Path]::GetFullPath($path).StartsWith($fixturePrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Redirected root is outside this fixture'
+        }
+    }
+    $roots.ProfileTempTail = 'AppData\Local\Temp'
     $redirected = $body
+    if ($body.Contains('__MP_FIXTURE_')) { throw 'Unexpected fixture token in recipe' }
     if ($body.Contains('$root = ''C:\Windows\Temp''')) {
         # Exercise the legacy catalog bytes against the same new fixtures until R1 replaces them.
         $parents = 'foreach ($parent in @(''C:\'', ''C:\Windows'', $root)) {'
         if (!$body.Contains($parents)) { throw 'Unknown legacy root block' }
         $redirected = $redirected.Replace($parents, 'foreach ($parent in @($root)) {')
-        $redirected = $redirected.Replace('$root = ''C:\Windows\Temp''', '$root = ' + (Root-Literal $targetRoot))
+        $redirected = $redirected.Replace('$root = ''C:\Windows\Temp''', '$root = __MP_FIXTURE_WindowsTemp__')
     } else {
-        foreach ($entry in ([ordered]@{ SystemRoot=$windows; WindowsTemp=$targetRoot; UsersRoot=$users; ProfileTempTail='AppData\Local\Temp' }).GetEnumerator()) {
+        foreach ($entry in $roots.GetEnumerator()) {
             $pattern = '(?im)^(\s*\$' + $entry.Key + '\s*=\s*)[''"][^''"\r\n]*[''"]'
             if ([regex]::Matches($redirected, $pattern).Count -ne 1) { throw "Missing literal root $($entry.Key)" }
-            $redirected = [regex]::Replace($redirected, $pattern, { param($m) $m.Groups[1].Value + (Root-Literal $entry.Value) })
+            $redirected = [regex]::Replace($redirected, $pattern, { param($m) $m.Groups[1].Value + '__MP_FIXTURE_' + $entry.Key + '__' })
         }
     }
     # Never run an unredirected filesystem root on the CI host.
     if ($redirected -match '(?i)[''"]C:\\(?:Windows\\Temp|Users)(?:\\|[''"])') { throw 'Fixture root substitution incomplete' }
+    foreach ($entry in $roots.GetEnumerator()) {
+        $redirected = $redirected.Replace(('__MP_FIXTURE_' + $entry.Key + '__'), (Root-Literal $entry.Value))
+    }
+    return $redirected
+}
+function Write-FixtureRecipe([string]$targetRoot) {
+    $redirected = ConvertTo-FixtureRecipe $body $fixture $windows $targetRoot $users
     [IO.File]::WriteAllText($file, $redirected)
 }
 function Run-Fixture([scriptblock]$afterMeasure) {
@@ -112,6 +128,15 @@ $links = [Collections.Generic.List[string]]::new()
 $fileLinks = [Collections.Generic.List[string]]::new()
 $held = [Collections.Generic.List[IDisposable]]::new()
 try {
+    # Exercise the hosted runner path in memory even on a developer's other drive.
+    $runnerFixture = 'C:\Users\RUNNER~1\AppData\Local\Temp\mp-system-temp-synthetic'
+    $runnerRoots = @($runnerFixture, "$runnerFixture\Windows", "$runnerFixture\Windows\Temp", "$runnerFixture\Users")
+    $rendered = ConvertTo-FixtureRecipe $body @runnerRoots
+    Expect 'a redirected Windows runner profile path passes validation' ($rendered.Contains((Root-Literal $runnerRoots[2])))
+    $unredirectedRejected = $false
+    try { $null = ConvertTo-FixtureRecipe ($body + "`n" + "'C:\Windows\Temp'") @runnerRoots }
+    catch { $unredirectedRejected = $_.Exception.Message -eq 'Fixture root substitution incomplete' }
+    Expect 'a leftover live root still refuses before execution' $unredirectedRejected
     Write-FixtureRecipe $root
     $small = Make-File (Join-Path $root 'small.tmp')
     $result = Run-Fixture

@@ -358,6 +358,7 @@ final class ScriptRunAdmission
                 require_once __DIR__ . '/jobs.php';
                 $jobId = mp_job_insert($pdo, (int)$agent['id'], (int)$run['created_by'], $run['script_language'], $run['script_body'],
                     ['status' => 'queued', 'delivered_via' => 'poll', 'script_run_id' => (int)$run['id'],
+                     'person_act' => ['user_id'=>(int)$run['created_by'], 'entry'=>'script_run_row', 'script_run_id'=>(int)$run['id']],
                      'execution' => ['kind' => 'operator', 'subject_id' => (int)$run['created_by']]]);
                 $link = tenant_query($pdo, 'UPDATE script_run_targets SET job_id=? WHERE tenant_id=? AND run_id=?
                     AND agent_id=? AND state=\'pending\' AND job_id IS NULL AND sent_at IS NULL',
@@ -401,7 +402,7 @@ function script_run_mint_guard(PDO $pdo, int $agentId, ?int $creator, string $ty
         || $agentId !== (int)$p->agent['id'] || $creator !== (int)$p->run['created_by']
         || $type !== $p->run['script_language'] || !hash_equals($p->run['script_body'], $body)
         || ($opts['status'] ?? '') !== 'queued' || ($opts['delivered_via'] ?? '') !== 'poll'
-        || array_diff(array_keys($opts), ['status', 'delivered_via', 'script_run_id', 'execution'])
+        || array_diff(array_keys($opts), ['status', 'delivered_via', 'script_run_id', 'execution', 'person_act'])
         || ($opts['execution'] ?? null) !== ['kind' => 'operator', 'subject_id' => $creator]
         || $p->target['job_id'] !== null) throw new ScriptRunRefused('Saved run mint requires ordered authority');
 }

@@ -54,9 +54,10 @@ function mp_job_dispatch_rt(
     ?callable $rtDispatch = null,
     ?callable $rtAcceptsPush = null
 ): array {
+    $authority = array_intersect_key($opts, ['execution'=>true, 'person_act'=>true]);
     // Guarded executions use the durable polling claim. No ambiguous RT retry can redeliver them.
     if (in_array($type, ['powershell','cmd'], true) && repair_execution_required($pdo,$agentId)) {
-        $id=mp_job_insert($pdo,$agentId,$createdBy,$type,$payload,['execution'=>$opts['execution']??[], 'tool_action_id'=>$opts['tool_action_id']??null]);
+        $id=mp_job_insert($pdo,$agentId,$createdBy,$type,$payload,$authority + ['execution'=>[], 'tool_action_id'=>$opts['tool_action_id']??null]);
         return ['job_id'=>$id,'via'=>'poll','path'=>'poll'];
     }
     $tool    = $opts['tool_action_id'] ?? null;
@@ -83,7 +84,7 @@ function mp_job_dispatch_rt(
     }
 
     if ($online) {
-        $mintOpts = ['status' => 'running', 'delivered_via' => 'realtime'];
+        $mintOpts = $authority + ['status' => 'running', 'delivered_via' => 'realtime'];
         if ($tool !== null) $mintOpts['tool_action_id'] = $tool;
         $jobId = mp_job_insert($pdo, $agentId, $createdBy, $type, $payload, $mintOpts);
 
@@ -121,7 +122,7 @@ function mp_job_dispatch_rt(
         return ['job_id' => $jobId, 'via' => 'poll', 'path' => 'rt_fallback'];
     }
 
-    $mintOpts = [];
+    $mintOpts = $authority;
     if (!empty($opts['offline_explicit_poll'])) {
         $mintOpts['delivered_via'] = 'poll';
         if ($tool !== null) $mintOpts['tool_action_id'] = $tool;

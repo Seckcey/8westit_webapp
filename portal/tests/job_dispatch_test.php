@@ -56,6 +56,7 @@ function tenant_query(PDO $pdo, string $sql, array $params = []): PDOStatement
     $e->errorInfo = ['42S02', 1146, 'table absent'];
     throw $e;
 }
+require_once __DIR__.'/fixtures/job_mint_approval.php';
 require_once dirname(__DIR__) . '/lib/jobs.php';
 require_once dirname(__DIR__) . '/lib/job_dispatch.php';
 

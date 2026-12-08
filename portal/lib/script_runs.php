@@ -58,6 +58,17 @@ function script_runs_legacy_sql(PDO $pdo, string $sql, string $alias = 'jobs'): 
         ? ' AND ' . $alias . '.script_run_id IS NULL' : '', $sql);
 }
 
+function script_run_admin_body(PDO $pdo, int $id, int $uid): ?string
+{
+    // The signed-in admin who created the frozen row is the person authorizing this deferred job.
+    $lock = $pdo->inTransaction() && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR SHARE' : '';
+    $body = tenant_query($pdo, "SELECT r.script_body FROM script_runs r JOIN users u
+        ON u.id=r.created_by AND u.tenant_id=r.tenant_id
+        WHERE r.tenant_id=? AND r.id=? AND r.created_by=? AND u.is_active=1 AND u.role='admin'".$lock,
+        [tenant_require(), $id, $uid])->fetchColumn();
+    return is_string($body) ? $body : null;
+}
+
 /** Linkage is immutable after mint. Never trust caller-supplied job type/provenance. */
 function script_runs_job_is_linked(PDO $pdo, int $jobId, ?int $agentId = null): bool
 {

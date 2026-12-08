@@ -6,6 +6,7 @@ require_once __DIR__.'/tenancy.php';
 require_once __DIR__.'/capabilities.php';
 require_once __DIR__.'/alerts.php';
 require_once __DIR__.'/repair_execution.php';
+require_once __DIR__.'/westy_recipe_allow.php';
 require_once __DIR__.'/westy_repair_continuation.php';
 
 function automation_westy_case_catalog(string $key):bool
@@ -48,7 +49,6 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 if (empty($contract['ok'])) return ['ok'=>false,'reason'=>'malformed'];
                 if (!mp_catalog_update_service_owner_allowed(hash('sha256',$ctx['script']['body']),'automation',$sessionId))
                     return ['ok'=>false,'reason'=>'safety_blocked'];
-                if ($sessionId !== null && !westy_repair_authority($pdo,$sessionId,$a,$ctx['script'],$preview,null)) return ['ok'=>false,'reason'=>'safety_blocked'];
                 if (empty($a['is_enabled']))       return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled
                 if (!automation_enabled())         return ['ok' => false, 'reason' => 'safety_blocked'];      // master gate flipped off
                 $isV2 = ($contract['mode'] ?? '') === 'v2';
@@ -62,6 +62,12 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 $alSt->execute([(int)$al['id'], tenant_require()]);
                 $al = $alSt->fetch();
                 if (!$al)                          return ['ok' => false, 'reason' => 'skipped'];             // closed/gone alert or archived agent
+                if ((!$preview || $sessionId === null) && westy_recipe_allow_skip($pdo, (int)$al['agent_id'], $ctx['script']['body'])
+                    && ($sessionId === null || !repair_execution_recipe_card($pdo, (int)$al['agent_id'], $ctx['script']['body'],
+                        ['kind'=>'automation', 'session_id'=>$sessionId, 'subject_id'=>$id]))) {
+                    return ['ok'=>false, 'reason'=>'recipe_not_allowed'];
+                }
+                if ($sessionId !== null && !westy_repair_authority($pdo,$sessionId,$a,$ctx['script'],$preview,null)) return ['ok'=>false,'reason'=>'safety_blocked'];
                 // A standalone cron tick has no client's C2 decision or per-action card. An old
                 // substring automation must not pick up this newly built-in alert either.
                 $restart = mp_catalog_window_restart((string)$al['rule_key'], (string)$ctx['script']['body']);
@@ -284,7 +290,7 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                 // protected result, so the WHOLE transaction rolls back — the automation_runs reservation, the
                 // job insert, and the run_count update. "fired" is never reported when no job exists.
                 $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$al['agent_id'], ['kind'=>'automation','subject_id'=>$id,'session_id'=>$sessionId,'automation_run_id'=>$runId,'fingerprint'=>mp_locked_fingerprint('automation',$a,$ctx['script'])]);
-                if (empty($enq['ok'])) return ['ok' => false, 'reason' => ((string)($enq['reason'] ?? '') === 'malformed' ? 'malformed' : 'internal_error')];
+                if (empty($enq['ok'])) return ['ok' => false, 'reason' => (in_array($enq['reason'] ?? '', ['malformed','recipe_not_allowed'], true) ? $enq['reason'] : 'internal_error')];
                 // Bind the confirmed positive job id to the reservation, and CONFIRM the update landed before
                 // reporting fired (only for a confirmed positive job id).
                 $bind = $pdo->prepare('UPDATE automation_runs SET job_id=? WHERE id=?');

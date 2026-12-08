@@ -84,6 +84,8 @@ function westy_autonomy_effective(PDO $pdo,array $session,string $class,?array $
         $result['client_id']=$read['client_id'];
         $result['client_revision']=$row===null?null:(isset($row['revision'])?(int)$row['revision']:null);
         $result['limits']=westy_autonomy_client_limits($row,$class,$recipe);
+        if (in_array($recipe['catalog_key'] ?? null, WESTY_ALLOW_RECIPES, true)
+            && !westy_recipe_allowed($pdo, (int)$read['client_id'], $recipe['catalog_key'])) $result['limits']['allow']='propose';
         // Read Stop first so a failed policy or sponsor read cannot erase a readable Stop.
         if(westy_stop_config())$result['limits']['stop']='off';
         if(!in_array($class,westy_autonomy_classes(),true))$result['limits']['class']='propose';

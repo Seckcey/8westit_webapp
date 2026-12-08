@@ -221,10 +221,15 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
+          $LASTEXITCODE = $null
           ./portal/tests/system_temp_recipe_test.ps1
-          $systemTempExit = $LASTEXITCODE
+          if ($null -eq $LASTEXITCODE -or $LASTEXITCODE -ne 0) { exit 1 }
+      - name: Prove customer system temp cleanup boundaries (Windows PowerShell)
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
           ./portal/tests/customer_system_temp_test.ps1
-          if ($systemTempExit -ne 0) { exit $systemTempExit }
       - name: Prove customer health output through the unchanged Windows runner
         shell: powershell
         run: |

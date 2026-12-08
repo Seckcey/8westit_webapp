@@ -156,7 +156,8 @@ try {
     }
 
     // Load actual bootstrap/audit and tenancy code with only a synthetic private config.
-    foreach (['bootstrap.php','tenancy.php'] as $file) {
+    $fixtureLibs = ['bootstrap.php','tenancy.php','westy_recipe_allow.php','script_catalog_pins.php','automation_approval.php'];
+    foreach ($fixtureLibs as $file) {
         if (!copy(__DIR__ . '/../lib/' . $file,$root . '/lib/' . $file)) throw new RuntimeException('Fixture source copy failed');
     }
     file_put_contents($root . '/config/config.php', '<?php return ' . var_export(['tenancy'=>['mode'=>'pool']], true) . ';');
@@ -251,7 +252,7 @@ try {
     if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
     foreach ($ownedSchemas as $name) $admin->exec("DROP DATABASE `$name`");
     // Exact task-created files only; no recursive removal of a computed tree.
-    foreach (['lib/bootstrap.php','lib/tenancy.php','config/config.php'] as $file) {
+    foreach (['config/config.php', ...array_map(static fn($lib) => 'lib/'.$lib, $fixtureLibs ?? [])] as $file) {
         if (is_file($root . '/' . $file)) unlink($root . '/' . $file);
     }
     rmdir($root . '/lib'); rmdir($root . '/config'); rmdir($root);

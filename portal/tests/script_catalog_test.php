@@ -68,7 +68,7 @@ t('temp keeps its reviewed profile', array_map(static fn($k)=>$tempProfile[$k],
     === [360,2,15,2,1440,10]);
 t('temp cleanup uses no path delete, recursive cmdlet or environment temp root',
     !preg_match('/Remove-Item|-Recurse\b|\$env:(?:TEMP|TMP)\b|GetTempPath/i', $tempBody));
-foreach (['maint_clear_temp', 'fix_compact_os', 'diag_compact_os_due', 'undo_compact_os'] as $key) {
+foreach (['maint_clear_temp'] as $key) {
     $body = $byKey[$key]['body'] ?? null;
     t("$key is ASCII with its current literal pin", is_string($body) && isset(MP_SCRIPT_CATALOG_PINS[$key])
         && !preg_match('/[^\x09\x0a\x20-\x7e]/', str_replace("\r\n", "\n", $body))

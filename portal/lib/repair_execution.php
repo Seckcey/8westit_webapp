@@ -686,6 +686,23 @@ function repair_execution_rollback_material(PDO $pdo,int $agentId,int $sid,int $
     return $material;
 }
 
+/** Reload the subject and card from the same tenant and device that will receive these exact bytes. */
+function repair_execution_recipe_card(PDO $pdo, int $agentId, string $payload, array $execution, ?int $jobId=null): bool
+{
+    $sid = filter_var($execution['session_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+    $subject = filter_var($execution['subject_id'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
+    if (($execution['kind'] ?? null) !== 'automation' || $sid === false || $subject === false || $agentId < 1) return false;
+    require_once __DIR__.'/westy_diag_driver.php';
+    $item = westy_queue_item_for_session($pdo, $sid);
+    if (!$item || (int)$item['agent_id'] !== $agentId) return false;
+    $session = westy_diag_session_get($pdo, tenant_require(), $sid);
+    if (!$session || (int)$session['agent_id'] !== $agentId) return false;
+    $automation = mp_lock_row($pdo, 'automations', $subject);
+    $script = $automation ? mp_lock_row($pdo, 'scripts', (int)$automation['script_id']) : null;
+    return $script && hash_equals($script['body'], $payload)
+        && westy_repair_exact_approval($pdo, $sid, $automation, $script, $jobId, requireBoundJob: $jobId !== null);
+}
+
 /** Current exact approval and scope; the saved body is never replaced by a newer script. */
 function repair_execution_authorized(PDO $pdo, array $r, array $job, array $agent,?int $reservationRun=null,?int $printDeliveryAt=null,?array &$standingUse=null): bool
 {
@@ -698,6 +715,9 @@ function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $ag
     $standingUse = null;
     require_once __DIR__.'/script_catalog.php';
     if (!mp_catalog_update_service_owner_allowed((string)$r['script_sha256'],(string)$r['owner_kind'],(int)($r['session_id']??0))) return false;
+    require_once __DIR__.'/westy_recipe_allow.php';
+    // Reservation binds the approved card in this transaction. A later claim must prove its bound job.
+    if (!westy_recipe_allow_delivery_ok($pdo, ['reserving'=>$reserving] + $r, $job, $agent)) return false;
     if ($r['owner_kind']==='westy' && ($checkKey=mp_catalog_first_case_check($r['script_sha256']))!==null) {
         require_once __DIR__.'/westy_case_verdict.php';
         $captionQuery=$pdo->prepare('SELECT os_name FROM agents WHERE tenant_id=? AND id=? AND is_archived=0 FOR UPDATE');

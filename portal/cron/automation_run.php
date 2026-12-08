@@ -54,7 +54,7 @@ if (!automation_enabled()) { $line('automation disabled — nothing to do.'); $m
 // job id, rule key, fingerprint, note, payload, SQL/PDO error, or stack trace.
 $counts = ['fired' => 0, 'approval_blocked' => 0, 'stale' => 0, 'missing_reference' => 0,
            'storage_unavailable' => 0, 'malformed' => 0, 'westy_only' => 0, 'offline' => 0, 'safety_blocked' => 0,
-           'skipped' => 0, 'internal_error' => 0];
+           'skipped' => 0, 'recipe_not_allowed' => 0, 'internal_error' => 0];
 $bump = static function (string $r) use (&$counts): void { if (!array_key_exists($r, $counts)) $r = 'internal_error'; $counts[$r]++; };
 $hadError = false;
 

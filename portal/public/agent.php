@@ -123,6 +123,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             // guarded demotion on non-delivery, plain polling mint when offline.
             try {
                 $commandOptions = $type === 'restart' ? [] : ['execution'=>['kind'=>'operator','subject_id'=>(int)$user['id']]];
+                $commandOptions['person_act'] = ['user_id'=>(int)$user['id'], 'entry'=>'agent_queue_job', 'script_run_id'=>null];
                 $d = mp_job_dispatch_rt(db(), $id, (int)$user['id'], $type, $payload, $commandOptions);
                 if ($d['path'] === 'realtime') {
                     audit((int)$user['id'], $id, 'queue_job', "type=$type via=realtime job={$d['job_id']}");

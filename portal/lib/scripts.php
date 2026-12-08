@@ -187,6 +187,8 @@ function mp_enqueue_locked_script(PDO $pdo, array $script, int $agentId, array $
         $upd->execute([(int)$script['id'], tenant_require()]);
         if ($upd->rowCount() !== 1) return ['ok' => false, 'reason' => 'internal_error']; // run-count update must hit the locked row
         return ['ok' => true, 'job_id' => $jid];
+    } catch (WestyRecipeNotAllowed $e) {
+        return ['ok'=>false, 'reason'=>'recipe_not_allowed'];
     } catch (Throwable $e) {
         return ['ok' => false, 'reason' => 'internal_error'];   // never a driver/PDO message
     }
@@ -330,7 +332,9 @@ function script_run_on_agent(int $scriptId, int $agentId, ?int $uid): int
     if (!in_array($platform, ['powershell', 'cmd'], true))       return 0;
     if (!in_array((string)$s['language'], ['powershell', 'cmd'], true)) return 0;
     require_once __DIR__ . '/jobs.php';
-    $jid = mp_job_insert(db(), $agentId, $uid, (string)$s['language'], (string)$s['body']);
+    $opts = [];
+    if ($uid !== null) $opts['person_act'] = ['user_id'=>$uid, 'entry'=>'script_run_manual', 'script_run_id'=>null];
+    $jid = mp_job_insert(db(), $agentId, $uid, (string)$s['language'], (string)$s['body'], $opts);
     tenant_query(db(), 'UPDATE scripts SET run_count=run_count+1 WHERE id=? AND (tenant_id IS NULL OR tenant_id=?)',
         [$scriptId, tenant_require()]);
     return $jid;

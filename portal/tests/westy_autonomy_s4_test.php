@@ -543,6 +543,8 @@ foreach(['client_autonomy_levels','client_autonomy_stop','client_autonomy_resume
 $_GET=['id'=>'1'];$_SERVER['QUERY_STRING']='id=1';$_SERVER['REQUEST_METHOD']='GET';$_SESSION=[];
 $before=$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn();
 ob_start();include $root.'/public/client_autonomy.php';$html=ob_get_clean();
+s4_check(str_contains($html,'Fixes that may run by themselves')&&str_contains($html,'value="recipe_stop"')
+    &&str_contains($html,'Not allowed'),'actual client page renders the cleanup decision');
 s4_check(str_contains($html,'&lt;script&gt;Client&lt;/script&gt;')&&str_contains($html,'&lt;b&gt;Sponsor&lt;/b&gt;')&&str_contains($html,'&lt;img src=x&gt;')&&!str_contains($html,'<img src=x>'),'T12 actual page escapes client, sponsor and signer');
 s4_check(str_contains($html,'as SYSTEM')&&str_contains($html,'for work Westy does by itself')
     &&str_contains($html,"In a technician's own chat, Westy always asks")&&str_contains($html,'queue a person starts by hand')
