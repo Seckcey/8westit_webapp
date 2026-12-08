@@ -36,6 +36,7 @@ function westy_outcome_funnel(PDO $pdo,int $tenantId,int $days=90):array
             if ($row['bound_session_id']!==null) $sessions[(int)$row['bound_session_id']]=[$family,(int)$row['agent_id']];
         }
         if (in_array($row['status'],['verified','seen'],true)) $add($family,$row['status']);
+        if ($row['status']==='seen' && $row['reason']==='self_recovered') $add($family,'seen.self_recovered');
         if (in_array($row['status'],['deferred','needs_human'],true)) {
             $reason=westy_queue_reason($row['reason'])===westy_queue_reason('')?'other':$row['reason'];
             $add($family,$row['status'].'.'.$reason);

@@ -6,8 +6,7 @@ require_once __DIR__ . '/../lib/westy_workflow_policy.php';
 $tmp = sys_get_temp_dir() . '/mp-westymsp-' . bin2hex(random_bytes(8));
 mkdir($tmp.'/lib',0700,true); mkdir($tmp.'/config',0700,true);
 $fixtureLibs = ['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','westy_takeback.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php',
-    'westy_lesson_sources.php','westy_routes.php','repair_recipes.php','westy_case_check_parser.php','script_catalog.php','script_catalog_pins.php',
-    'westy_queue_policy.php','westy_alert_queue.php','westy_automatic_retry.php','repair_execution.php','repair_settlement.php','script_runs.php','westy_capability_policy.php','ai_staff.php','westy_stop.php','baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','self_healing.php','repair_observation.php'];
+    'westy_queue_policy.php','westy_alert_queue.php','westy_automatic_retry.php','repair_execution.php','repair_settlement.php','script_runs.php','westy_capability_policy.php','ai_staff.php','westy_stop.php','baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','self_healing.php','repair_observation.php','westy_lesson_sources.php','westy_routes.php','repair_recipes.php','westy_case_check_parser.php','script_catalog.php','script_catalog_pins.php','westy_self_recovery.php','terminal_grant.php'];
 foreach ($fixtureLibs as $f) copy(__DIR__.'/../lib/'.$f,$tmp.'/lib/'.$f);
 $customer = westy_workflow_uuid();
 $config = ['tenancy'=>['mode'=>'pool'], 'westy_workflow'=>['enabled'=>true,'tenant_slugs'=>['fixture'],'customer_ids'=>[$customer],'agent_ids'=>[4]]];
@@ -44,6 +43,62 @@ function wf_check(bool $ok, string $name): void {
     if (!$ok) { fwrite(STDERR, "FAIL: $name\n"); exit(1); }
     $passed++;
 }
+$contract=json_decode(file_get_contents(__DIR__.'/fixtures/westy_self_recovered_contract.json'),true,32,JSON_THROW_ON_ERROR);
+$sr=$contract['request'];
+$srWorkflow=['id'=>$sr['workflow_key'],'tenant_slug'=>'fixture','customer_id'=>$sr['customer_id'],'alert_id'=>6,
+    'remote_state'=>'working','remote_version'=>4];
+$srAge=strtotime($sr['occurred_at'])-strtotime($sr['alert_resolved_at']);
+$srProof=array_intersect_key($sr,array_flip(['verification_method','job_id','job_completed_at','evidence_sha256','alert_resolved_at']));
+$srProof['alert_resolved_at']=gmdate('Y-m-d\TH:i:s\Z',time()-$srAge);
+$made=westy_workflow_payload($srWorkflow,$sr['action'],$sr['summary'],$srProof);
+wf_check($srAge===1800 && count($made)===16 && array_replace($made,array_intersect_key($sr,array_flip(['event_key','occurred_at','alert_resolved_at'])))===$sr,
+    'self-recovery preserves exact v1 envelope');
+wf_check(westy_workflow_receipt_valid($sr,$contract['receipt']), 'self-recovery fixture receipt');
+wf_check(!westy_workflow_receipt_valid($sr,array_replace($contract['receipt'],['state'=>'closed_no_action']))
+    && !westy_workflow_receipt_valid(array_replace($sr,['action'=>'close_no_action']),array_replace($contract['receipt'],['action'=>'close_no_action'])),
+    'two no-charge receipts cannot substitute for each other');
+foreach ([[['remote_state'=>'needs_human'],[], 'summary'],[['remote_version'=>0],[], 'summary'],[['remote_version'=>'4x'],[], 'summary'],
+    [['remote_version'=>1.5],[], 'summary'],[[],[], ' '],[[],[],str_repeat(' ',2000).'x'],
+    [[],['verification_method'=>'agent_read_only_check'],'x'],[[],['job_id'=>1],'x'],[[],['job_completed_at'=>$sr['occurred_at']],'x'],
+    [[],['evidence_sha256'=>str_repeat('Z',64)],'x'],[[],['alert_resolved_at'=>'2026-02-31T00:00:00Z'],'x'],
+    [[],['alert_resolved_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-895)],'x'],[[],['alert_resolved_at'=>gmdate('Y-m-d\TH:i:s\Z',time()+60)],'x'],
+    [[],['alert_resolved_at'=>gmdate('Y-m-d\TH:i:s\Z',time()-86405)],'x']] as [$change,$bad,$summary]) {
+    try { westy_workflow_payload(array_replace($srWorkflow,$change),$sr['action'],$summary,array_replace($srProof,$bad)); $threw=false; }
+    catch (InvalidArgumentException) { $threw=true; }
+    wf_check($threw,'bad self-recovered proof rejected');
+}
+foreach (['job_id','job_completed_at'] as $field) {
+    $missing=$srProof; unset($missing[$field]);
+    try { westy_workflow_payload($srWorkflow,$sr['action'],'summary',$missing); $threw=false; }
+    catch (InvalidArgumentException) { $threw=true; }
+    wf_check($threw,'self-recovery requires an explicit null '.$field);
+}
+foreach (['old_receiver','refusal','version_conflict'] as $example) {
+    $http=$contract[$example];
+    $GLOBALS['wf_http']=[$http['status'],json_encode($http['body'])];
+    $expected=$example==='version_conflict'?'close_self_recovered_stale':'close_self_recovered_refused';
+    wf_check(westy_workflow_send(json_encode($sr))===['ok'=>false,'error'=>$expected],'self-recovery response for '.$example);
+    wf_check(westy_workflow_send(json_encode(array_replace($sr,['action'=>'resolve'])))===['ok'=>false,'error'=>'handoff_http_'.$http['status']],
+        'unchanged resolve response '.$example);
+}
+foreach ([0,401,403,408,429,500] as $http) {
+    $GLOBALS['wf_http']=[$http,$http===0?false:'{"ok":false,"error":"ticket_touched"}'];
+    wf_check(westy_workflow_send(json_encode($sr))===['ok'=>false,'error'=>'handoff_http_'.$http],'retry HTTP '.$http);
+    wf_check(westy_workflow_send(json_encode(array_replace($sr,['action'=>'resolve'])))===['ok'=>false,'error'=>'handoff_http_'.$http],
+        'existing resolve transport unchanged for HTTP '.$http);
+}
+foreach ([[400,''],[404,'<html>Not found</html>'],[409,'{"ok":false,"error":"version_conflict","extra":1}'],
+    [409,'{"ok":true,"ok":false,"error":"version_conflict"}'],[422,'{"ok":false,"error":"version_conflict"}'],
+    [422,'{"ok":true,"ok":false,"error":"invalid_action"}'],[499,str_repeat('x',32769)]] as [$code,$body]) {
+    $GLOBALS['wf_http']=[$code,$body];
+    wf_check(westy_workflow_send(json_encode($sr))===['ok'=>false,'error'=>'close_self_recovered_refused'],'HTTP '.$code.' hands off regardless of body');
+}
+foreach (['<html>OK</html>','{"ok":false,"error":"close_self_recovered_refused"}','{"ok":true}'] as $body) {
+    $GLOBALS['wf_http']=[200,$body];
+    wf_check(westy_workflow_send(json_encode($sr))===['ok'=>false,'error'=>'handoff_http_200'],'missing or invalid receipt retries the frozen event');
+}
+$GLOBALS['wf_http']=[200,json_encode($contract['receipt'])];
+wf_check(westy_workflow_send(json_encode($sr))===$contract['receipt'],'valid 200 close receipt');
 $checks = westy_workflow_checks();
 foreach ($checks as $script) {
     wf_check(wf_gate('ask', $script) === 'prompt', 'ask requires each check');

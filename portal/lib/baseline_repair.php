@@ -126,7 +126,7 @@ function baseline_repair_item_matches(array $item,array $w): bool
 function baseline_repair_final_ticket(array $w,?array $attempt): bool
 {
     if (($attempt['verified_at']??null)===null) return false;
-    if ($w['pending_payload']===null) return in_array($w['remote_state'],['resolved','needs_human','human_owned','closed_no_action'],true);
+    if ($w['pending_payload']===null) return in_array($w['remote_state'],['resolved','needs_human','human_owned','closed_no_action','closed_self_recovered'],true);
     $event=json_decode($w['pending_payload'],true,32,JSON_THROW_ON_ERROR);
     return $w['remote_state']==='working' && in_array($event['action']??null,['resolve','escalate'],true);
 }

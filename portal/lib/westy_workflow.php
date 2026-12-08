@@ -271,8 +271,20 @@ function westy_workflow_escalation_assignee(string $tenantSlug): ?int
 /** Freeze a single outstanding operation; a retry sends the same UUID, body and expected version. */
 function westy_workflow_payload(array $w, string $action, string $summary, array $proof = []): array
 {
-    if (!in_array($action, ['claim', 'progress', 'escalate', 'resolve', 'status','close_no_action'], true)) throw new InvalidArgumentException('Invalid workflow action');
+    if (!in_array($action, ['claim', 'progress', 'escalate', 'resolve', 'status','close_no_action','close_self_recovered'], true)) throw new InvalidArgumentException('Invalid workflow action');
     $now = time();
+    if ($action === 'close_self_recovered') {
+        $version=$w['remote_version']??null;
+        $workingVersion=(is_int($version) || is_string($version)) && (int)$version>0 && (string)(int)$version===(string)$version;
+        $stamp=$proof['alert_resolved_at']??null;
+        $resolved=is_string($stamp) && preg_match('/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\z/',$stamp)
+            ? westy_workflow_utc(str_replace(['T','Z'],[' ',''],$stamp)) : null;
+        if (($w['remote_state']??null)!=='working' || !$workingVersion || trim(mb_substr($summary,0,2000))===''
+            || ($proof['verification_method']??null)!=='alert_self_recovery' || !array_key_exists('job_id',$proof) || $proof['job_id']!==null
+            || !array_key_exists('job_completed_at',$proof) || $proof['job_completed_at']!==null
+            || !is_string($proof['evidence_sha256']??null) || !preg_match('/\A[0-9a-f]{64}\z/',$proof['evidence_sha256'])
+            || $resolved===null || $resolved>$now-900 || $resolved<$now-86400) throw new InvalidArgumentException('Invalid self-recovery evidence');
+    }
     if ($action === 'close_no_action') {
         $stamp = $proof['job_completed_at'] ?? null;
         $finished = is_string($stamp) && preg_match('/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\z/', $stamp)
@@ -382,6 +394,16 @@ function westy_workflow_send(string $body): array
     $request=json_decode($body,true);
     $v2=($request['schema_version']??null)>=2;
     $closeValidationError=($request['action']??'')==='close_no_action' && $code===422;
+    if (($request['action']??null)==='close_self_recovered') {
+        $receipt=in_array($code,[200,409],true) && is_string($response) ? westy_continuation_json($response) : null;
+        if ($code===409 && is_array($receipt) && count($receipt)===2
+            && ($receipt['ok']??null)===false && ($receipt['error']??null)==='version_conflict')
+            return ['ok'=>false,'error'=>'close_self_recovered_stale'];
+        if ($code>=400 && $code<500 && !in_array($code,[401,403,408,429],true))
+            return ['ok'=>false,'error'=>'close_self_recovered_refused'];
+        return $code===200 && is_array($receipt) && westy_workflow_receipt_valid($request,$receipt)
+            ? $receipt : ['ok'=>false,'error'=>'handoff_http_'.$code];
+    }
     $data = is_string($response) && strlen($response) <= 32768
         ? (($v2 || $closeValidationError) ? westy_continuation_json($response) : json_decode($response, true)) : null;
     if (($request['schema_version']??null)===2 && ($request['action']??null)==='takeback') {
@@ -404,7 +426,8 @@ function westy_workflow_send(string $body): array
 function westy_workflow_receipt_valid(array $request, array $r): bool
 {
     $states = ['claim' => ['working'], 'progress' => ['working'], 'escalate' => ['needs_human'],
-        'resolve' => ['resolved'], 'close_no_action'=>['closed_no_action'], 'status' => ['working','needs_human','resolved','human_owned','closed_no_action']];
+        'resolve' => ['resolved'], 'close_no_action'=>['closed_no_action'], 'close_self_recovered'=>['closed_self_recovered'],
+        'status' => ['working','needs_human','resolved','human_owned','closed_no_action','closed_self_recovered']];
     return ($r['ok'] ?? false) === true
         && ($r['event_key'] ?? '') === $request['event_key']
         && ($r['tenant_slug'] ?? '') === $request['tenant_slug']
@@ -440,12 +463,13 @@ function westy_workflow_delivery_binding(PDO $pdo,array $w,?array &$alert=null):
 }
 
 /** Serial delivery under the active-tenant lifecycle lock; errors are fixed codes, not remote bodies. */
-function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null): ?array
+function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null, ?bool &$discardedUnsentClose=null): ?array
 {
+    $discardedUnsentClose=false;
     if (!westy_workflow_available($pdo)) return null;
     $sender ??= 'westy_workflow_send';
     $tid = tenant_require();
-    return mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid, $sid, $sender): ?array {
+    return mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid, $sid, $sender, &$discardedUnsentClose): ?array {
         $suffix = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
         $s = tenant_prepare($pdo, 'SELECT * FROM westy_alert_workflows WHERE tenant_id=? AND session_id=?' . $suffix);
         $s->execute([$tid, $sid]);
@@ -457,7 +481,7 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null): ?
         if ($w['pending_payload'] === null || (int)$w['attempts'] >= 10
             || ($w['next_attempt_at'] !== null && $w['next_attempt_at'] > gmdate('Y-m-d H:i:s'))) return $w;
         $request = json_decode($w['pending_payload'], true, 32, JSON_THROW_ON_ERROR);
-        // An earlier tick may already have frozen a resolution when the operator presses Stop.
+        // Check the baseline hold before self-recovery can replace a frozen resolution.
         if ($request['action']==='resolve' && str_starts_with($alert['rule_key']??'','baseline:')) {
             require_once __DIR__.'/westy_alert_queue.php';
             $item=westy_queue_item_for_session($pdo,$sid);
@@ -469,6 +493,28 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null): ?
                 if ($terminal) {
                     if ($item['rule_key']!==$alert['rule_key'] || !baseline_repair_terminal_resolve_matches($pdo,$item,$w,$request)) return $w;
                 } elseif ($item['status']!=='active' || (westy_queue_get($pdo,$item['queue_id'])['status']??null)!=='running') return $w;
+            }
+        }
+        if (in_array($request['action'],['resolve','close_self_recovered'],true)) {
+            require_once __DIR__.'/westy_self_recovery.php';
+            if (!westy_self_recovery_can_send($pdo,$w,$request['action'])) {
+                $cleared=tenant_query($pdo,'UPDATE westy_alert_workflows SET pending_payload=NULL WHERE tenant_id=? AND id=? AND pending_payload=?',
+                    [$tid,$w['id'],$w['pending_payload']]);
+                if ($cleared->rowCount()!==1) throw new RuntimeException('Self-recovery outbox changed');
+                // A lost reply may have closed the ticket already. Read its actual state first.
+                if ((int)$w['attempts']>0) {
+                    if (!westy_workflow_enqueue($pdo,$w,'status','Check current ticket ownership before continuing the workflow.'))
+                        throw new RuntimeException('Self-recovery outbox changed');
+                } elseif ($request['action']==='resolve' || westy_self_recovery_was_released($pdo,$w)) {
+                    if (westy_self_recovery_review($pdo,$w)!=='handoff') throw new RuntimeException('Self-recovery handoff changed');
+                } else {
+                    // Nothing was sent. Reconcile the ordinary session while its repair evidence is still fresh.
+                    require_once __DIR__.'/ai_staff.php';
+                    ai_staff_record_after($pdo,static fn()=>westy_self_recovery_audit($pdo,$w,'discarded'),
+                        'Self-recovery discard audit unavailable');
+                    $discardedUnsentClose=true;
+                }
+                return westy_workflow_for_session($pdo,$sid);
             }
         }
         $r = $sender($w['pending_payload']);
@@ -487,6 +533,21 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null): ?
             westy_workflow_enqueue($pdo,$w,'escalate','The ticket system declined the read-only closure. A technician must review the service alert.');
             tenant_query($pdo,"UPDATE westy_alert_queue_items SET status='needs_human',reason='needs_human'
                 WHERE tenant_id=? AND session_id=? AND agent_id=? AND status='seen'",[$tid,$sid,$w['agent_id']]);
+        } elseif ($request['action']==='close_self_recovered' && ($r['ok']??null)===false
+            && in_array($r['error']??null,['close_self_recovered_refused','close_self_recovered_stale'],true)) {
+            require_once __DIR__.'/westy_self_recovery.php';
+            $cleared=tenant_query($pdo,'UPDATE westy_alert_workflows SET pending_payload=NULL WHERE tenant_id=? AND id=? AND pending_payload=?',
+                [$tid,$w['id'],$w['pending_payload']]);
+            if ($cleared->rowCount()!==1) throw new RuntimeException('Self-recovery outbox changed');
+            if ($r['error']==='close_self_recovered_stale') {
+                westy_self_recovery_audit($pdo,$w,'stale');
+            } else {
+                // The frozen first line is the monitoring verdict. Retain the exact report and findings beneath it.
+                $suffix=strstr($request['summary'],"\n");
+                if (!westy_workflow_enqueue($pdo,$w,'escalate',WESTY_WORKFLOW_CLEARED_SUMMARY.($suffix===false?'':$suffix)))
+                    throw new RuntimeException('Self-recovery handoff changed');
+                westy_self_recovery_audit($pdo,$w,'refused');
+            }
         } else {
             $attempt = (int)$w['attempts'] + 1;
             $s = tenant_prepare($pdo, 'UPDATE westy_alert_workflows SET attempts=?,next_attempt_at=?,last_error=?,updated_at=? WHERE id=? AND tenant_id=?');
@@ -576,9 +637,17 @@ function westy_workflow_live_proof(PDO $pdo,array $w,callable $sender,?array &$v
     // Refresh even during cron backoff so a takeover is visible. Leave its event and retry schedule intact.
     if($w['pending_payload']!==null&&!$running){
         if($w['next_attempt_at']!==null&&$w['next_attempt_at']>gmdate('Y-m-d H:i:s'))return false;
-        $body=$w['pending_payload'];$receipt=$sender($body);
+        $body=$w['pending_payload'];
+        $pending=json_decode($body,true,32,JSON_THROW_ON_ERROR);
+        // Only the locked queue sender may decide the disposition of a released diagnostic.
+        if ($pending['action']==='close_self_recovered') return false;
+        if ($pending['action']==='resolve') {
+            require_once __DIR__.'/westy_self_recovery.php';
+            if (westy_self_recovery_was_released($pdo,$w)) return false;
+        }
+        $receipt=$sender($body);
         // A short poll is an opportunistic sender. The cron owns the retry/backoff counters.
-        if(!westy_workflow_receipt_valid(json_decode($body,true,32,JSON_THROW_ON_ERROR),$receipt)
+        if(!westy_workflow_receipt_valid($pending,$receipt)
             ||($w['ticket_id']!==null&&(int)$w['ticket_id']!==$receipt['ticket_id']))return false;
         // The immutable outbox event is idempotent at Safeharbor. Apply its receipt only to
         // that exact event under the ordinary lifecycle lock, even if the cron raced the send.
@@ -665,14 +734,12 @@ function westy_workflow_evidence(PDO $pdo, array $w): ?array
     return westy_workflow_recovery($e);
 }
 
-/** A monitoring-only handoff cannot create a resolve receipt, QA review, or billable repair. */
-function westy_workflow_closed_summary(PDO $pdo,array $w,?string $ordinary=null):string
+/** One snapshot of the original monitoring and execution-history predicates for a closed session. */
+function westy_workflow_change_history(PDO $pdo,array $w):?array
 {
     $sid=(int)$w['session_id'];
-    $fallback=$ordinary??'Westy stopped troubleshooting. A technician must review the saved command history and continue the ticket.';
     try{
-        // Use one snapshot for monitoring and execution history across every session of this case.
-        $e=tenant_query($pdo,"SELECT s.created_at AS started_at,a.resolved_at,a.status AS alert_status,a.metric_key,
+        $e=tenant_query($pdo,"SELECT s.status AS session_status,s.created_at AS started_at,a.resolved_at,a.status AS alert_status,a.metric_key,
             st.last_eval_at,st.breach_level,(SELECT COUNT(*) FROM alerts other WHERE other.agent_id=a.agent_id
                 AND other.rule_key=a.rule_key AND other.status IN ('open','acked')) AS active_same_rule_count,
             (EXISTS (SELECT 1 FROM audit_log l WHERE l.tenant_id=s.tenant_id AND l.agent_id=s.agent_id AND (
@@ -693,23 +760,32 @@ function westy_workflow_closed_summary(PDO $pdo,array $w,?string $ordinary=null)
                     AND x.job_id=r.job_id AND x.phase='delivered' AND x.action='execution' AND x.action_class='C0'))) AS can_clear
             FROM westy_diag_sessions s LEFT JOIN agents ag ON ag.id=s.agent_id AND ag.tenant_id=s.tenant_id AND ag.is_archived=0
             LEFT JOIN alerts a ON a.agent_id=ag.id AND a.id=? LEFT JOIN alert_state st ON st.agent_id=a.agent_id AND st.rule_key=a.rule_key
-            WHERE s.tenant_id=? AND s.id=? AND s.agent_id=? AND s.workflow_key=? AND s.status IN ('aborted','error') AND s.closed_at IS NOT NULL",
+            WHERE s.tenant_id=? AND s.id=? AND s.agent_id=? AND s.workflow_key=? AND s.status IN ('done','aborted','error') AND s.closed_at IS NOT NULL",
             ['session='.$sid.' cause=escalation:execution_unknown','% workflow='.$w['id'].' session='.$sid.' jobs=%',
             'session='.$sid.' cancelled_pending=%','session='.$sid.' cause=escalation:stopped',$w['alert_id'],tenant_require(),$sid,$w['agent_id'],$w['id']])->fetch(PDO::FETCH_ASSOC);
     }catch(PDOException $error){
         require_once __DIR__.'/westy_stop.php';
         if(!westy_stop_missing_table($pdo,$error)&&(int)($error->errorInfo[1]??0)!==1054
             &&!($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite'&&str_contains($error->getMessage(),'no such column')))throw $error;
-        return $fallback;
+        return null;
     }
-    if(!$e)return $fallback;
+    return $e?:null;
+}
+
+/** A monitoring-only handoff cannot create a resolve receipt, QA review, or billable repair. */
+function westy_workflow_closed_summary(PDO $pdo,array $w,?string $ordinary=null):string
+{
+    $fallback=$ordinary??'Westy stopped troubleshooting. A technician must review the saved command history and continue the ticket.';
+    $e=westy_workflow_change_history($pdo,$w);
+    if(!$e||!in_array($e['session_status'],['aborted','error'],true))return $fallback;
     if((int)$e['execution_unknown']===1)return $ordinary??WESTY_WORKFLOW_UNKNOWN_SUMMARY;
     $monitoring=(int)$e['can_clear']===1?westy_workflow_monitoring($e+['lineage_valid'=>true],time()):null;
     return $monitoring!==null&&$monitoring[2]>=$monitoring[1]?WESTY_WORKFLOW_CLEARED_SUMMARY:$fallback;
 }
 
-function westy_workflow_reconcile(PDO $pdo, array $session,?callable $sender=null): ?array
+function westy_workflow_reconcile(PDO $pdo, array $session,?callable $sender=null,?bool &$selfRecoveryHandled=null): ?array
 {
+    $selfRecoveryHandled=false;
     $sid = (int)$session['id'];
     $w = westy_workflow_for_session($pdo, $sid);
     if ($w) westy_workflow_log($pdo,'sync',$w);
@@ -718,7 +794,12 @@ function westy_workflow_reconcile(PDO $pdo, array $session,?callable $sender=nul
         require_once __DIR__.'/westy_hardware.php';
         if(mp_hw_workflow_outcome($pdo,$w['id'])){mp_hw_tick($pdo);mp_hw_refresh_workflow($pdo,$w['id']);return westy_workflow_for_session($pdo,$sid);}
     }
-    if ($w['pending_payload'] !== null) $w = westy_workflow_deliver($pdo, $sid,$sender);
+    if ($w['pending_payload'] !== null) {
+        $pendingClose=(json_decode($w['pending_payload'],true)['action']??null)==='close_self_recovered';
+        $w=westy_workflow_deliver($pdo,$sid,$sender,$discardedUnsentClose);
+        $selfRecoveryHandled=$pendingClose && !$discardedUnsentClose;
+        if ($selfRecoveryHandled) return $w;
+    }
     if (!$w || $w['pending_payload'] !== null || $w['remote_state'] !== 'working') return $w;
     if ($session['status']==='done' && function_exists('westy_case_log_available') && westy_case_log_available($pdo)
         && tenant_query($pdo,"SELECT seq FROM westy_case_log_entries WHERE tenant_id=? AND case_id=? AND step_key=? AND kind=?",
@@ -734,10 +815,27 @@ function westy_workflow_reconcile(PDO $pdo, array $session,?callable $sender=nul
     }
     if (!$w || $w['pending_payload'] !== null || $w['remote_state'] !== 'working') return $w;
     $state = (string)$session['status'];
-    if (function_exists('repair_execution_required') && repair_execution_required($pdo)) {
+    $released=false;
+    if ($state==='done') {
+        require_once __DIR__.'/westy_self_recovery.php';
+        $released=westy_self_recovery_was_released($pdo,$w);
+    }
+    if (!$released && function_exists('repair_execution_required') && repair_execution_required($pdo)) {
         require_once __DIR__.'/westy_repair.php';
         $repair=westy_repair_reconcile($pdo,$w);
         if ($repair !== null && !isset($repair['no_action'])) return westy_workflow_deliver($pdo,$sid,$sender);
+    }
+    if (in_array($state,['done','error'],true)) {
+        require_once __DIR__.'/westy_self_recovery.php';
+        $step=westy_self_recovery_step($pdo,$session,$w);
+        if ($step===null && $released) $step=westy_self_recovery_review($pdo,$w);
+        if ($step!==null) {
+            $selfRecoveryHandled=true;
+            if ($step==='wait') return $w;
+            $w=westy_workflow_deliver($pdo,$sid,$sender,$discardedUnsentClose);
+            if (!$discardedUnsentClose) return $w;
+            $selfRecoveryHandled=false;
+        }
     }
     if ($state === 'done') {
         $proof = westy_workflow_evidence($pdo, $w);

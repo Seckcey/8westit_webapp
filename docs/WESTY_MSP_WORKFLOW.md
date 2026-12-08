@@ -250,6 +250,32 @@ This display correction changes no session/job/workflow state and sends no ticke
 
 Coastmark can create the draft from approved time, then post and send it under two separately approved organization policies. Both start off. The posting policy binds the current customer, agreement, rate, tax, payment terms, revenue account, recipient, amount limit, owner, revision and expiration. It requires every included ticket's verified closure and original approved time. Corrected time, mixed manual charges, changed pricing or missing evidence goes to human review. Approval, ledger posting, immutable policy receipt and audit are one database transaction; sending occurs afterward under its own durable delivery claim. A human can still review and approve a draft. The invoice page names the actual next step and does not equate posting with sending.
 
+## CPU and memory alerts that clear on their own
+
+While Westy owns a ticket, a workstation CPU or memory alert can close without a repair charge. This includes threshold alerts and the device’s own CPU and memory baselines. A diagnostic whose only remaining blocker is the cleared alert can end immediately. Milepost then waits for monitoring. By default it needs 30 clear minutes, three subsequent samples, a recent heartbeat, and a healthy threshold reading or normal baseline band. A new alert for the same metric interrupts the proof.
+
+Milepost checks the tenant, customer, computer, original rule and all case sessions again before queuing the close. Person-resolved or acknowledged alerts, Stop, pending work, unknown outcomes, delivered changes and outside interventions disqualify it. A reviewed helper can qualify only when its own receipt proves it changed nothing. After three previous closes for the same rule on the same computer in seven days, Westy requests one technician review. Later qualifying cases in that week can close normally.
+
+Milepost saves the release decision in the case log and audit log when it ends the diagnostic. If it cannot record that decision, the diagnostic stays active. A released diagnostic can close only with monitoring proof. If that proof fails or self-recovery is switched off, Westy hands the ticket to a technician with its saved report and available findings. The self-recovered close summary mentions a computer check only when a probe from the case actually finished.
+
+Milepost checks portal and Companion shell and terminal actions, interactive desktop sessions, retained actions and events, and technician terminal and remote-access audits for the computer. A terminal opened before the alert can still overlap it.
+
+A computer that has ever reported a RustDesk ID or version never qualifies for the self-recovered close, even after RustDesk is uninstalled. A viewer can reconnect without leaving a Milepost receipt. Windows agents normally install RustDesk, so this rules out most Windows computers. Windows and macOS also need a fresh heartbeat confirming RustDesk is absent. Until agents report inbound sessions across the alert window, a diagnostic released on a RustDesk computer goes to a technician. An ordinary completed diagnostic can still resolve a verified repair, and an ordinary error follows its usual handoff.
+
+The manual **Mark resolved** action updates the alert before it writes the tenant’s `alert_resolve` audit row. If that write fails, the manual resolution can be indistinguishable from a monitoring resolution.
+
+### Safeharbor receiver contract
+
+`close_self_recovered` uses the signed v1 workflow endpoint and the existing 16-field envelope. The method is `alert_self_recovery`. The SHA-256 digest binds the workflow, tenant, computer, alert, rule, resolution time, verification basis, newest sample time and monitoring window. Both job fields and the assignee are null. The UTC resolution time must be 15 minutes to 24 hours before the event. Match the workflow, tenant, customer, alert and positive working version together. Accept only an active binding and an unresolved, unmerged ticket with no human assignee. Apply the take-back check from the claim time, including human notes, messages, assignments and status changes.
+
+On acceptance, Safeharbor posts the summary as a system message, closes the ticket without billable time, repair charge or QA review, and returns HTTP 200 with the event key as the receipt ID, state `closed_self_recovered`, and version incremented by one. Both status versions report the new state. Replaying identical bytes returns the same receipt. A changed-body replay returns HTTP 409 `version_conflict`. See the [contract fixture](../portal/tests/fixtures/westy_self_recovered_contract.json).
+
+The receiver returns exactly `ok: false` and `error` on refusal. HTTP 409 carries `ticket_touched`, `not_working`, `binding_changed` or `version_conflict`. Invalid fields receive HTTP 422 `invalid_request`. Receiver tests should include a human note, a foreign tenant key, both replay cases, v1 and v2 status, and unchanged bytes for existing actions.
+
+For this close, HTTP 401, 403, 408 and 429, server errors, timeouts and a 200 response without a valid receipt retry the frozen event. An HTTP 409 containing exactly `{"ok":false,"error":"version_conflict"}` clears the pending close. On the next tick Milepost checks ticket ownership and can queue one new close with fresh proof. After a second conflict, a case that still qualifies goes to a technician. Every other HTTP 4xx response queues the cleared handoff, even with an empty or malformed body. When monitoring remains inconclusive for 60 minutes by default, Westy hands off. A technician can reopen an accepted ticket in Safeharbor.
+
+After deployment, count `westy_self_recovery` audit rows by event for the tenant. An older receiver produces `queued` followed by `refused` and a technician handoff. If an ordinary session loses proof before the first send, `queued` is followed by `discarded`. That close still counts toward the two-close limit. An accepted close leaves the workflow in `closed_self_recovered` and the queue item in `seen` with reason `self_recovered`.
+
 ## Integration boundaries
 
 | App | Owns | Cross-app contract |

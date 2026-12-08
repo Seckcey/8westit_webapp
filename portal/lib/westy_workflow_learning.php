@@ -298,6 +298,7 @@ function westy_case_project(array $case,array $probes,array $hardware,array $mat
         ($failed?'execution_failed':($repairUnverified?'repair_not_verified':($case['status']==='aborted'?'stopped':($case['status']==='error'?'investigation_failed':
         (in_array($case['remote_state'],['needs_human','human_owned'],true)?'human_review_required':'recovery_unverified')))))));
     if ($case['remote_state']==='closed_no_action') $outcome='seen_no_action';
+    if ($case['remote_state']==='closed_self_recovered') $outcome='self_recovered';
     $record=['version'=>1,'case_id'=>'diagnostic:'.$case['id'],'workflow_key'=>$case['bound_workflow'],
         'recorded_at'=>$case['closed_at'],'applicability'=>$match,
         'symptom'=>westy_case_text($case['problem'],700),

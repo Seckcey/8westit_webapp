@@ -62,4 +62,8 @@ funnel_check(($report['svc_running']['verified']??0)===1 && ($report['other']['s
     && ($report['other']['needs_human.other']??0)===1 && empty($report['mem']['verified']),'closed families and terminal outcomes');
 funnel_check(!str_contains(json_encode($report),'SENSITIVE'),'no raw device or exception text');
 foreach($report as $counts)foreach($counts as $count)funnel_check(is_int($count),'integer counts only');
+$p->exec("INSERT INTO westy_alert_queue_items VALUES(8,1,1,16,1,10,NULL,'mem','seen','self_recovered')");
+$cleared=westy_outcome_funnel($p,1)['mem'];
+funnel_check($cleared['seen']===1 && $cleared['seen.self_recovered']===1 && empty($cleared['verified']),
+    'self-recovery appears under seen without counting as a verified repair');
 echo "Westy outcome funnel cases passed.\n";

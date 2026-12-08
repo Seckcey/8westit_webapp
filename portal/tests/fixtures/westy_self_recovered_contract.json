@@ -1,0 +1,37 @@
+{
+  "request": {
+    "schema_version": 1,
+    "event_key": "4029aa79-98e0-43de-b9bb-fdd7888034cc",
+    "workflow_key": "77358d12-845d-4703-bf0b-4e920d8b4203",
+    "tenant_slug": "fixture",
+    "customer_id": "820057ef-2b4e-4769-8a3c-067cd782741b",
+    "alert_key": "alert:6",
+    "action": "close_self_recovered",
+    "expected_version": 4,
+    "summary": "The alert cleared on its own. Westy checked the computer and changed nothing. Monitoring has stayed clear for 30 minutes.",
+    "occurred_at": "2026-12-06T12:30:00Z",
+    "evidence_sha256": "72480b73dc4fff64b15660843b2bf9f5304b6aef7eb7cda01e82fbb7bcede195",
+    "verification_method": "alert_self_recovery",
+    "job_id": null,
+    "job_completed_at": null,
+    "alert_resolved_at": "2026-12-06T12:00:00Z",
+    "assignee_id": null
+  },
+  "receipt": {
+    "ok": true,
+    "event_key": "4029aa79-98e0-43de-b9bb-fdd7888034cc",
+    "workflow_key": "77358d12-845d-4703-bf0b-4e920d8b4203",
+    "tenant_slug": "fixture",
+    "customer_id": "820057ef-2b4e-4769-8a3c-067cd782741b",
+    "alert_key": "alert:6",
+    "action": "close_self_recovered",
+    "state": "closed_self_recovered",
+    "receipt_id": "4029aa79-98e0-43de-b9bb-fdd7888034cc",
+    "version": 5,
+    "ticket_id": 10,
+    "ticket_url": "https://safeharbor.8westit.com/ticket.php?id=10"
+  },
+  "old_receiver": {"status": 422, "body": {"ok": false, "error": "invalid_action"}},
+  "refusal": {"status": 409, "body": {"ok": false, "error": "ticket_touched"}},
+  "version_conflict": {"status": 409, "body": {"ok": false, "error": "version_conflict"}}
+}

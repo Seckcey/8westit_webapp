@@ -4,7 +4,8 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli' || getenv('CI') !== 'true' || getenv('MILEPOST_TEST_DB_ALLOW_DROP') !== 'YES'
     || !in_array(getenv('MILEPOST_TEST_DB_HOST'), ['127.0.0.1','localhost'], true)) exit(2);
 $scenarios = ['absent','gates','verified','broken','missing','manual','search_failure','queue_verified','queue_deadline','queue_stop','queue_client','queue_intake','queue_new','queue_automatic','queue_transient',
-    'queue_persistent','queue_role_stop','queue_role_delivery','queue_role_deadline','queue_role_stopping','queue_skip','queue_skip_pending',
+    'queue_persistent','queue_role_stop','queue_role_delivery','queue_role_released_resolve_unsent','queue_role_released_resolve_retry',
+    'queue_role_deadline','queue_role_stopping','queue_skip','queue_skip_pending',
     'queue_verify_then_skip','queue_verify_then_error','queue_verify_then_stop'];
 if ($argc === 1) {
     foreach ($scenarios as $scenario) {
@@ -177,6 +178,7 @@ if ($queueCase) {
     $p->exec("INSERT INTO agents(id,tenant_id,client_id,os_name,capabilities_json,agent_version,last_seen_at,presence,hostname)
         SELECT 3,tenant_id,client_id,os_name,capabilities_json,agent_version,UTC_TIMESTAMP(),presence,'Second computer' FROM agents WHERE id=1");
     $roleStop=str_starts_with($scenario,'queue_role_');
+    $releasedResolve=str_starts_with($scenario,'queue_role_released_resolve_');
     $skip=in_array($scenario,['queue_skip','queue_skip_pending'],true);
     $delivery=str_starts_with($scenario,'queue_verify_then_');
     $freshSelection=$roleStop || $skip || $delivery || in_array($scenario,['queue_new','queue_automatic','queue_stop'],true);
@@ -375,6 +377,43 @@ if ($queueCase) {
             return;
         }
         if ($roleStop) {
+            if ($releasedResolve) {
+                require_once $root.'/lib/westy_self_recovery.php';
+                // Take the real resolve bytes, then restore the parked observer to model an older worker's outbox.
+                $p->beginTransaction();
+                try {
+                    $decision=westy_repair_reconcile($p,westy_workflow_for_session($p,1));
+                    $frozen=westy_workflow_for_session($p,1)['pending_payload'];
+                } finally { $p->rollBack(); }
+                $original=json_decode($frozen,true,32,JSON_THROW_ON_ERROR);
+                check($decision['state']==='verified' && $original['action']==='resolve' && $original['job_id']===$job,
+                    'the frozen resolution belongs to the completed baseline job');
+                $seed=tenant_query($p,'UPDATE westy_alert_workflows SET pending_payload=?,next_attempt_at=UTC_TIMESTAMP()
+                    WHERE tenant_id=? AND id=? AND session_id=? AND pending_payload IS NULL AND attempts=0',[$frozen,1,$w['id'],1]);
+                check($seed->rowCount()===1,'the legacy resolution starts due and unsent');
+                $priorAttempts=(int)($scenario==='queue_role_released_resolve_retry');
+                if ($priorAttempts===1) {
+                    $beforeStop=[];
+                    $retry=westy_workflow_deliver($p,1,static function(string $body)use(&$beforeStop):array {
+                        $beforeStop[]=$body;
+                        repair_test_receiver($body); // Safeharbor applied the event, but the reply was lost.
+                        return ['ok'=>false,'error'=>'handoff_timeout'];
+                    });
+                    check($beforeStop===[$frozen] && $remote==='resolved' && $retry['remote_state']==='working'
+                        && (int)$retry['attempts']===1 && $retry['pending_payload']===$frozen,
+                        'one attempt sent the original bytes and lost its receipt');
+                    tenant_query($p,'UPDATE westy_alert_workflows SET next_attempt_at=UTC_TIMESTAMP()
+                        WHERE tenant_id=? AND id=? AND pending_payload=?',[1,$w['id'],$frozen]);
+                }
+                check(westy_diag_session_close($p,1,1,'done',WESTY_SELF_RECOVERY_RELEASE_REPORT,'closed:alert_cleared')
+                    && westy_self_recovery_was_released($p,$w) && westy_repair_current_attempt($p,$w)['state']==='observing',
+                    'the diagnostic has its strict release record while the baseline observer is parked');
+                $sent=[];
+                $GLOBALS['queue_handoff_receiver']=static function(string $body)use(&$sent):?array {
+                    $sent[]=$body;
+                    return null;
+                };
+            }
             if ($scenario==='queue_role_delivery') {
                 $settled=westy_repair_reconcile($p,westy_workflow_for_session($p,1));
                 $frozen=westy_workflow_for_session($p,1)['pending_payload'];
@@ -392,6 +431,27 @@ if ($queueCase) {
             }
         }
         westy_queue_tick($p);
+        if ($releasedResolve) {
+            $held=westy_workflow_deliver($p,1);
+            check($held['pending_payload']===$frozen && (int)$held['attempts']===$priorAttempts
+                && $held['next_attempt_at']<=gmdate('Y-m-d H:i:s') && $held['remote_state']==='working'
+                && $sent===[] && $item()['status']==='active' && $item()['reason']==='observing_baseline',
+                'Stop preserves the due bytes and sends nothing on the tick or direct delivery: '.$scenario);
+            s3_fixture_post($p,1,['action'=>'ai_staff_resume','ai_staff_id'=>$member['id']]);
+            westy_queue_tick($p);
+            $resumed=westy_workflow_for_session($p,1);
+            $replacement=json_decode($resumed['pending_payload'],true,32,JSON_THROW_ON_ERROR);
+            $expectedAction=$priorAttempts===0?'escalate':'status';
+            $expectedSummary=$priorAttempts===0?WESTY_SELF_RECOVERY_REVIEW_SUMMARY:'Check current ticket ownership before continuing the workflow.';
+            check($replacement['action']===$expectedAction && explode("\n",$replacement['summary'],2)[0]===$expectedSummary
+                && $replacement['event_key']!==$original['event_key'] && (int)$resumed['attempts']===0 && $sent===[],
+                'Resume replaces the resolution before sending: '.$scenario);
+            $receipt=westy_workflow_deliver($p,1);
+            check($sent===[$resumed['pending_payload']]
+                && $receipt['pending_payload']===null && $receipt['remote_state']===($priorAttempts===0?'needs_human':'resolved')
+                && $jobs()===1,'the receiver gets only the review or ownership lookup after Resume: '.$scenario);
+            return;
+        }
         if ($scenario==='queue_role_delivery') {
             $called=false;
             $held=westy_workflow_deliver($p,1,static function()use(&$called):array { $called=true; return []; });

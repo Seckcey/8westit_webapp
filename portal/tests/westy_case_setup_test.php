@@ -3,7 +3,7 @@
 declare(strict_types=1);
 require __DIR__.'/westy_admin_actions_sqlite_fixture.php';
 [$p,$root] = wa_sqlite_settings_fixture();
-foreach (['westy_case_setup','westy_case_verdict','westy_case_log','westy_workflow','westy_workflow_policy','westy_workflow_learning',
+foreach (['westy_case_setup','westy_case_verdict','westy_case_log','westy_workflow','westy_self_recovery','terminal_grant','westy_workflow_policy','westy_workflow_learning',
     'westy_queue_policy','westy_workflow_continuation','westy_automatic_retry','westy_repair_continuation','westy_takeback','westy_adaptive','westy_autonomy',
     'westy_probe_policy','westy_sponsor','westy_alert_queue','westy_repair','repair_execution',
     'repair_observation','automation_dispatch','endpoint_terminal_policy','alerts','alert_rule_keys','capabilities',

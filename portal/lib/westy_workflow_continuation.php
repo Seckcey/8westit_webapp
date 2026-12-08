@@ -112,7 +112,7 @@ function westy_continuation_status_body_valid(array $request,array $r,int $ticke
     if(!westy_continuation_keys($r,['schema_version','ok','action','event_key','workflow_key','tenant_slug','customer_id',
             'alert_key','ticket_id','ticket_url','version','state','receipt_id','replayed','binding','ticket','pending_grant','accepted_continuation'])
         ||!westy_continuation_response_identity($request,$r,$ticket)||$r['receipt_id']!==null
-        ||!in_array($r['state'],['working','needs_human','human_owned','resolved','closed_no_action'],true)
+        ||!in_array($r['state'],['working','needs_human','human_owned','resolved','closed_no_action','closed_self_recovered'],true)
         ||!is_array($r['binding'])||!westy_continuation_keys($r['binding'],['client_id','status'])
         ||!is_int($r['binding']['client_id'])||$r['binding']['client_id']<1||$r['binding']['status']!=='active'
         ||!is_array($r['ticket'])||!westy_continuation_keys($r['ticket'],['client_id','status','assignee_id','merged_into_id','resolved_at'])
