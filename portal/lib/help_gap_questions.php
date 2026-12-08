@@ -6,6 +6,14 @@ function mp_help_gap_how_to(string $question): bool
     return preg_match('/\b(?:how|where|can\s+i|what\s+does)\b/iu', $question) === 1;
 }
 
+function mp_help_gap_covered(array $matches): bool
+{
+    foreach ($matches as $row) {
+        if (($row['covers'] ?? true) === true) return true;
+    }
+    return false;
+}
+
 function mp_help_gap_text(string $question): string
 {
     require_once __DIR__.'/westy_workflow_learning.php';
@@ -17,7 +25,7 @@ function mp_help_gap_text(string $question): string
 /** Best effort, one insert, with a short wait for both row and metadata locks. */
 function mp_help_gap_record(array $user, string $question, array $matches, ?PDO $pdo = null): void
 {
-    if ($matches || !mp_help_gap_how_to($question)) return;
+    if (mp_help_gap_covered($matches) || !mp_help_gap_how_to($question)) return;
     try {
         $tenantId = tenant_require();
         if ((int)($user['tenant_id'] ?? 0) !== $tenantId) return;

@@ -56,6 +56,19 @@ try {
     wa_chat($app, $unrelated);
     wa_check((int)$db->query('SELECT COUNT(*) FROM help_gap_questions')->fetchColumn()===1,
         'a question with an attached guide and a non-how-to do not add gaps');
+
+    $db->beginTransaction();
+    $partialQuestion = 'how do I approve a quetzal export';
+    $partial = wa_chat($app, $partialQuestion);
+    $gapTexts = static fn(): array => $db->query('SELECT question FROM help_gap_questions ORDER BY rowid')->fetchAll(PDO::FETCH_COLUMN);
+    wa_check($partial['ok'] && array_column($partial['help_sources'], 'id') === ['mp-approvals']
+        && $gapTexts() === [$storedGap['question'], $partialQuestion],
+        'an incidental approvals guide stays attached and the how-to adds one gap');
+    wa_chat($app, $partialQuestion.' for synthetic@example.invalid');
+    wa_check($gapTexts() === [$storedGap['question'], $partialQuestion, $partialQuestion.' for [redacted email]'],
+        'a gap with an attached guide uses the same question scrubber');
+    $db->rollBack();
+
     $db->exec("CREATE TRIGGER refuse_gap BEFORE INSERT ON help_gap_questions BEGIN SELECT RAISE(ABORT,'fixture insert refused'); END");
     $logPath = $app.'/gap-error.log';
     $oldLog = ini_set('error_log',$logPath);
@@ -166,9 +179,12 @@ try {
         'the network block and rules precede the separate Help reference and rules');
 
     $GLOBALS['wa_user'] = $tech;
+    $db->beginTransaction();
     $answer = wa_chat($app, $question, ['role' => 'admin']);
     wa_check($answer['help_sources'] === $techSources && $GLOBALS['wa_prompts'][0]['user'] === $question."\n\n".$techBlock
         && str_contains($auditDetail(), ' help=1 '), 'request role cannot add an admin guide to a tech turn or its sources');
+    wa_check($gapTexts() === [$storedGap['question'], $question], 'the admin-only guide cannot cover the technician question');
+    $db->rollBack();
 
     $rankingQuery = 'recover stalled spooler locally today';
     $rankingRows = [];

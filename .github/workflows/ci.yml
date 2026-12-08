@@ -116,6 +116,7 @@ jobs:
           php portal/tests/help_page_test.php
           php portal/tests/help_westy_test.php
           php portal/tests/help_westy_setup_guides_test.php
+          php portal/tests/help_gap_coverage_test.php
           php portal/tests/westy_help_health_test.php
           php portal/tests/help_drift_test.php
           php portal/tests/immutable_delivery_test.php
