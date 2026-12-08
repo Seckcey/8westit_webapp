@@ -222,7 +222,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           ./portal/tests/system_temp_recipe_test.ps1
+          $systemTempExit = $LASTEXITCODE
           ./portal/tests/customer_system_temp_test.ps1
+          if ($systemTempExit -ne 0) { exit $systemTempExit }
       - name: Prove customer health output through the unchanged Windows runner
         shell: powershell
         run: |

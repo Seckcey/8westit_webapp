@@ -3143,3 +3143,8 @@ function mp_catalog_automation_recommended_for(string $scriptName): bool
     }
     return false;
 }
+
+function mp_catalog_compact_os(string $rule, string $body): bool
+{
+    return false;
+}

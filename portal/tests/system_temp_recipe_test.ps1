@@ -1,52 +1,294 @@
 $ErrorActionPreference = 'Stop'
-# Read the exact PHP nowdoc so the Windows runner does not need a second PHP installation.
-# PHP lint and catalog import tests separately validate the surrounding catalog structure.
 $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../lib/script_catalog.php'))
-$recipes = [regex]::Matches($source, "(?s)'key' => 'maint_clear_temp'.*?'body' => <<<'PS'\r?\n(?<body>.*?)\r?\nPS,")
-if ($recipes.Count -ne 1) { throw 'Expected one system temp catalog body' }
-$body = $recipes[0].Groups['body'].Value
-# Only the redirected temp tree is real. Supply the fixed C: drive read without accessing host CIM.
-function Get-CimInstance($ClassName, $Filter, $ErrorAction) {
-    if ($ClassName -cne 'Win32_LogicalDisk' -or $Filter -cne "DeviceID='C:'") { throw 'Unexpected disk query' }
-    [pscustomobject]@{FreeSpace=4096L; Size=8192L}
+$match = [regex]::Match($source, "(?s)'key'\s*=>\s*'maint_clear_temp'(?:(?!'key'\s*=>).)*?'body'\s*=>\s*<<<'PS'\r?\n(?<body>.*?)\r?\nPS,")
+if (!$match.Success) { Write-Output 'FAIL expected one maint_clear_temp catalog body'; exit 1 }
+$body = $match.Groups['body'].Value
+$failures = [Collections.Generic.List[string]]::new()
+function Expect([string]$name, [bool]$ok) {
+    if ($ok) { Write-Output "PASS $name" } else { $failures.Add($name); Write-Output "FAIL $name" }
 }
-$tokens = $null; $errors = $null
-$null = [System.Management.Automation.Language.Parser]::ParseInput($body, [ref]$tokens, [ref]$errors)
-if ($errors.Count) { throw 'Recipe syntax invalid' }
-$parent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
-$fixture = Join-Path $parent ('mp-system-temp-test-' + [Guid]::NewGuid().ToString('N'))
-$target = Join-Path $fixture 'Temp'
-$outside = Join-Path $fixture 'Unrelated'
-New-Item -ItemType Directory -Path $target,$outside | Out-Null
+
+# FileBasicInfo can set change time too. Setting just LastWriteTime leaves a freshly created file young.
+Add-Type -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class TempFixtureTimes {
+    [StructLayout(LayoutKind.Sequential)]
+    struct Basic { public long Creation, Access, Write, Change; public uint Attributes; }
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint mode, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool SetFileInformationByHandle(SafeFileHandle handle, int kind, ref Basic info, uint size);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    [return: MarshalAs(UnmanagedType.U1)]
+    static extern bool CreateSymbolicLinkW(string link, string target, uint flags);
+    public static int FileLink(string link, string target) {
+        // Developer Mode permits unprivileged file symlinks. Older Windows accepts flags=0 only.
+        if (CreateSymbolicLinkW(link, target, 2) || CreateSymbolicLinkW(link, target, 0)) return 0;
+        return Marshal.GetLastWin32Error();
+    }
+    public static void Set(string path, long age, long change) {
+        using (var h = CreateFileW(path, 0x100, 7, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero)) {
+            if (h.IsInvalid) throw new Win32Exception();
+            var v = new Basic { Creation=age, Access=age, Write=age, Change=change };
+            if (!SetFileInformationByHandle(h, 0, ref v, (uint)Marshal.SizeOf(typeof(Basic)))) throw new Win32Exception();
+        }
+    }
+}
+'@
+$old = [DateTime]::UtcNow.AddDays(-10).ToFileTimeUtc()
+function Age([string]$path) { [TempFixtureTimes]::Set($path, $old, $old) }
+function Make-File([string]$path, [long]$bytes = 16) {
+    $file = [IO.File]::Create($path)
+    try { $file.SetLength($bytes) } finally { $file.Dispose() }
+    Age $path
+    return $path
+}
+function Make-Dir([string]$path) { return [IO.Directory]::CreateDirectory($path).FullName }
+
+$base = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+$fixture = Join-Path $base ('mp-system-temp-test-' + [guid]::NewGuid().ToString('N'))
+$windows = Make-Dir (Join-Path $fixture 'Windows')
+$root = Make-Dir (Join-Path $windows 'Temp')
+$users = Make-Dir (Join-Path $fixture 'Users')
+$outside = Make-Dir (Join-Path $fixture 'Unrelated')
+$file = Join-Path $fixture 'recipe.ps1'
+$script:productType = 1
+$script:profiles = @()
+$script:loadBeforeUnit = $null
+function Get-CimInstance($ClassName, $Filter, $Property, $ErrorAction) {
+    switch ($ClassName) {
+        'Win32_LogicalDisk' { return [pscustomobject]@{ DeviceID='C:'; FreeSpace=2GB; Size=100GB; FileSystem='NTFS'; DriveType=3 } }
+        'Win32_OperatingSystem' { return [pscustomobject]@{ ProductType=$script:productType; SystemDrive='C:' } }
+        'Win32_UserProfile' {
+            if ($Filter -match "SID\s*=\s*'([^']+)'") {
+                $sid = $Matches[1]
+                $profile = $script:profiles | Where-Object SID -eq $sid
+                if ($sid -eq $script:loadBeforeUnit) { $profile.Loaded = $true }
+                return $profile
+            }
+            return $script:profiles
+        }
+        default { throw "Unexpected fixture CIM class $ClassName" }
+    }
+}
+function Root-Literal([string]$value) { return "'" + $value.Replace("'", "''") + "'" }
+function Add-Profile([string]$name, [string]$sid, [bool]$special=$false, [bool]$roaming=$false) {
+    $homePath = Make-Dir (Join-Path $users $name)
+    $script:profiles += [pscustomobject]@{ SID=$sid; LocalPath=$homePath; Loaded=$false; Special=$special; RoamingConfigured=$roaming }
+    $tempPath = Make-Dir (Join-Path $homePath 'AppData\Local\Temp')
+    return (Make-File (Join-Path $tempPath 'old.tmp'))
+}
+function Write-FixtureRecipe([string]$targetRoot) {
+    $redirected = $body
+    if ($body.Contains('$root = ''C:\Windows\Temp''')) {
+        # Exercise the legacy catalog bytes against the same new fixtures until R1 replaces them.
+        $parents = 'foreach ($parent in @(''C:\'', ''C:\Windows'', $root)) {'
+        if (!$body.Contains($parents)) { throw 'Unknown legacy root block' }
+        $redirected = $redirected.Replace($parents, 'foreach ($parent in @($root)) {')
+        $redirected = $redirected.Replace('$root = ''C:\Windows\Temp''', '$root = ' + (Root-Literal $targetRoot))
+    } else {
+        foreach ($entry in ([ordered]@{ SystemRoot=$windows; WindowsTemp=$targetRoot; UsersRoot=$users; ProfileTempTail='AppData\Local\Temp' }).GetEnumerator()) {
+            $pattern = '(?im)^(\s*\$' + $entry.Key + '\s*=\s*)[''"][^''"\r\n]*[''"]'
+            if ([regex]::Matches($redirected, $pattern).Count -ne 1) { throw "Missing literal root $($entry.Key)" }
+            $redirected = [regex]::Replace($redirected, $pattern, { param($m) $m.Groups[1].Value + (Root-Literal $entry.Value) })
+        }
+    }
+    # Never run an unredirected filesystem root on the CI host.
+    if ($redirected -match '(?i)[''"]C:\\(?:Windows\\Temp|Users)(?:\\|[''"])') { throw 'Fixture root substitution incomplete' }
+    [IO.File]::WriteAllText($file, $redirected)
+}
+function Run-Fixture([scriptblock]$afterMeasure) {
+    $lines = @(& $file | ForEach-Object {
+        $_
+        if ($afterMeasure -and $_ -like 'MP-PRESTATE-V1 *') { & $afterMeasure }
+    })
+    return @{ Lines=$lines; Exit=$LASTEXITCODE }
+}
+
+$links = [Collections.Generic.List[string]]::new()
+$fileLinks = [Collections.Generic.List[string]]::new()
+$held = [Collections.Generic.List[IDisposable]]::new()
 try {
-    $old = Join-Path $target 'old[1].tmp'; $recent = Join-Path $target 'recent.tmp'
-    Set-Content -LiteralPath $old -Value 'synthetic'; Set-Content -LiteralPath $recent -Value 'synthetic'
-    (Get-Item -LiteralPath $old).LastWriteTime = (Get-Date).AddDays(-2)
-    $nested = New-Item -ItemType Directory -Path (Join-Path $target 'nested')
-    $nestedFile = Join-Path $nested.FullName 'old.tmp'; $unrelated = Join-Path $outside 'keep.tmp'
-    Set-Content -LiteralPath $nestedFile -Value 'synthetic'; Set-Content -LiteralPath $unrelated -Value 'synthetic'
-    (Get-Item -LiteralPath $nestedFile).LastWriteTime = (Get-Date).AddDays(-2)
-    (Get-Item -LiteralPath $unrelated).LastWriteTime = (Get-Date).AddDays(-2)
-    New-Item -ItemType Junction -Path (Join-Path $target 'linked') -Target $outside | Out-Null
-    # Execute the exact recipe logic with only the fixed root and ancestry changed to this fixture.
-    $rootLine = '$root = ''C:\Windows\Temp'''
-    $parentsLine = 'foreach ($parent in @(''C:\'', ''C:\Windows'', $root)) {'
-    if (-not $body.Contains($rootLine) -or -not $body.Contains($parentsLine)) { throw 'Fixture substitutions no longer match the recipe' }
-    $script = $body.Replace($rootLine, '$root = ''' + $target.Replace("'", "''") + "'")
-    $script = $script.Replace($parentsLine, 'foreach ($parent in @($root)) {')
-    $script = $script -replace '(?m)^exit 0\r?$', ''
-    & ([ScriptBlock]::Create($script)) | Out-Null
-    if (Test-Path -LiteralPath $old) { throw 'Old ordinary file was not removed' }
-    foreach ($keep in @($recent,$nestedFile,$unrelated)) { if (-not (Test-Path -LiteralPath $keep)) { throw 'Protected fixture file was removed' } }
-    $linkedRoot = Join-Path $fixture 'LinkedRoot'
-    New-Item -ItemType Junction -Path $linkedRoot -Target $outside | Out-Null
-    $linkedScript = $script.Replace($target.Replace("'", "''"), $linkedRoot.Replace("'", "''"))
+    Write-FixtureRecipe $root
+    $small = Make-File (Join-Path $root 'small.tmp')
+    $result = Run-Fixture
+    Expect 'below floor leaves the old file and exits zero with the fixed sentence' ($result.Exit -eq 0 -and
+        [IO.File]::Exists($small) -and $result.Lines -ccontains 'Temporary files older than 7 days total less than 100 MB. Nothing was changed.')
+
+    $eligible = Make-Dir (Join-Path $root 'old-unit')
+    $large = Make-File (Join-Path $eligible 'old[1].tmp') 110MB
+    Age $eligible
+    $twoDays = Make-File (Join-Path $root 'two-days.tmp')
+    $twoDaysAgo = [DateTime]::UtcNow.AddDays(-2).ToFileTimeUtc()
+    [TempFixtureTimes]::Set($twoDays, $twoDaysAgo, $twoDaysAgo)
+    $young = Make-Dir (Join-Path $root 'young-sibling')
+    $keep = Make-File (Join-Path $young 'old.tmp')
+    [IO.File]::WriteAllText((Join-Path $young 'young.tmp'), 'new')
+    Age $young
+    $changed = Make-Dir (Join-Path $root 'young-change-time')
+    $changedFile = Make-File (Join-Path $changed 'changed.tmp')
+    [TempFixtureTimes]::Set($changedFile, $old, [DateTime]::UtcNow.ToFileTimeUtc())
+    Age $changed
+    $freshDirectory = Make-Dir (Join-Path $root 'young-directory')
+    $freshChild = Make-File (Join-Path $freshDirectory 'old.tmp')
+    $protected = @{}
+    foreach ($mode in 'exclusive','read-share-delete','mapped') {
+        $unit = Make-Dir (Join-Path $root $mode)
+        $protected[$mode] = @(Make-File (Join-Path $unit 'sibling.tmp'); Make-File (Join-Path $unit 'held.tmp'))
+        Age $unit
+        $name = $protected[$mode][1]
+        if ($mode -eq 'mapped') {
+            $mapping = [IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile($name, [IO.FileMode]::Open)
+            $held.Add($mapping.CreateViewAccessor())
+            $held.Add($mapping)
+        } else {
+            $share = if ($mode -eq 'exclusive') { [IO.FileShare]::None } else { [IO.FileShare]::Read -bor [IO.FileShare]::Delete }
+            $held.Add([IO.File]::Open($name, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share))
+        }
+    }
+    $untouched = Make-File (Join-Path $outside 'other.tmp')
+    $junction = Join-Path $root 'linked'
+    New-Item -ItemType Junction -Path $junction -Target $outside | Out-Null
+    $links.Add($junction)
+    $hard = Join-Path $root 'hard.tmp'
+    New-Item -ItemType HardLink -Path $hard -Target $untouched | Out-Null
+    Age $hard
+    $later = Make-Dir (Join-Path $root 'new-after-measure')
+    $initial = Make-File (Join-Path $later 'original.tmp')
+    Age $later
+    $swap = Make-Dir (Join-Path $root 'swap')
+    $child = Make-Dir (Join-Path $swap 'child')
+    $swapSibling = Make-File (Join-Path $swap 'sibling.tmp')
+    $null = Make-File (Join-Path $child 'old.tmp')
+    Age $child; Age $swap
+    $offlineUnit = Make-Dir (Join-Path $root 'offline-unit')
+    $offlineSibling = Make-File (Join-Path $offlineUnit 'keep.tmp')
+    $offlineFile = Make-File (Join-Path $offlineUnit 'offline.tmp')
+    [IO.File]::SetAttributes($offlineFile, [IO.File]::GetAttributes($offlineFile) -bor [IO.FileAttributes]::Offline)
+    Age $offlineFile; Age $offlineUnit
+    $linkFile = Join-Path $root 'file-link.tmp'
+    $linkError = [TempFixtureTimes]::FileLink($linkFile, $untouched)
+    if ($linkError -eq 0) {
+        $fileLinks.Add($linkFile)
+        Age $linkFile
+    } elseif ($linkError -eq 1314 -and !$env:GITHUB_ACTIONS) {
+        Write-Output 'SKIP file symlink fixture needs Windows symlink privilege or Developer Mode'
+    } else {
+        Expect "file symlink fixture created (Windows error $linkError)" $false
+    }
+    $sid = 'S-1-5-21-111-222-333-'
+    $signedOut = Add-Profile 'SignedOut' ($sid+'1001')
+    $login = Add-Profile 'MidLogin' ($sid+'1002')
+    $unitLogin = Add-Profile 'BeforeUnit' ($sid+'1003')
+    $roaming = Add-Profile 'Roaming' ($sid+'1004') $false $true
+    $special = Add-Profile 'Special' ($sid+'1005') $true
+    $odd = Add-Profile 'OtherSid' 'S-1-5-18'
+    foreach ($part in 'AppData','Local') {
+        $homePath = Make-Dir (Join-Path $users ('Linked'+$part))
+        $ancestor = if ($part -eq 'AppData') { $homePath } else { Make-Dir (Join-Path $homePath 'AppData') }
+        $destination = Make-Dir (Join-Path $outside $part)
+        $tail = if ($part -eq 'AppData') { 'Local\Temp' } else { 'Temp' }
+        $sentinel = Make-File (Join-Path (Make-Dir (Join-Path $destination $tail)) 'keep.tmp')
+        $link = Join-Path $ancestor $part
+        New-Item -ItemType Junction -Path $link -Target $destination | Out-Null
+        $links.Add($link)
+        $script:profiles += [pscustomobject]@{ SID=$sid+(1100+$links.Count); LocalPath=$homePath; Loaded=$false; Special=$false; RoamingConfigured=$false }
+    }
+    $duringMeasure = $false
+    $result = Run-Fixture {
+        $script:duringMeasure = [IO.File]::Exists($large)
+        [IO.File]::WriteAllText((Join-Path $later 'new.tmp'), 'after measurement')
+        ($script:profiles | Where-Object SID -eq ($sid+'1002')).Loaded = $true
+        $script:loadBeforeUnit = $sid+'1003'
+        $moved = Join-Path $outside 'moved-child'
+        if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($child)) -ne $swap -or
+            [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($moved)) -ne $outside) { throw 'Fixture swap path refused' }
+        [IO.Directory]::Move($child, $moved)
+        New-Item -ItemType Junction -Path $child -Target $outside | Out-Null
+        $links.Add($child)
+    }
+    Expect 'prestate is the first line and precedes any delete' ($result.Lines[0] -like 'MP-PRESTATE-V1 *' -and $duringMeasure)
+    Expect 'old nested unit removed' ($result.Exit -eq 0 -and ![IO.File]::Exists($large))
+    Expect 'a two-day-old root file is kept for seven days' ([IO.File]::Exists($twoDays))
+    Expect 'directories kept' ([IO.Directory]::Exists($eligible))
+    Expect 'one young file keeps the unit' ([IO.File]::Exists($keep) -and [IO.File]::Exists((Join-Path $young 'young.tmp')))
+    Expect 'old write and creation with young change time keeps the unit' ([IO.File]::Exists($changedFile))
+    Expect 'young folder keeps the unit' ([IO.File]::Exists($freshChild))
+    foreach ($mode in $protected.Keys) {
+        Expect "held $mode keeps the whole unit" ([IO.File]::Exists($protected[$mode][0]) -and [IO.File]::Exists($protected[$mode][1]))
+    }
+    Expect 'junction not followed' ([IO.Directory]::Exists($junction) -and [IO.File]::Exists($untouched))
+    if ($fileLinks.Count) { Expect 'file symlink not followed' ([IO.File]::Exists($linkFile) -and [IO.File]::Exists($untouched)) }
+    Expect 'swap after measurement does not follow the junction or delete its sibling' ([IO.File]::Exists($untouched) -and [IO.File]::Exists($swapSibling))
+    Expect 'offline attribute drops the whole unit' ([IO.File]::Exists($offlineFile) -and [IO.File]::Exists($offlineSibling))
+    Expect 'hard link loses only the temp name' (![IO.File]::Exists($hard) -and [IO.File]::Exists($untouched))
+    Expect 'file written after measure keeps the unit' ([IO.File]::Exists($initial) -and [IO.File]::Exists((Join-Path $later 'new.tmp')))
+    Expect 'signed-out profile can release old temp files' (![IO.File]::Exists($signedOut))
+    Expect 'profile loaded after measure deletes nothing' ([IO.File]::Exists($login))
+    Expect 'Loaded flips before a unit' ([IO.File]::Exists($unitLogin))
+    Expect 'roaming, special and odd-SID profiles skipped' ([IO.File]::Exists($roaming) -and [IO.File]::Exists($special) -and [IO.File]::Exists($odd))
+    Expect 'AppData or Local junction refuses the profile' ([IO.File]::Exists((Join-Path $outside 'AppData\Local\Temp\keep.tmp')) -and
+        [IO.File]::Exists((Join-Path $outside 'Local\Temp\keep.tmp')))
+
+    $server = Make-Dir (Join-Path $windows 'ServerTemp')
+    Write-FixtureRecipe $server
+    $script:productType = 3
+    $direct = Make-File (Join-Path $server 'root.tmp') 110MB
+    $subdir = Make-Dir (Join-Path $server 'program')
+    $subfile = Make-File (Join-Path $subdir 'needed.tmp')
+    Age $subdir
+    $result = Run-Fixture
+    Expect 'server mode touches only root files' ($result.Exit -eq 0 -and ![IO.File]::Exists($direct) -and [IO.File]::Exists($subfile) -and [IO.File]::Exists($unitLogin))
+
+    $busyRoot = Make-Dir (Join-Path $windows 'BusyTemp')
+    Write-FixtureRecipe $busyRoot
+    $locked = Make-File (Join-Path $busyRoot 'locked.tmp') 110MB
+    $held.Add([IO.File]::Open($locked, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None))
+    $result = Run-Fixture
+    $measured = if ($result.Lines[0] -like 'MP-PRESTATE-V1 *') { $result.Lines[0].Substring(15) | ConvertFrom-Json }
+    Expect 'measure counts a share-zero candidate without opening it' ($null -ne $measured -and $measured.candidate_bytes -eq 110MB)
+    Expect 'nothing removed exits one with the fixed sentence' ($result.Exit -eq 1 -and [IO.File]::Exists($locked) -and $result.Lines -ccontains 'No temporary file could be removed.')
+    $measuresUnits = $body -match '(?im)^\s*function\s+Measure-Unit\b'
+    Expect 'caps apply to measured units' $measuresUnits
+    if ($measuresUnits) {
+        $script:productType = 1
+        $script:profiles = @()
+        $capRoot = Make-Dir (Join-Path $windows 'CapTemp')
+        Write-FixtureRecipe $capRoot
+        $overSize = Make-Dir (Join-Path $capRoot 'oversize')
+        for ($i = 0; $i -lt 2001; $i++) { $null = Make-File (Join-Path $overSize "$i.tmp") 0 }
+        Age $overSize
+        $levels = @(Make-Dir (Join-Path $capRoot 'overdepth'))
+        for ($i = 0; $i -lt 17; $i++) { $levels += Make-Dir (Join-Path $levels[-1] 'd') }
+        $deep = Make-File (Join-Path $levels[-1] 'deep.tmp') 0
+        for ($i = $levels.Count-1; $i -ge 0; $i--) { Age $levels[$i] }
+        $result = Run-Fixture
+        $measured = $result.Lines[0].Substring(15) | ConvertFrom-Json
+        Expect '2001-file and depth-17 units drop as a whole' ($result.Exit -eq 0 -and $measured.candidate_files -eq 0 -and [IO.File]::Exists($deep))
+        for ($i = 0; $i -lt 51; $i++) {
+            $unit = Make-Dir (Join-Path $capRoot "u$i")
+            $count = if ($i -lt 50) { 1000 } else { 1 }
+            for ($j = 0; $j -lt $count; $j++) { $null = Make-File (Join-Path $unit "$j.tmp") 0 }
+            Age $unit
+        }
+        $result = Run-Fixture
+        $measured = $result.Lines[0].Substring(15) | ConvertFrom-Json
+        Expect '50001 candidates stop cleanly at the file cap' ($result.Exit -eq 0 -and $measured.candidate_files -gt 0 -and $measured.candidate_files -le 50000)
+    }
+    Write-FixtureRecipe $junction
     $refused = $false
-    try { & ([ScriptBlock]::Create($linkedScript)) | Out-Null } catch { $refused = $true }
-    if (-not $refused -or -not (Test-Path -LiteralPath $unrelated)) { throw 'Linked root was not safely refused' }
-    Write-Output 'PASS system temp recipe: old literal file only; fresh files, subfolders and junction targets retained; linked root refused'
+    try { $result = Run-Fixture; $refused = $result.Exit -ne 0 } catch { $refused = $true }
+    Expect 'root junction refuses' ($refused -and [IO.File]::Exists($untouched))
 } finally {
+    foreach ($handle in $held) { $handle.Dispose() }
     $resolved = (Resolve-Path -LiteralPath $fixture).Path
-    if (-not $resolved.StartsWith($parent + '\', [StringComparison]::OrdinalIgnoreCase) -or [IO.Path]::GetFileName($resolved) -notlike 'mp-system-temp-test-*') { throw 'Fixture cleanup path refused' }
+    if ([IO.Path]::GetDirectoryName($resolved) -ne $base -or [IO.Path]::GetFileName($resolved) -cnotmatch '^mp-system-temp-test-[a-f0-9]{32}$') { throw 'Unexpected fixture cleanup path' }
+    foreach ($link in $fileLinks) { [IO.File]::Delete($link) }
+    foreach ($link in $links) { if ([IO.Directory]::Exists($link)) { [IO.Directory]::Delete($link) } }
     Remove-Item -LiteralPath $resolved -Recurse -Force
 }
+if ($failures.Count) { exit 1 }
+exit 0

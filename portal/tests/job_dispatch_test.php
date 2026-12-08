@@ -8,6 +8,40 @@ declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
+// Run the real dispatcher against a recording mint. The parent still exercises the real mint/PDO.
+if (($argv[1] ?? '') === '--capture-recipe-options') {
+    $dir = sys_get_temp_dir().'/mp-dispatch-opts-'.bin2hex(random_bytes(8));
+    mkdir($dir, 0700);
+    register_shutdown_function(static function () use ($dir): void {
+        foreach (glob($dir.'/*.php') as $file) unlink($file);
+        rmdir($dir);
+    });
+    copy(__DIR__.'/../lib/job_dispatch.php', $dir.'/job_dispatch.php');
+    file_put_contents($dir.'/jobs.php', '<?php');
+    function repair_execution_required(PDO $pdo, int $agentId): bool { return $GLOBALS['fenced']; }
+    function mp_job_insert(PDO $pdo, int $agentId, ?int $uid, string $type, string $body, array $opts): int {
+        $GLOBALS['minted'][] = $opts;
+        return 17;
+    }
+    function mp_job_active_tenant_effect(PDO $pdo, int $agentId, int $jobId, callable $send): mixed { return $send($pdo); }
+    require $dir.'/job_dispatch.php';
+    $pdo = new class extends PDO { public function __construct() {} };
+    $input = ['person_act'=>['user_id'=>3, 'entry'=>'agent_queue_job', 'script_run_id'=>null],
+        'execution'=>['kind'=>'operator']];
+    $observed = [];
+    foreach (['fenced', 'realtime', 'offline'] as $branch) {
+        $GLOBALS['fenced'] = $branch === 'fenced';
+        $GLOBALS['minted'] = [];
+        $result = mp_job_dispatch_rt($pdo, 7, 3, 'powershell', 'Get-Date', $input,
+            static fn()=>$branch !== 'offline', static fn()=>['delivered'=>true], static fn()=>true);
+        $opts = $GLOBALS['minted'][0] ?? [];
+        $observed[$branch] = count($GLOBALS['minted']) === 1 && $result['path'] === ($branch === 'realtime' ? 'realtime' : 'poll')
+            && ($opts['execution'] ?? null) === $input['execution'] && ($opts['person_act'] ?? null) === $input['person_act'];
+    }
+    echo json_encode($observed, JSON_THROW_ON_ERROR);
+    exit(0);
+}
+
 $MP_DISPATCH_TEST_TENANT_ID = 7;
 function tenant_require(): int
 {
@@ -336,6 +370,17 @@ $askedOffline = 0;
 mp_job_dispatch_rt($pdo, 7, 3, 'powershell', 'Get-Date', [], $offline, static fn () => [],
     static function (int $aid) use (&$askedOffline): bool { $askedOffline++; return true; });
 t('P: an offline agent is not even asked', $askedOffline === 0);
+
+$child = proc_open([PHP_BINARY, __FILE__, '--capture-recipe-options'], [1=>['pipe','w'], 2=>STDERR], $pipes);
+$captured = [];
+if (is_resource($child)) {
+    $json = stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    if (proc_close($child) === 0) $captured = json_decode($json, true) ?? [];
+}
+foreach (['fenced', 'realtime', 'offline'] as $branch) {
+    t("execution and person_act forwarded on the $branch branch", ($captured[$branch] ?? null) === true);
+}
 
 echo "\n";
 if ($FAIL > 0) { echo "PHASE 1.6.3 DISPATCH TESTS FAILED: $FAIL of " . ($PASS + $FAIL) . " failed.\n"; exit(1); }

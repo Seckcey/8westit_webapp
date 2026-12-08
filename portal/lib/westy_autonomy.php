@@ -5,6 +5,7 @@ require_once __DIR__.'/westy_workflow_policy.php';
 require_once __DIR__.'/westy_probe_policy.php';
 require_once __DIR__.'/westy_adaptive.php';
 require_once __DIR__.'/westy_sponsor.php';
+require_once __DIR__.'/westy_recipe_allow.php';
 
 function westy_autonomy_classes():array { return ['C0','C1','C2-updates','C2','C3','C4']; }
 function westy_autonomy_levels():array { return ['off','propose','auto_notify','auto']; }

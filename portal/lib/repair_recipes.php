@@ -623,3 +623,28 @@ function westy_repair_original_threshold_clear(array $recipe, mixed $value, mixe
         default => false,
     };
 }
+
+function westy_temp_cleanup_tried(PDO $pdo, int $agentId, int $sinceTs): bool
+{
+    return false;
+}
+
+function westy_repair_temp_failure_note(string $rule, array $attempt, string $status, mixed $exitCode): string
+{
+    return '';
+}
+
+function westy_repair_reclaimed_bytes(array $prestateValues, string $valueKind, mixed $afterValue): ?int
+{
+    return null;
+}
+
+function westy_repair_compact_failure_note(string $rule, array $attempt, string $status, mixed $exitCode): string
+{
+    return '';
+}
+
+function westy_repair_compact_gain(array $prestateValues, mixed $afterFreeValue, string $valueKind): array
+{
+    return ['state'=>'unknown', 'gain_bytes'=>null];
+}

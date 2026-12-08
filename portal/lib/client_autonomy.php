@@ -327,3 +327,13 @@ function client_autonomy_consent_revoke(PDO $pdo,int $client,int $id):void
             ['client_id'=>$old['client_id'],'consent_id'=>$id,'old'=>['revoked_at'=>null],'new'=>['revoked_at'=>$now,'revoked_by'=>$actor['id']]],JSON_THROW_ON_ERROR),'',true);
     });
 }
+
+function client_autonomy_recipe_allow(PDO $pdo, int $client, int $revision, string $catalogKey, string $reason): void
+{
+    throw new DomainException('Not available yet.');
+}
+
+function client_autonomy_recipe_stop(PDO $pdo, int $client, int $revision, string $catalogKey, string $reason): void
+{
+    throw new DomainException('Not available yet.');
+}

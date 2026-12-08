@@ -60,6 +60,32 @@ t('category counts are pinned at 20/23/21/8',
     && count($byCat['remediation']) === 21 && count($byCat['security']) === 8);
 
 $byKey = array_column($cat, null, 'key');
+require_once __DIR__.'/../lib/script_catalog_pins.php';
+$tempBody = $byKey['maint_clear_temp']['body'];
+$tempProfile = mp_catalog_self_heal_profile('maint_clear_temp');
+t('temp keeps its reviewed profile', array_map(static fn($k)=>$tempProfile[$k],
+    ['cooldown_min','max_per_day','verification_timeout_min','circuit_failure_limit','circuit_window_min','tenant_hourly_cap'])
+    === [360,2,15,2,1440,10]);
+t('temp cleanup uses no path delete, recursive cmdlet or environment temp root',
+    !preg_match('/Remove-Item|-Recurse\b|\$env:(?:TEMP|TMP)\b|GetTempPath/i', $tempBody));
+foreach (['maint_clear_temp', 'fix_compact_os', 'diag_compact_os_due', 'undo_compact_os'] as $key) {
+    $body = $byKey[$key]['body'] ?? null;
+    t("$key is ASCII with its current literal pin", is_string($body) && isset(MP_SCRIPT_CATALOG_PINS[$key])
+        && !preg_match('/[^\x09\x0a\x20-\x7e]/', str_replace("\r\n", "\n", $body))
+        && hash_equals(MP_SCRIPT_CATALOG_PINS[$key], hash('sha256', str_replace(["\r\n", "\r"], "\n", $body))));
+}
+$recyclePins = [
+    'd'=>'eeb8b6ddccbaf5d1f4d772c5b7cfd5cbf720a55defd031a481eb275bb017815f',
+    'e'=>'1c4e589d170f8ea0d640e8483ae5c2f5adb8cbadcb1ef85241f1ba7528b6ed80',
+    'f'=>'1ccd7257244f7551f9e048773c6f9a63136d009631a41e05d8f81709b1873d28',
+    'g'=>'47b89b69a1b9b644cc457587a09e60495ef9b9ab56662c91a3bc863e784b582e',
+    'h'=>'7628202c5de498616810585df4cb564b384b8c685300fe337fe3ba6df8cb9bb8',
+];
+foreach ($recyclePins as $drive=>$hash) {
+    $key = 'maint_recycle_cleanup_'.$drive;
+    t("$key retains its reviewed body and pin", MP_SCRIPT_CATALOG_PINS[$key] === $hash
+        && hash('sha256', str_replace("\r\n", "\n", $byKey[$key]['body'])) === $hash);
+}
 $newKeys = [
     'maint_milepost_disposable_staging_cleanup',
     'diag_component_store_checkhealth', 'diag_time_sync_status',

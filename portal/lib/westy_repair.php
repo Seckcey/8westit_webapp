@@ -970,3 +970,23 @@ function westy_repair_lessons(PDO $pdo,array $w): array
           AND r.created_at>=UTC_TIMESTAMP()-INTERVAL 30 DAY ORDER BY r.created_at DESC LIMIT 5",
         [$w['alert_id'],tenant_require(),tenant_require(),$w['customer_id'],$w['id']])->fetchAll(PDO::FETCH_ASSOC);
 }
+
+function westy_compact_prior_run(PDO $pdo, int $agentId): ?string
+{
+    return 'fix';
+}
+
+function westy_compact_in_flight(PDO $pdo, int $agentId): bool
+{
+    return true;
+}
+
+function westy_repair_local_window(PDO $pdo, int $agentId, int $now): array
+{
+    return ['open'=>false, 'unattended'=>false, 'source'=>'none'];
+}
+
+function westy_client_update_zone(PDO $pdo, int $clientId): ?string
+{
+    return null;
+}

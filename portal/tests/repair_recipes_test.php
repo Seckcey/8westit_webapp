@@ -1,9 +1,66 @@
 <?php
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
+if (in_array('--temp-history', $argv, true)) {
+    // The shared standing-approval fixture supplies the real tenant seam and payload hash.
+    // It runs separately from the policy doubles used by the original database-free tests.
+    require_once __DIR__.'/automation_standing_fixture.php';
+    $history = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+    $root = standing_test_application($history);
+    require_once $root.'/lib/repair_recipes.php';
+    $temp = array_column(mp_builtin_script_catalog(), 'body', 'key')['maint_clear_temp'];
+    $facts = westy_repair_prestate_parse(westy_repair_recipe('disk_pct:C:'), 'disk_pct:C:',
+        'MP-PRESTATE-V1 {"free_bytes":1073741824,"size_bytes":10737418240,"candidate_files":2,"candidate_bytes":104857600}');
+    $history->exec("CREATE TABLE agents(id INTEGER PRIMARY KEY, tenant_id INTEGER, client_id INTEGER, is_archived INTEGER);
+        INSERT INTO agents VALUES(1,1,1,0),(2,1,1,0),(3,2,2,0);
+        CREATE TABLE clients(id INTEGER PRIMARY KEY, tenant_id INTEGER); INSERT INTO clients VALUES(1,1),(2,2);
+        CREATE TABLE alerts(id INTEGER PRIMARY KEY, agent_id INTEGER, rule_key TEXT); INSERT INTO alerts VALUES(1,1,'disk_pct:C:');
+        CREATE TABLE westy_alert_workflows(id TEXT, tenant_id INTEGER, agent_id INTEGER, session_id INTEGER, alert_id INTEGER);
+        INSERT INTO westy_alert_workflows VALUES('temp-case',1,1,1,1);
+        CREATE TABLE automation_runs(id INTEGER, agent_id INTEGER, automation_id INTEGER, alert_id INTEGER, job_id INTEGER);
+        INSERT INTO automation_runs VALUES(1,1,1,1,9);
+        CREATE TABLE repair_executions(generation INTEGER, tenant_id INTEGER, client_id INTEGER, agent_id INTEGER,
+            job_id INTEGER, owner_kind TEXT, session_id INTEGER, script_sha256 TEXT, delivered_at TEXT, refused_at TEXT);
+        CREATE TABLE westy_repair_attempts(workflow_id TEXT, tenant_id INTEGER, automation_run_id INTEGER,
+            script_sha256 TEXT, prestate_state TEXT, prestate_json TEXT, prestate_sha256 TEXT);
+        CREATE TABLE completed_run(payload TEXT, exit_code INTEGER, finished_at TEXT);
+        CREATE VIEW jobs AS SELECT 9 AS id, 1 AS agent_id, 'powershell' AS job_type, 'done' AS status, * FROM completed_run");
+    $pin = mp_approval_body_hash($temp);
+    $at = gmdate('Y-m-d H:i:s', time()-600);
+    $history->prepare('INSERT INTO completed_run VALUES(?,0,?)')->execute([$temp,$at]);
+    $history->prepare("INSERT INTO repair_executions VALUES(7,1,1,1,9,'automation',1,?,?,NULL)")->execute([$pin,$at]);
+    $history->prepare("INSERT INTO westy_repair_attempts VALUES('temp-case',1,1,?,'captured',?,?)")->execute([$pin,$facts['json'],$facts['sha256']]);
+    $since = time()-7*86400;
+    $tried = static fn(int $agent, int $cutoff) => westy_temp_cleanup_tried($history, $agent, $cutoff);
+    $checks = ['captured temp fixture is valid'=>$facts['state'] === 'captured',
+        'temp tried accepts delivered exit zero'=>$tried(1,$since)];
+    $history->exec('UPDATE completed_run SET exit_code=1');
+    $checks['temp tried accepts delivered exit one'] = $tried(1,$since);
+    $checks['temp tried rejects a different agent'] = !$tried(2,$since);
+    tenant_unbind();
+    $checks['temp tried rejects a different tenant'] = tenant_scope(2, static fn()=>!$tried(1,$since));
+    tenant_bind(1);
+    $checks['temp tried rejects old evidence'] = !$tried(1,time()-60);
+    $history->exec("UPDATE westy_repair_attempts SET prestate_state='missing'");
+    $checks['temp tried rejects missing prestate'] = !$tried(1,$since);
+    $history->exec("UPDATE westy_repair_attempts SET prestate_state='captured',prestate_sha256='damaged'");
+    $checks['temp tried rejects a damaged prestate digest'] = !$tried(1,$since);
+    $history->prepare('UPDATE westy_repair_attempts SET prestate_sha256=?')->execute([$facts['sha256']]);
+    $history->exec("UPDATE completed_run SET payload='retired temp body'");
+    $checks['temp tried rejects a retired body'] = !$tried(1,$since);
+    $history->prepare('UPDATE completed_run SET payload=?')->execute([$temp]);
+    $history->exec('UPDATE repair_executions SET delivered_at=NULL');
+    $checks['temp tried rejects a job never delivered'] = !$tried(1,$since);
+    foreach ($checks as $label=>$ok) echo ($ok ? 'PASS ' : 'FAIL ').$label."\n";
+    exit(in_array(false,$checks,true) ? 1 : 0);
+}
 require_once __DIR__.'/../lib/repair_recipes.php';
 $settings=[]; $n=0;
-function cfg($key,$default=[]){global $settings;return $settings[$key]??$default;}
+if (!function_exists('cfg')) {
+    function cfg($key,$default=[]){global $settings;return $settings[$key]??$default;}
+    function westy_policy_read(PDO $pdo):array{return ['capabilities'=>$GLOBALS['testCaps']];}
+    function westy_policy_allows(PDO $pdo,string $capability):bool{return $GLOBALS['testCaps'][$capability];}
+}
 function rr_check(bool $ok,string $message):void{global $n;if(!$ok)throw new RuntimeException($message);$n++;}
 rr_check(westy_repair_recipe_enabled(westy_repair_recipe('mem'),new PDO('sqlite::memory:'))===false,
     'loading only repair_recipes refuses memory recovery without its migration');
@@ -116,8 +173,6 @@ foreach(['disk_pct:C:','disk_free_gb:C:'] as $rule){
     rr_check(!westy_repair_cleanup_material($wrong,$script),'changed cleanup profile refused');
 }
 
-function westy_policy_read(PDO $pdo):array{return ['capabilities'=>$GLOBALS['testCaps']];}
-function westy_policy_allows(PDO $pdo,string $capability):bool{return $GLOBALS['testCaps'][$capability];}
 $policyDb=new PDO('sqlite::memory:');
 foreach ([false,true] as $allow) {
     $GLOBALS['testCaps']=['component_cleanup'=>$allow,'temporary_cleanup'=>!$allow,'computer_restart'=>!$allow];
@@ -131,4 +186,41 @@ foreach ([false,true] as $lowRisk) foreach ([false,true] as $print) {
         rr_check(westy_repair_recipe_enabled(westy_repair_recipe('svc_running:'.$name),$policyDb)===$lowRisk,'independent low-risk gate '.$name);
     rr_check(westy_repair_recipe_enabled(westy_repair_recipe('svc_running:Spooler'),$policyDb)===$print,'independent print gate');
 }
+$gib = 1073741824;
+$pre = ['free_bytes'=>2*$gib, 'size_bytes'=>100*$gib, 'candidate_files'=>10, 'candidate_bytes'=>$gib];
+$state = westy_repair_prestate_parse($free, 'disk_free_gb:C:', 'MP-PRESTATE-V1 '.json_encode($pre));
+$attempt = ['prestate_state'=>$state['state'], 'prestate_json'=>$state['json'], 'prestate_sha256'=>$state['sha256']];
+$compactValues = ['free_bytes'=>2*$gib, 'size_bytes'=>100*$gib, 'estimate_bytes'=>2*$gib];
+$gain = westy_repair_compact_gain($compactValues, 4, 'disk_free_gb');
+$compactRule = 'custom_compact_os_due:C:';
+$compact = westy_repair_recipe($compactRule);
+$compactJson = json_encode(['kind'=>'compact_os', 'free_bytes'=>2*$gib, 'size_bytes'=>100*$gib, 'state'=>'not_compact',
+    'estimate_bytes'=>2*$gib, 'cpu_class'=>'standard', 'workstation'=>false, 'on_ac'=>true,
+    'decision'=>'none', 'reason'=>'server'], JSON_THROW_ON_ERROR);
+$refusal = ['prestate_state'=>'captured', 'prestate_json'=>$compactJson, 'prestate_sha256'=>hash('sha256', $compactJson)];
+$compactNote = trim(westy_repair_compact_failure_note($compactRule, $refusal, 'done', 1));
+$expected = [
+    'temp reclaimed bytes use the free-space delta'=>westy_repair_reclaimed_bytes($pre, 'disk_free_gb', 3) === $gib,
+    'temp reclaimed bytes clamp a loss at zero'=>westy_repair_reclaimed_bytes($pre, 'disk_free_gb', 1) === 0,
+    'temp sub-resolution free-space gain omitted'=>westy_repair_reclaimed_bytes($pre, 'disk_free_gb', 2.05) === null,
+    'temp sub-resolution percentage gain omitted'=>westy_repair_reclaimed_bytes($pre, 'disk_pct', 97.5) === null,
+    'temp exit one reports that nothing could be removed'=>trim(westy_repair_temp_failure_note('disk_free_gb:C:', $attempt, 'done', 1)) === 'No temporary file could be removed.',
+    'temp exit zero has no failure note'=>westy_repair_temp_failure_note('disk_free_gb:C:', $attempt, 'done', 0) === '',
+    'CompactOS gain uses independently measured bytes'=>($gain['gain_bytes'] ?? null) === 2*$gib,
+    'CompactOS server refusal explains the captured reason'=>stripos($compactNote, 'server') !== false,
+    'CompactOS unverified refusal supplies no reason'=>westy_repair_compact_failure_note($compactRule,
+        array_replace($refusal, ['prestate_sha256'=>str_repeat('0',64)]), 'done', 1) === '',
+    'CompactOS missing gain is unknown'=>westy_repair_compact_gain([], null, 'disk_free_gb') === ['state'=>'unknown', 'gain_bytes'=>null],
+    'CompactOS only verifies a clear zero'=>is_array($compact) && westy_repair_sample_healthy($compact, 'none', 0)
+        && westy_repair_sample_healthy($compact, 'none', '0') && !westy_repair_sample_healthy($compact, 'none', 1)
+        && !westy_repair_sample_healthy($compact, 'none', 2) && !westy_repair_sample_healthy($compact, 'critical', 0),
+];
+$command = escapeshellarg(PHP_BINARY).' '.escapeshellarg(__FILE__).' --temp-history';
+passthru($command, $historyExit);
+$failed = $historyExit === 0 ? 0 : 1;
+foreach ($expected as $name=>$ok) {
+    echo ($ok ? 'PASS ' : 'FAIL ').$name."\n";
+    if (!$ok) $failed++;
+}
+if ($failed) exit(1);
 echo "PASS repair recipe evidence: $n checks\n";
