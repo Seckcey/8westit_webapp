@@ -122,7 +122,7 @@ function westy_no_action_note_block(array $recent, int $bytes): string
     return $entries && strlen($block) <= $bytes ? $block : '';
 }
 
-const WESTY_DEMAND_KEYED_ROUTES = ['agent_update_stalled','win_patch_install_failed','baseline:cpu','baseline:mem','script_signal'];
+const WESTY_DEMAND_KEYED_ROUTES = ['agent_update_stalled','win_patch_install_failed','script_signal'];
 
 function westy_demand_cause(string $ruleKey): ?string
 {

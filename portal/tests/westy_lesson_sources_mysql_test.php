@@ -74,7 +74,7 @@ function demand_checks(PDO $p, PDO $peer): void
     $open = demand_case($p,3);
     $third = demand_case($p,4,'eventlog_error_count:Application',3);
     $merged = demand_case($p,5);
-    foreach ([6,7,8] as $n) demand_case($p,$n,'baseline:cpu');
+    foreach ([6,7,8] as $n) demand_case($p,$n,'agent_update_stalled');
     demand_case($p,20,'mem');
     demand_case($p,21,'eventlog_error_count:bad/private');
     demand_case($p,22,'EVENTLOG_ERROR_COUNT:System');
@@ -87,6 +87,8 @@ function demand_checks(PDO $p, PDO $peer): void
     $expired = demand_case($p,32,openedAt:$expiredAt);
     // The seal helper uses the current time. Age its timestamp for the 60-day cutoff.
     lesson_sql($p,'UPDATE westy_alert_workflows SET log_sealed_at=? WHERE tenant_id=? AND id=?',[$expiredAt,tenant_require(),$expired]);
+    $baselineCpu = demand_case($p,33,'baseline:cpu');
+    $baselineMem = demand_case($p,34,'baseline:mem');
     $p->exec("UPDATE westy_alert_workflows SET remote_state='working' WHERE alert_id=23;
         UPDATE westy_alert_workflows SET remote_state='resolved' WHERE alert_id=24;
         UPDATE westy_alert_workflows SET pending_payload='pending' WHERE alert_id=26;
@@ -133,6 +135,7 @@ function demand_checks(PDO $p, PDO $peer): void
     sort($calls);
     s5_check($calls === $expectedCalls,'ineligible workflows never reach the status sender');
     $marked = array_column($marks(),null,'case_id');
+    s5_check(!isset($marked[$baselineCpu]) && !isset($marked[$baselineMem]),'CPU and memory baseline repairs receive no demand mark');
     s5_check($marked[$first]['result'] === 'no_fix' && $marked[$first]['cause_code'] === 'eventlog_error_count:Application'
         && (int)$marked[$first]['client_id'] === 1 && $marked[$first]['lesson_id'] === null && (int)$marked[$third]['client_id'] === 3
         && !isset($marked[$open]) && !isset($marked[$merged]) && !isset($marked[$bad]),'only positively closed unmerged tickets receive marks');

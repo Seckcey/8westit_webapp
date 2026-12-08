@@ -88,11 +88,14 @@ foreach (['not a timestamp','2026-02-30 12:00:00',null] as $invalidDate) {
 }
 source_check(!str_contains(westy_case_reference_json(['text'=>WESTY_NO_ACTION_RECALL_SEPARATOR]),trim(WESTY_NO_ACTION_RECALL_SEPARATOR)),
     'a stored note heading cannot create a new section');
-foreach (['agent_update_stalled','win_patch_install_failed','baseline:cpu','baseline:mem','script_signal',
+foreach (WESTY_DEMAND_KEYED_ROUTES as $rule) {
+    source_check(westy_route_diagnose_only($rule) && westy_repair_recipe($rule) === null,'demand SQL includes a repair route: '.$rule);
+}
+foreach (['agent_update_stalled','win_patch_install_failed','script_signal',
     'eventlog_error_count:Application','eventlog_error_count:System'] as $rule) source_check(westy_demand_cause($rule) === $rule,'demand '.$rule);
 source_check(westy_demand_cause('eventlog_error_count:Security') === 'eventlog_error_count:other','other event log');
-foreach (['mem','svc_running:Spooler','offline','','eventlog_error_count:',"eventlog_error_count:System\n"] as $rule) {
-    source_check(westy_demand_cause($rule) === null,'ineligible route');
+foreach (['mem','baseline:cpu','baseline:mem','svc_running:Spooler','offline','','eventlog_error_count:',"eventlog_error_count:System\n"] as $rule) {
+    source_check(westy_demand_cause($rule) === null,'ineligible route '.$rule);
 }
 $ticket = ['status'=>'resolved','resolved_at'=>'2026-12-01T12:00:00Z','merged_into_id'=>null];
 foreach (['resolved','needs_human','human_owned','working','closed_no_action'] as $state) {
