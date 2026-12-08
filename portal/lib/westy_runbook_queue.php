@@ -12,7 +12,7 @@ function mp_westy_runbook_queue(PDO $pdo, int $tenantId): array
         FROM westy_runbooks WHERE tenant_id=? ORDER BY updated_at DESC,id DESC',
         [$tenantId], $tenantId)->fetchAll(PDO::FETCH_ASSOC);
     $requests = tenant_query($pdo, 'SELECT cause_code,cases,clients FROM westy_recipe_requests
-        WHERE tenant_id=? ORDER BY last_seen_at DESC,cause_code', [$tenantId], $tenantId)->fetchAll(PDO::FETCH_ASSOC);
+        WHERE tenant_id=? ORDER BY cases DESC,clients DESC,last_seen_at DESC,cause_code', [$tenantId], $tenantId)->fetchAll(PDO::FETCH_ASSOC);
     return compact('lessons', 'runbooks', 'requests');
 }
 

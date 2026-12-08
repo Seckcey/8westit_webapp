@@ -11,7 +11,7 @@ Only summary text enters the lesson. The worker scrubs it again, redacts tenant 
 | Case mark | Meaning |
 | --- | --- |
 | `lesson` | The client has a new or updated verified fix. |
-| `no_fix` | The passed case has a known cause, but its healing action has no verifiable reviewed fix identity. |
+| `no_fix` | A passed case has a known cause and lacks a verifiable reviewed fix, or Safeharbor reports a resolved diagnose-only handoff with no repair attempt. |
 | `needs_person` | The Supervisor sample flagged this passed case for a person to review. |
 | `failed_note` | A later case for the same client, cause and fix ended with a negative verification or a Supervisor verdict of `void` or `fault_zero`. |
 | `not_eligible` | The cause or client binding is unknown, or a finished negative review has no applicable earlier lesson. |
@@ -22,7 +22,19 @@ An unmatched negative case waits while its review is absent or enqueued. Each re
 
 For an alert, the planner looks up the three most recent eligible lessons for the same MSP, client and exact alert rule. Each lesson shows the reviewed fix, success count and date, any later failures, the stored summaries and the fixes tried first without success. Standalone sessions use prior case history only.
 
-The planner displays prior cases, lessons and runbooks in that order, each as a JSON array under a fixed heading. A heading or newline inside a stored summary stays inside its JSON string. The planner passes the space left in its untrusted history field, at most 4,000 bytes. After reserving the fixed wording, Milepost fits up to two whole runbooks first, then up to three whole lessons and finally up to three whole prior cases. A field too short for the fixed wording carries no history.
+The planner displays prior cases, any “didn't work here” notes, lessons and runbooks in that order, each as a JSON array under a fixed heading. A heading or newline inside a stored summary stays inside its JSON string. The planner passes the space left in its untrusted history field, at most 4,000 bytes. After reserving the fixed wording, Milepost budgets for the notes first, then up to two runbooks, three lessons and three prior cases. Each entry must fit whole.
+
+## Didn't work here
+
+For the same computer and exact alert rule, Milepost reads the five most recent attempts from the past 30 days. A failed attempt qualifies only when the reviewed fix recorded a valid prestate with a matching SHA-256 and its job finished with exit code 1. Westy can show up to two distinct findings, with the date and a fixed description.
+
+| Finding | What the fix observed | Automatic hold |
+| --- | --- | --- |
+| `below_threshold` | A helper was below its threshold, or a workstation data drive had less than 1 GB of eligible Recycle Bin items. | 7 days |
+| `not_main_cause` | The CPU helper was not the main cause of the load. | 7 days |
+| `nonautomatic` | A watched service was configured with a start type other than Automatic. | 30 days |
+
+Only the newest attempt determines the hold. While it applies, Westy withholds the same reviewed fix on that computer and continues diagnosing. A newer attempt that acted or verified, a change to the reviewed script bytes, or expiry releases it. An operator can disable withholding with `westy_repairs.no_action_hold` set to the boolean `false`. Technicians can run the fix manually from **Scripts and fixes** throughout.
 
 ## Runbook records
 
@@ -49,6 +61,8 @@ Only review can incur a model charge, with up to three calls per MSP per hourly 
 
 Three `no_fix` cases at two or more clients with the same cause create one recipe request for that MSP. Later cases update its counts and first and last mark times. A request records a need for a reviewed fix and takes no action on a computer.
 
+The hourly worker also checks up to ten diagnose-only handoffs per MSP through Safeharbor's existing read-only v2 status action. It rotates through eligible cases sealed in the last 60 days. Before requesting status, it checks that the computer's current client in this MSP matches the customer on the case. It rechecks that binding before counting a resolved, unmerged ticket. Each case counts once and must have no repair attempt or mark and no void or fault-zero verdict. Status confirms ticket resolution without identifying the person who closed it. Open tickets remain eligible for a later check. Event log requests use Application, System or other. The list ranks requests by cases, clients, latest mark and then cause code.
+
 ## Lessons and runbooks in Westy
 
 Open **Westy** and choose **Lessons and runbooks**. Technicians and administrators see their MSP’s lesson totals by cause, the number of clients and the newest success. Expand a runbook’s title to read the reviewed or draft wording. The status, success count, client count, reviewer and UTC approval time are shown beside it. Recipe requests identify causes that still need a reviewed fix.
@@ -69,6 +83,6 @@ Install this entry in the system crontab for Milepost.
 17 * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/westy_lessons.php >> /srv/8west/logs/milepost/westy_lessons.log 2>&1
 ```
 
-Run `php /srv/8west/apps/milepost/current/cron/westy_lessons.php --dry-run` as the runtime user to see current counts of passed candidates, possible failure cases, expired lessons, runbook groups to check, drafts waiting for review and qualifying recipe-request groups. The preview uses the existing stored evidence, makes no model calls and writes no rows or heartbeat. A case can appear in both candidate lists when a successful repair followed an earlier failed attempt.
+Run `php /srv/8west/apps/milepost/current/cron/westy_lessons.php --dry-run` as the runtime user to see current counts of passed candidates, possible failure cases, expired lessons, runbook groups to check, drafts waiting for review and qualifying recipe-request groups. The `diagnose_only_closed_candidates` count covers local handoffs eligible for a status check. The preview reads stored evidence without calling Safeharbor or a model, writing rows or recording a heartbeat. A case can appear in both the success and failure candidate lists when a successful repair followed an earlier failed attempt.
 
-The scheduled run holds the existing per-MSP lock while it builds lessons, records failures, expires old lessons, drafts runbooks, reviews them and updates recipe requests, in that order. It writes its heartbeat under `westy_lessons` with a 3,600-second interval.
+The scheduled run holds the existing per-MSP lock while it builds lessons, records failures, expires old lessons, drafts and reviews runbooks, checks diagnose-only handoffs and updates recipe requests. The `diagnose_only_closed` counts report counted, open, unavailable and ineligible cases. It writes its heartbeat under `westy_lessons` with a 3,600-second interval.

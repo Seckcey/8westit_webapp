@@ -287,7 +287,8 @@ try {
   await writeFile(path.join(fixtureRoot,'portal','lib','tenancy.php'),'<?php');
   await writeFile(path.join(fixtureRoot,'portal','lib','westy_workflow.php'),'<?php');
   await writeFile(path.join(fixtureRoot,'portal','lib','westy_alert_queue.php'),'<?php');
-  for (const file of ['westy_case_log.php','westy_workflow_learning.php','westy_workflow_policy.php','endpoint_shell_policy.php','repair_recipes.php','westy_case_check_parser.php','script_catalog.php']) {
+  for (const file of ['westy_case_log.php','westy_workflow_learning.php','westy_workflow_policy.php','endpoint_shell_policy.php',
+    'westy_lesson_sources.php','westy_routes.php','repair_recipes.php','westy_case_check_parser.php','script_catalog.php']) {
     await writeFile(path.join(fixtureRoot,'portal','lib',file),await readFile(path.join(PORTAL,'lib',file)));
   }
   await writeFile(path.join(fixtureRoot,'portal','public','westy_diag.php'),await readFile(path.join(PUBLIC,'westy_diag.php')));
@@ -304,6 +305,7 @@ try {
   for (const file of ['westy_hub.php','westy_runbook_queue.php','activity_events.php','westy_feedback.php','westy_feedback_render.php',
     'westy_help_health.php','westy_help_health_render.php','westy_intake_notice.php','westy_stop.php','westy_workflow.php','westy_self_recovery.php','terminal_grant.php',
     'westy_workflow_policy.php','westy_workflow_learning.php','endpoint_shell_policy.php','westy_capability_policy.php','westy_workflow_continuation.php','westy_repair_continuation.php','westy_takeback.php',
+    'westy_lesson_sources.php','westy_routes.php','repair_recipes.php','script_catalog.php',
     'westy_automatic_retry.php','repair_execution.php','repair_settlement.php',
     'westy_opportunities_render.php','westy_adaptive.php','endpoint_terminal_policy.php','westy_alert_queue.php','westy_queue_policy.php','script_runs.php']) {
     await writeFile(path.join(fixtureRoot,'hub','lib',file),await readFile(path.join(PORTAL,'lib',file)));

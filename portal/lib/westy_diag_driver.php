@@ -419,13 +419,23 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 return $result['context'];
             };
             $device = westy_diag_device_context($agentRow, $attempt === 0 ? diag_agent_alerts($pdo,$agentId) : []);
+            require_once __DIR__.'/westy_alert_guides.php';
+            $guide = westy_alert_guides_for_session($pdo,$session);
+            $guideBlock = $guides = '';
+            if ($guide['instruction'] !== null) {
+                $guides = static function (int $bytes) use ($guide,&$guideBlock): string {
+                    return $guideBlock = westy_alert_guide_block($guide['rule'],$bytes);
+                };
+            }
             $turn = westy_autonomy_actor_turn($session, westy_diag_probes_for($pdo,$sid), $device, $note,
-                $instructions, $recall, $adaptive['context'] ?? '');
+                $instructions, $recall, $adaptive['context'] ?? '', $guides, $guide['instruction']);
             if($cases)audit($uid,$agentId,'assistant_diag_recall','session='.$sid.' cases='.json_encode(
                 array_map(static fn(array $case):array=>['id'=>$case['case_id'],'sha256'=>$case['case_sha256']],$cases),JSON_THROW_ON_ERROR));
             $prompt=$terminal?WESTY_TERMINAL_ALERT_PROMPT:($workflow?WESTY_WORKFLOW_PROMPT:westy_diag_system_prompt());
             if($adaptive)$prompt.="\n".WESTY_ADAPTIVE_PROMPT;
             if($retryAt!==null&&($wait=westy_diag_infra_retry_wait($pdo,$session,$retryAt))!==null)return $wait;
+            if ($guideBlock !== '') audit($uid,$agentId,'assistant_diag_guides','session='.$sid
+                .' guides='.implode(',',westy_alert_guide_ids($guideBlock)).' catalog='.help_catalog_index('staff')['version']);
             $r = ai_staff_complete($pdo,'planner',$prompt,$turn,westy_diag_schema(),$aiSelection);
         }
         if (!westy_queue_session_can_dispatch($pdo,$sid)) return 'The queue stopped or changed while Westy was responding. No command was sent.';

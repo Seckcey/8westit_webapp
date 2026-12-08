@@ -19,6 +19,9 @@
  */
 declare(strict_types=1);
 
+/** Reviewed protection alert families for staff guide lookup. */
+const WESTY_ALERT_PROTECTION_GUIDE_FAMILIES = ['av_signature_age_days','av_rtp_enabled','rw_canary_tripped'];
+
 /** Westy's grounding prompt: real UI vocabulary only + the advise-never-act constitution. */
 function westy_chat_system_prompt(): string
 {
