@@ -75,6 +75,7 @@ $keep = [
     'admin' => array_merge($setup, [
         ['how do I approve a script', 'mp-approvals'],
         ['how do I roll back an update plan', 'mp-update-plans'],
+        ['how do I export the audit log', 'mp-audit-trail'],
     ]),
     'tech' => [
         ['how do I add a computer', 'mp-add-computer'],
@@ -89,8 +90,8 @@ $keep = [
 ];
 $gaps = [
     ['how do I set up Bitdefender for a client', null],
-    ['how do I change the audit trail retention', null],
-    ['how do I export the audit log', null],
+    ['how do I change the backup retention period', null],
+    ['how do I export computer warranty dates', null],
     ['how do I set up a VPN for a client', null],
     ['how do I connect QuickBooks to Milepost', null],
     ['how do I uninstall the agent from a computer', null],
@@ -125,6 +126,7 @@ $setupIds = array_column($setup, 1);
 foreach ($setup as [$question, $id]) {
     $dropLists = $id === 'mp-unifi-sites' ? [[$id], $setupIds] : [$setupIds];
     foreach ($dropLists as $drop) {
+        if ($id === 'mp-snmp-setup') $drop[] = 'mp-device-scan';
         $set = array_diff_key($adminSet, array_flip($drop));
         $tokens = coverage_query_tokens($question);
         $matches = mp_help_westy_pick($set, $question, $tokens);
