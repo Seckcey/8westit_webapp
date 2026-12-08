@@ -48,9 +48,17 @@ $staff = array_column(help_catalog_index('staff')['articles'], null, 'id');
 $screenFiles = array_column(mp_screens(), 'file');
 foreach (MP_HELP_WESTY_PAGE_LINKS as $id => $page) {
     setup_guide_check(($staff[$id]['audience'] ?? null) === ['msp_admin'], "$id must be an administrator-only staff guide.");
-    [$file] = explode('#', $page['href'], 2);
-    setup_guide_check(in_array($file, $screenFiles, true) && is_file(__DIR__.'/../public/'.$file),
+    [$file, $fragment] = array_pad(explode('#', $page['href'], 2), 2, null);
+    $path = __DIR__.'/../public/'.$file;
+    setup_guide_check(in_array($file, $screenFiles, true) && is_file($path),
         "$id must link to a registered portal screen that exists: $file.");
+    $source = file_get_contents($path);
+    if ($source === false) throw new RuntimeException("Cannot read $file.");
+    setup_guide_check(str_contains($source, 'require_admin()'), "$file must call require_admin() for $id.");
+    if ($fragment !== null) {
+        $anchor = '/\sid="'.preg_quote($fragment, '/').'"/';
+        setup_guide_check(preg_match($anchor, $source) === 1, "$file must contain the #$fragment anchor for $id.");
+    }
 }
 
 echo "Westy setup guide checks passed\n";
