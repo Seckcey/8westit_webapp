@@ -7,6 +7,18 @@ function check(bool $ok, string $name): void { if (!$ok) throw new RuntimeExcept
 function rejects(callable $call): bool { try { $call(); return false; } catch (Throwable $e) { return true; } }
 function e(string $v): string { return htmlspecialchars($v, ENT_QUOTES, 'UTF-8'); }
 require_once __DIR__ . '/page_head_standin.php'; eval(page_head_source());   // the network head is mp_page_head()
+// Load the account reader with an empty store dependency to keep this test independent of portal configuration.
+$accountFixture = sys_get_temp_dir() . '/mp-unifi-reader-' . bin2hex(random_bytes(8));
+if (!mkdir($accountFixture, 0700)) throw new RuntimeException('Cannot create account reader fixture');
+try {
+    file_put_contents($accountFixture . '/unifi_store.php', "<?php\n");
+    copy(__DIR__ . '/../lib/unifi_account_store.php', $accountFixture . '/unifi_account_store.php');
+    require $accountFixture . '/unifi_account_store.php';
+} finally {
+    if (is_file($accountFixture . '/unifi_account_store.php')) unlink($accountFixture . '/unifi_account_store.php');
+    if (is_file($accountFixture . '/unifi_store.php')) unlink($accountFixture . '/unifi_store.php');
+    rmdir($accountFixture);
+}
 $uuid = '11111111-1111-4111-8111-111111111111';
 $config = ['credential_master_key_b64' => base64_encode(random_bytes(32))];
 $row = ['tenant_id' => 1, 'client_id' => 11, 'console_id' => $uuid, 'public_ref' => str_repeat('a', 32)];
@@ -71,6 +83,27 @@ check(rejects(fn() => unifi_account_discovery(static fn($cursor, $resource) => $
 check(unifi_account_read_url('hosts', 'cursor&x=y') === 'https://api.ui.com/v1/hosts?pageSize=100&nextToken=cursor%26x%3Dy', 'host cursor is encoded on fixed destination');
 foreach (['../hosts', 'https://other.test', 'hosts/actions'] as $resource) check(rejects(fn() => unifi_account_read_url($resource)), 'account resource outside read allowlist refused');
 check(rejects(fn() => unifi_account_read_url('hosts', "bad\r\ncursor")), 'host cursor control characters refused');
+
+$cronCalls = [];
+$cronGet = static function (#[\SensitiveParameter] string $key, string $cursor, string $resource = 'sites') use (&$cronCalls): array {
+    $cronCalls[] = [$key, $cursor, $resource];
+    return ['data' => []];
+};
+$cronRequests = 78;
+$cronRead = unifi_cron_account_reader($cronRequests, PHP_FLOAT_MAX, $cronGet);
+$cronRead('hosts:2', $key, 'hosts');
+$cronRead('sites:3', $key, 'sites');
+check($cronCalls === [[$key, 'hosts:2', 'hosts'], [$key, 'sites:3', 'sites']], 'cron forwards the key, cursor and resource for both account reads');
+check($cronRequests === 80, 'both account reads count toward the shared 80-request budget');
+$expiredRequests = 0;
+$expiredRead = unifi_cron_account_reader($expiredRequests, microtime(true) - 1, $cronGet);
+foreach (['request 81' => $cronRead, 'an expired deadline' => $expiredRead] as $limit => $limitedRead) {
+    $reason = null;
+    try { $limitedRead('', $key, 'hosts'); } catch (UnifiReadError $e) { $reason = $e->reason; }
+    check($reason === 'reader_budget', 'cron account reader reports reader_budget for ' . $limit);
+}
+check($cronRequests === 81 && $expiredRequests === 1 && count($cronCalls) === 2, 'both budget limits count the attempt and stop before the HTTP getter');
+
 $page = static fn(array $data, int $offset = 0, ?int $total = null): array => ['offset' => $offset, 'count' => count($data), 'totalCount' => $total ?? count($data), 'data' => $data];
 $one = ['id' => $uuid];
 check(count(unifi_pages(fn() => $page([$one]), '/v1/sites', 200)) === 1, 'single complete page');
