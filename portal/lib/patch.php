@@ -590,9 +590,13 @@ function patch_rollout_health_view(PDO $pdo, array $rollout, int $nowTs): array
 /** Newest valid observation per computer, including resumes. audit_log requires its own tenant predicate. */
 function patch_rollout_hold_latest(PDO $pdo, int $rolloutId): array
 {
-    $st = $pdo->prepare('SELECT agent_id, detail FROM audit_log
-        WHERE tenant_id=? AND action=? AND detail LIKE ? AND agent_id IS NOT NULL ORDER BY id DESC');
-    $st->execute([tenant_require(), PATCH_HOLD_ACTION, "rollout#$rolloutId %"]);
+    $tenantId = tenant_require();
+    $st = tenant_query($pdo, 'SELECT l.agent_id, l.detail FROM patch_rollouts r
+        JOIN patch_rollout_targets t ON t.rollout_id=r.id
+        JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+        JOIN audit_log l ON l.agent_id=t.agent_id AND l.created_at>=r.created_at
+        WHERE r.tenant_id=? AND r.id=? AND l.tenant_id=? AND l.action=? AND l.detail LIKE ? ORDER BY l.id DESC',
+        [$tenantId, $rolloutId, $tenantId, PATCH_HOLD_ACTION, "rollout#$rolloutId %"]);
     $latest = [];
     foreach ($st as $row) {
         $id = (int)$row['agent_id'];
@@ -611,7 +615,7 @@ function patch_rollout_hold_error(PDO $pdo, Throwable $error): void
     error_log('patch rollout target hold observation unavailable');
 }
 
-/** A committed device decision can still lack display evidence after an ordinary read failure. */
+/** Distinguish a failed post-mint observation from a failure of the restart decision itself. */
 class PatchHoldObservationUnavailable extends RuntimeException {}
 
 function patch_rollout_hold_target(PDO $pdo, int $rolloutId, array $target): ?array
@@ -642,6 +646,7 @@ function patch_rollout_hold_observe(PDO $pdo, array $rollout, array $target, ?ar
         $event = patch_hold_event_next($previous, $targetId, $hold, $observedAt, $result);
         if ($event === null) return;
         $detail = "rollout#$rolloutId " . json_encode($event, PATCH_HOLD_JSON);
+        if (patch_hold_event_decode($rolloutId, $detail) !== $event) return;
         mp_audit_write($pdo, tenant_require(), null, $agentId, PATCH_HOLD_ACTION, $detail, '', true);
     } catch (Throwable $e) { patch_rollout_hold_error($pdo, $e); }
 }

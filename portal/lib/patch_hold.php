@@ -42,6 +42,12 @@ function patch_hold_event_next(?array $previous, int $targetId, ?array $hold, st
 {
     $wasHeld = ($previous['target'] ?? null) === $targetId && $previous['state'] === 'held';
     if (!$wasHeld && $hold === null) return null;
+    // MySQL can return fractional UTC seconds. Round a deadline up before comparing episodes.
+    if (is_string($hold['until'] ?? null) && preg_match('/^(.{19})\.(\d{1,6})$/D', $hold['until'], $parts)
+        && patch_hold_timestamp($parts[1])) {
+        $roundUp = (int)$parts[2] > 0 ? 1 : 0;
+        $hold['until'] = gmdate('Y-m-d H:i:s', strtotime($parts[1].' UTC') + $roundUp);
+    }
     $same = $wasHeld && $hold !== null && $previous['reason'] === $hold['reason'];
     if ($same && $previous['until'] === $hold['until']) return null;
     if (($previous['target'] ?? null) === $targetId) $observedAt = max($observedAt, $previous['observed_at']);

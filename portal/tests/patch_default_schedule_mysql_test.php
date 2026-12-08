@@ -548,12 +548,44 @@ check($http === 200 && $detail['ok'] && $detail['more'] === 0 && count($rows) ==
     && $rows[201]['hold']['until'] === null && $rows[202]['hold']['code'] === 'updates_paused' && $rows[202]['hold']['until'] === $until
     && $rows[203]['hold']['code'] === 'stage_waiting' && $rows[203]['stage'] === 'broad', 'three owned computers include the later stage and actual deadlines');
 foreach ($rows as $row) check($row['hold']['reason'] !== '' && $row['hold']['release'] !== '', 'every waiting computer has a reason and a release');
+$labTarget = (int)$q('SELECT id FROM patch_rollout_targets WHERE rollout_id=? AND agent_id=201', [$holdPlan])->fetchColumn();
+require_once $root.'/lib/repair_execution.php';
+repair_test_seed_unknown_job($p, 61000, 201, 'synthetic past delivery');
+$fence = repair_execution_expired_hold($p, 201, null, null, false);
+$fenceUntil = $fence['releases_at'] ?? null;
+check(patch_hold_timestamp($fenceUntil), 'the expired command supplies its own UTC release time');
+$labEvent = ['target'=>$labTarget,'reason'=>'earlier_command','until'=>$fenceUntil] + $event;
+$seedEvent(1, 201, $labEvent);
+[, $detail] = $holds('1');
+$fenced = array_column($detail['computers'], null, 'agent_id')[201]['hold'];
+check($fenced['code'] === 'earlier_command' && $fenced['until'] === $fenceUntil
+    && str_contains($fenced['release'], 'Open the computer to see how to release it.')
+    && str_contains($fenced['release'], "$fenceUntil UTC at the latest"), 'an earlier-command hold shows both the release action and its latest UTC time');
+
+$graceJob = mp_job_insert($p, 201, null, 'patch_install', 'KB5000001');
+$q("UPDATE jobs SET status='done',picked_at=?,finished_at=? WHERE id=?", ['2026-12-09 06:59:00','2026-12-09 07:00:01',$graceJob]);
+$q("UPDATE patch_rollout_targets SET state='installed',kb_list='KB5000001',install_job_id=? WHERE id=?",
+    [$graceJob, $labTarget]);
+$graceEvent = ['reason'=>'restart_grace','until'=>$until] + $labEvent;
+$seedEvent(1, 201, $graceEvent);
+[, $detail] = $holds('1');
+$grace = array_column($detail['computers'], null, 'agent_id')[201]['hold'];
+check($grace['until'] === $until && !str_contains($grace['reason'], 'minutes') && str_contains($grace['release'], "$until UTC"),
+    'a partial minute never becomes a guessed grace period and the recorded deadline is retained');
+$q("UPDATE jobs SET finished_at='2026-12-09 07:00:00' WHERE id=?", [$graceJob]);
+$unusedJob = mp_job_insert($p, 201, null, 'winget_install', 'Example.App');
+$q("UPDATE jobs SET status='done',finished_at='2026-12-09 07:10:00' WHERE id=?", [$unusedJob]);
+$q("UPDATE patch_rollout_targets SET winget_job_id=?,app_list='' WHERE id=?", [$unusedJob,$labTarget]);
+[, $detail] = $holds('1');
+check(str_contains(array_column($detail['computers'], null, 'agent_id')[201]['hold']['reason'], '60 minutes'),
+    'a whole grace period uses only the install track that the cron considered');
 $seedEvent(1, 202, ['state'=>'resumed','observed_at'=>$until,'result'=>'install started'] + $event);
 $q("UPDATE patch_rollout_targets SET state='installing' WHERE rollout_id=? AND agent_id=202", [$holdPlan]);
 [, $detail] = $holds('1');
 $released = array_column($detail['computers'], null, 'agent_id')[202];
 check($released['hold'] === null && $released['resumed']['result'] === 'install started' && $released['resumed']['at'] === $until,
     'an installing computer retains the recorded resume result');
+check(array_column($detail['computers'], 'agent_id') === [201,203,202], 'enrolled and future-stage waits both precede release history');
 check($post(['action'=>'rollout_status','id'=>$holdPlan,'to'=>'paused'])[0] === 200, 'staff pause accepted');
 [, $detail] = $holds('1');
 check($detail['plan_hold']['code'] === 'plan_paused' && str_contains($detail['plan_hold']['reason'], 'Pat West')
@@ -570,12 +602,15 @@ check($post(['action'=>'rollout_status','id'=>$holdPlan,'to'=>'halted'])[0] === 
 check($detail['plan_hold']['code'] === 'plan_stopped' && count($detail['computers']) === 2
     && array_column(array_column($detail['computers'],'hold'),'code') === ['plan_stopped','plan_stopped'],
     'stopped plans explain the terminal state for unfinished targets');
+$seedEvent(1, 201, ['state'=>'resumed','observed_at'=>$until,'result'=>'nothing left to install'] + $graceEvent);
+$q("UPDATE patch_rollout_targets SET state='verified' WHERE rollout_id=? AND agent_id IN (201,202)", [$holdPlan]);
 foreach (range(401,600) as $id) {
     $addAgent($id, 16, 'Windows 11');
     $q("INSERT INTO patch_rollout_targets(rollout_id,agent_id,ring,state) VALUES(?,?,'canary','pending')", [$holdPlan,$id]);
 }
 [, $detail] = $holds('1');
-check(count($detail['computers']) === 200 && $detail['more'] === 2, 'the cap counts the remaining owned computers exactly');
+check(count($detail['computers']) === 200 && $detail['more'] === 2 && array_column($detail['computers'], 'agent_id') === range(401,600),
+    'all 200 waiting computers take precedence over the two earlier finished computers with release history');
 $q("UPDATE tenants SET status='suspended' WHERE id=1");
 try { patch_default_schedules_ensure($p, $now); throw new RuntimeException('Inactive tenant unexpectedly accepted'); }
 catch (TenantLifecycleInvalid $e) { check(true, 'a lifecycle refusal propagates unchanged'); }

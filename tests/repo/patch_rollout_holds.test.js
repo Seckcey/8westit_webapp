@@ -23,11 +23,43 @@ test('hold details use the authenticated rollout and prepared tenant reads', () 
   assert.ok(endpoint.indexOf('patch_rollout_get(') < endpoint.indexOf('patch_rollout_hold_latest('));
   assert.match(endpoint, /tenant_require\(\)/);
   assert.match(endpoint, /a\.tenant_id\s*=\s*r\.tenant_id/);
+  assert.match(endpoint, /\$agent = \$byId\[\$agentId\] \?\? \[\];/);
+  assert.match(endpoint, /'name'=>\(\$agent\['display_name'\] \?\? ''\) \?: \(\(\$agent\['hostname'\] \?\? ''\) \?: "Computer #\$agentId"\)/);
   assert.doesNotMatch(endpoint, /["']SELECT[^"']*\$|->query\s*\(/i);
   for (const file of ['portal/lib/patch_restart_gate.php', 'portal/lib/repair_execution.php']) {
     assert.doesNotMatch(read(file), /PATCH_HOLD_ACTION|patch_rollout_target_hold/);
   }
   assert.match(read('portal/lib/audit_trail.php'), /'patch_rollout_target_hold'\s*=>\s*'Recorded why a computer is waiting for updates'/);
+});
+
+test('target hold evidence cannot change a rollout decision', () => {
+  const cron = read('portal/cron/patch_rollout.php');
+  const stepStart = cron.indexOf('function patch_target_step(');
+  const tick = cron.slice(cron.indexOf('function patch_rollout_tick('), stepStart);
+  const step = cron.slice(stepStart, cron.indexOf('\nfunction ', stepStart + 1));
+  assert.doesNotMatch(step, /\b(?:mp_audit_write|patch_rollout_hold_observe)\s*\(/);
+  const clientReturn = /if \(\(\$hold = \$clientBlocked\(\(int\)\$t\['client_id'\]\)\) !== null\) return;/g;
+  assert.equal((step.match(clientReturn) || []).length, 2);
+  const postMint = /\$hold = \$installDone > 0 && \$nowTs < \$earliest\s*\? patch_hold_make\('restart_grace', \$earliest\) : patch_hold_make\('restart_window'\);/;
+  assert.match(step.slice(step.indexOf('patch_restart_mint(')), postMint);
+  const remaining = step.replace('?array &$hold = null', '').replace(clientReturn, '').replace(postMint, '');
+  for (const line of remaining.split('\n').filter(line => /\$hold\b/.test(line))) {
+    const assignment = line.trim().match(/^\$hold = (null|patch_hold_make\([^;]*\)|\[[^;]*\]);$/);
+    assert.ok(assignment, 'hold must only receive the observation: ' + line);
+    assert.doesNotMatch(assignment[1], /\$hold\b/);
+  }
+
+  const stepCall = tick.indexOf('patch_target_step(');
+  const observe = tick.indexOf('patch_rollout_hold_observe(');
+  const tally = tick.indexOf('GROUP BY t.ring,t.state');
+  const verdict = tick.indexOf('patch_rollout_halt_verdict(');
+  assert.ok(stepCall >= 0 && stepCall < observe && observe < tally && tally < verdict);
+  assert.equal((tick.match(/\bpatch_rollout_hold_observe\s*\(/g) || []).length, 1);
+  const decisions = tick
+    .replace('patch_target_step($pdo, $ro, $t, $nowTs, $failedInstallAgents, $clientBlocked, $hold);', '')
+    .replace("patch_rollout_hold_observe($pdo, $ro, $t, $latest[(int)$t['agent_id']] ?? null, $hold, $now);", '');
+  assert.doesNotMatch(decisions, /\$hold\b/);
+  assert.doesNotMatch(tick.slice(verdict), /\$(?:hold|latest)\b/);
 });
 
 function element(tag) {
@@ -57,11 +89,13 @@ test('Waiting computers loads on demand, retries and renders the release, timest
         release: 'Expires at ' + until + ' UTC, or sooner if an administrator presses Resume updates.'}},
     {agent_id: 10, name: 'Field PC', stage: 'early', state: 'failed', hold: null,
       resumed: {at: since, reason: 'This computer is offline.', result: 'failed: <agent detail>'}},
+    {agent_id: 11, name: 'Finished PC', stage: 'early', state: 'verified', hold: null,
+      resumed: {at: since, reason: 'This computer is offline.', result: 'install started'}},
   ], more: 5};
   const ro = {id: 42, name: 'Weekly', status: 'running', current_ring: 'canary', ring_order: ['canary','early'],
     progress: {pending: 1}, total: 1};
   const ctx = { data: {rollouts: [ro]}, $: () => root, document: {createElement: element}, ADMIN: false, RO_STATUS_TAG: {},
-    fetch: async url => { requests.push(url); return {ok: requests.length > 1, json: async () => reply}; } };
+    fetch: async url => { requests.push(url); return {ok: requests.length % 2 === 0, json: async () => reply}; } };
   vm.createContext(ctx);
   vm.runInContext(helpers + render, ctx);
   ctx.renderRollouts();
@@ -85,13 +119,27 @@ test('Waiting computers loads on demand, retries and renders the release, timest
   const local = new Date(until.replace(' ', 'T') + 'Z').toLocaleString(undefined, {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'});
   assert.ok(text.includes(local), 'release shows the viewer’s local time alongside UTC');
   assert.ok(nodes(details).some(node => node.tag === 'a' && node.href === 'agent.php?id=9'));
+  const releasedRow = name => nodes(details).find(node => node.tag === 'tr' && words(node).includes(name));
+  assert.match(words(releasedRow('Field PC')), /Current state: Failed/);
+  assert.match(words(releasedRow('Finished PC')), /Resume result: install started/);
+  assert.match(words(releasedRow('Finished PC')), /Current state: Finished/);
   details.open = false; details.ontoggle();
   details.open = true; details.ontoggle();
   await settle();
   assert.equal(requests.length, 2, 'reopening a loaded disclosure reuses its data');
   ro.ring_order = ['canary']; ro.advance_after_min = 60; ro.progress = {verified: 1};
   ctx.renderRollouts();
+  await settle();
   assert.match(words(root), /Waiting computers/, 'the last stage can still be soaking after every computer finishes');
+  assert.equal(requests.length, 3, 'an open disclosure refreshes with the plan');
+  assert.ok(releasedRow('Finished PC'), 'a failed refresh retains the last good rows');
+  const refreshRetry = nodes(details).find(node => node.tag === 'button' && /try again/i.test(words(node)));
+  assert.ok(refreshRetry, 'a failed refresh offers a retry alongside the rows');
+  refreshRetry.onclick();
+  await settle();
+  assert.equal(requests.length, 4);
+  assert.doesNotMatch(words(details), /try again/i);
+  assert.equal(nodes(details).filter(node => node.tag === 'table').length, 1);
   ro.status = 'completed';
   ctx.renderRollouts();
   assert.doesNotMatch(words(root), /Waiting computers/, 'completed plans have no waiting disclosure');

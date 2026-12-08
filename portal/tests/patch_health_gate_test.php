@@ -99,7 +99,11 @@ function tenant_prepare(PDO $pdo, string $sql): PDOStatement { return $pdo->prep
 function tenant_query(PDO $pdo, string $sql, array $bind): PDOStatement { $st=$pdo->prepare($sql); $st->execute($bind); return $st; }
 function cfg(string $key, mixed $default): mixed { return $GLOBALS['testConfig']; }
 function patch_ring_agents(array $ro, string $ring): array { return []; }
-function patch_target_step(PDO $pdo, array $ro, array $target, int $now): void { $GLOBALS['stepped'][] = (int)$target['agent_id']; }
+function patch_target_step(PDO $pdo, array $ro, array $target, int $now, array &$failed, callable $blocked, ?array &$hold): void {
+    $id = (int)$target['agent_id'];
+    $GLOBALS['stepped'][] = $id;
+    $hold = $GLOBALS['targetHolds'][$id] ?? null;
+}
 function mp_feature_config_scope(mixed $cfg): array { return []; }
 function mp_feature_scoped_clients(PDO $pdo, array $scope, int $tenant): ?array { return null; }
 class HealthFixturePDO extends PDO {
@@ -109,13 +113,13 @@ class HealthFixturePDO extends PDO {
 }
 $pdo = new HealthFixturePDO('sqlite::memory:');
 $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-$pdo->exec('CREATE TABLE audit_log (id INTEGER PRIMARY KEY, tenant_id INTEGER, user_id INTEGER, agent_id INTEGER, action TEXT, detail TEXT, ip TEXT)');
-$pdo->exec('CREATE TABLE patch_rollouts (id INTEGER PRIMARY KEY, tenant_id INTEGER, status TEXT, current_ring TEXT, ring_started_at TEXT)');
+$pdo->exec('CREATE TABLE audit_log (id INTEGER PRIMARY KEY, tenant_id INTEGER, user_id INTEGER, agent_id INTEGER, action TEXT, detail TEXT, ip TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)');
+$pdo->exec('CREATE TABLE patch_rollouts (id INTEGER PRIMARY KEY, tenant_id INTEGER, status TEXT, current_ring TEXT, ring_started_at TEXT, created_at TEXT)');
 $pdo->exec('CREATE TABLE patch_rollout_targets (id INTEGER PRIMARY KEY, rollout_id INTEGER, agent_id INTEGER, ring TEXT, state TEXT)');
 $pdo->exec('CREATE TABLE agents (id INTEGER PRIMARY KEY, tenant_id INTEGER, client_id INTEGER)');
 $pdo->exec('INSERT INTO agents VALUES (99,1,1)');
 $pdo->exec('CREATE TABLE alerts (agent_id INTEGER, severity TEXT, status TEXT)');
-$pdo->exec("INSERT INTO patch_rollouts VALUES (42,1,'running','canary','2026-10-01 00:00:00')");
+$pdo->exec("INSERT INTO patch_rollouts VALUES (42,1,'running','canary','2026-10-01 00:00:00','2000-01-01 00:00:00')");
 $pdo->exec("INSERT INTO patch_rollout_targets VALUES (1,42,99,'canary','verified')");
 $pdo->exec("INSERT INTO alerts VALUES (99,'critical','open')");
 $ro += ['ring_order'=>'["canary","early"]', 'advance_after_min'=>0, 'max_failure_pct'=>20];
@@ -159,6 +163,31 @@ $pdo->exec("INSERT INTO patch_rollout_targets VALUES (2,42,100,'canary','failed'
 $testConfig=['rollout_health_gate'=>['enabled'=>true]];
 $pdo->beginTransaction(); patch_rollout_tick($pdo,$ro,$now,$nowTs,$line,$failures); $pdo->commit();
 t('F: failure threshold still halts before health gate', $pdo->query('SELECT status FROM patch_rollouts')->fetchColumn() === 'halted');
+$pdo->exec("UPDATE patch_rollouts SET status='running'");
+$pdo->exec("UPDATE patch_rollout_targets SET state='pending'");
+$countHolds = static fn() => (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE action='patch_rollout_target_hold'")->fetchColumn();
+$observeTwice = static function (string $until) use ($pdo, $ro, $now, $nowTs, $line, &$failures): void {
+    $GLOBALS['targetHolds'] = [99=>['reason'=>'earlier_command','until'=>$until]];
+    for ($i = 0; $i < 2; ++$i) {
+        $pdo->beginTransaction();
+        patch_rollout_tick($pdo, $ro + ['tenant_id'=>1], $now, $nowTs, $line, $failures);
+        $pdo->commit();
+    }
+    unset($GLOBALS['targetHolds']);
+};
+$observeTwice('2026-13-99 08:00:00');
+t('F: two ticks with a malformed deadline write zero hold rows', $countHolds() === 0);
+$observeTwice('2027-01-01 00:00:00.500000');
+$valid = patch_rollout_hold_latest($pdo, 42)[99] ?? null;
+t('F: a fractional UTC deadline produces one readable row over two ticks',
+    $countHolds() === 1 && ($valid['until'] ?? null) === '2027-01-01 00:00:01');
+$stale = 'rollout#42 '.json_encode(patch_hold_event_next(null, 1, patch_hold_make('offline'), $now, ''), PATCH_HOLD_JSON);
+$seed = $pdo->prepare("INSERT INTO audit_log(tenant_id,agent_id,action,detail,created_at) VALUES(?,?,'patch_rollout_target_hold',?,?)");
+foreach ([[1,99,'1999-12-31 23:59:59'],[1,101,$now],[2,99,$now]] as [$tenant,$agent,$created]) {
+    $seed->execute([$tenant,$agent,$stale,$created]);
+}
+t('F: only this rollout lifetime, enrolled computers and tenant contribute history',
+    $valid !== null && patch_rollout_hold_latest($pdo, 42) === [99=>$valid]);
 $pdo->exec('DROP TABLE audit_log');
 t('F: unavailable audit is reported as unknown, not healthy', patch_rollout_health_view($pdo,$ro,$nowTs)['state'] === 'unavailable');
 $pdo->exec("UPDATE patch_rollouts SET status='running',current_ring='canary'");

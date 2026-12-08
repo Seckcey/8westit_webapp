@@ -194,15 +194,16 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     }
     foreach ($ts->fetchAll() as $t) {
         try {
-            $hold = null;
             patch_target_step($pdo, $ro, $t, $nowTs, $failedInstallAgents, $clientBlocked, $hold);
-            if ($latest !== null) patch_rollout_hold_observe($pdo, $ro, $t, $latest[(int)$t['agent_id']] ?? null, $hold, $now);
-        } catch (PatchHoldObservationUnavailable $e) { continue; } // The step ran; its outcome could not be observed.
-        catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
-        catch (Throwable $e) {
+        } catch (PatchHoldObservationUnavailable $e) {
+            patch_rollout_hold_error($pdo, $e->getPrevious() ?? $e);
+            continue;
+        } catch (Throwable $e) {
             if (!$pdo->inTransaction() || ($e instanceof PDOException && patch_restart_serialization_failure($e))) throw $e;
             if ($tenantFailures < 9999) $tenantFailures++;
+            continue;
         }
+        if ($latest !== null) patch_rollout_hold_observe($pdo, $ro, $t, $latest[(int)$t['agent_id']] ?? null, $hold, $now);
     }
 
     // 3) Check failures in each enrolled ring and across the run before advancing the baked ring.
@@ -442,7 +443,6 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
             // The mint also returns normally when it links a job or fails the target.
             try { $updated = patch_rollout_hold_target($pdo, (int)$ro['id'], $t); }
             catch (Throwable $e) {
-                patch_rollout_hold_error($pdo, $e);
                 throw new PatchHoldObservationUnavailable('Could not observe the restart decision', 0, $e);
             }
             if ($updated !== null && $updated['state'] === 'installed' && (int)$updated['reboot_job_id'] === 0) {

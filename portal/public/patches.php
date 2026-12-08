@@ -631,21 +631,28 @@ layout_header('Updates', $user);
     const details = el('details', 'upd-safety');
     details.appendChild(el('summary', null, 'Waiting computers'));
     const content = details.appendChild(el('div'));
+    const notice = details.appendChild(el('div'));
+    notice.role = 'status';
     let busy = false, loaded = false;
     async function loadRows() {
       if (busy || loaded) return;
       busy = true;
-      if (!content.children.length) content.textContent = 'Loading waiting computers…';
+      if (!content.children.length) notice.textContent = 'Loading waiting computers…';
       try {
         const r = await fetch('patch_rollout_holds.php?id=' + encodeURIComponent(id), {headers: {'Accept': 'application/json'}});
         if (!r.ok) throw new Error('Waiting computers unavailable');
         const reply = await r.json();
         if (reply.ok !== true || !Array.isArray(reply.computers)) throw new Error('Unexpected reply');
-        renderWaitingComputers(content, reply);
+        const next = el('div');
+        renderWaitingComputers(next, reply);
+        content.textContent = '';
+        content.appendChild(next);
+        notice.textContent = '';
         loaded = true;
       } catch (e) {
-        content.textContent = 'Waiting computers could not be loaded. ';
-        content.appendChild(btn('Try again', 'btn-sm btn-ghost', loadRows));
+        notice.textContent = content.children.length
+          ? 'Refresh failed. Showing the last update. ' : 'Waiting computers could not be loaded. ';
+        notice.appendChild(btn('Try again', 'btn-sm btn-ghost', loadRows));
       } finally { busy = false; }
     }
     details.ontoggle = () => { if (details.open) loadRows(); };
@@ -668,6 +675,7 @@ layout_header('Updates', $user);
     const headings = ['Computer', 'Stage', 'Why it is waiting', 'What releases it'];
     for (const heading of headings) header.appendChild(el('th', null, heading)).scope = 'col';
     const body = table.appendChild(el('tbody'));
+    const states = {pending: 'Pending', installing: 'Installing', installed: 'Installed', verified: 'Finished', failed: 'Failed'};
     for (const pc of reply.computers) {
       const row = body.appendChild(el('tr'));
       const [name, stage, why, release] = headings.map(heading => {
@@ -689,6 +697,7 @@ layout_header('Updates', $user);
       if (pc.resumed) {
         why.appendChild(el('div', 'muted small', 'Previous hold: ' + times(pc.resumed.reason)));
         release.appendChild(el('div', null, 'Hold ended ' + stamp(pc.resumed.at) + '. Resume result: ' + pc.resumed.result));
+        release.appendChild(el('div', 'muted small', 'Current state: ' + (states[pc.state] || pc.state)));
       }
       if (!h && !pc.resumed) {
         why.textContent = 'No hold has been recorded for this computer.';
