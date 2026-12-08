@@ -17,6 +17,7 @@ require_once __DIR__ . '/../lib/westy_diag_driver.php';
 require_once __DIR__ . '/../lib/westy_automatic_queue.php';
 require_once __DIR__ . '/../lib/westy_hardware.php';
 require_once __DIR__ . '/../lib/repair_settlement.php';
+require_once __DIR__ . '/../lib/repair_execution.php';
 
 /* Uses the same durable command/approval driver and Stop controls as the staff UI. */
 // Keep reconciliation available after a feature switch is disabled. No switch releases a fence.
@@ -26,7 +27,8 @@ try {
     $heldSessions = 0;
     $intakeRefused = $intakeBlocked = $intakeReadFailures = 0;
     $settlement=['settled'=>0,'held'=>0,'unattributed'=>0,'errors'=>0];
-    $result = mp_run_active_tenants($pdo, static function () use ($pdo, &$startFailures, &$heldSessions, &$intakeRefused, &$intakeBlocked, &$intakeReadFailures, &$settlement): void {
+    $holdLapsed = 0;
+    $result = mp_run_active_tenants($pdo, static function () use ($pdo, &$startFailures, &$heldSessions, &$intakeRefused, &$intakeBlocked, &$intakeReadFailures, &$settlement, &$holdLapsed): void {
         $tid = tenant_require();
         try {
             foreach(repair_settlement_tick($pdo) as $key=>$count)$settlement[$key]+=$count;
@@ -34,56 +36,27 @@ try {
             ++$settlement['errors'];
             error_log('[milepost] Repair settlement unavailable for tenant '.$tid.' ('.get_class($e).')');
         }
+        try { $holdLapsed += repair_execution_hold_lapse_tick($pdo); }
+        catch (Throwable $e) { error_log('[milepost] Hold lapse audit unavailable for tenant '.$tid.' ('.get_class($e).')'); }
         mp_hw_tick($pdo);
         $queueLock = diag_lock($pdo, 'queue');
         if ($queueLock === null) return;
         try {
         (static function () use ($pdo, $tid, &$startFailures, &$heldSessions, &$intakeRefused, &$intakeBlocked, &$intakeReadFailures): void {
         westy_workflow_seen_outbox($pdo);
-        $queue=westy_queue_active($pdo);
-        if ($queue) westy_queue_tick($pdo);
-        // A queued case keeps its driver. A continuation checks its own current authority.
-        $driveWorkflows=!$queue && !westy_continuation_tick($pdo) && westy_workflow_enabled();
-        if ($driveWorkflows) {
-            if (!westy_workflow_available($pdo)) throw new RuntimeException('Workflow storage unavailable.');
-            westy_repair_recurrences($pdo);
+        $tick=westy_workflow_schedule_tick($pdo);
+        if ($tick['refused']) ++$intakeRefused;
+        if ($tick['read_failed']) {
+            ++$intakeReadFailures;
+            fwrite(STDERR,'Westy alert intake: tenant='.$tid.' reason=blocker_read_failed'.PHP_EOL);
         }
-        // Terminal records must still converge when a stopped or closed case has lost its driver.
-        require_once __DIR__.'/../lib/ai_staff.php';
-        ai_staff_record_after($pdo,static fn()=>westy_repair_fact_sweep($pdo),'Repair fact sweep unavailable');
-        ai_staff_record_after($pdo,static fn()=>westy_repair_rollback_outcomes($pdo),'Repair undo reconciliation unavailable');
-        if (!$driveWorkflows) return;
+        if ($tick['blocked']!==null) {
+            ++$intakeBlocked;
+            fwrite(STDERR,'Westy alert intake blocked: tenant='.$tid.' '.$tick['blocked'].PHP_EOL);
+        }
+        if (!$tick['drive']) return;
+        $tenantPolicy=$tick['policy'];
         $cfg = westy_workflow_config();
-        if (!ai_enabled() || empty(ai_assistant_gate((string)(ai_assistant_approval_state()['state'] ?? ''))['ok'])) return;
-        /* Installed policies use current admission and supported rules. Before migration,
-         * only the existing explicit pilot configuration may start unattended sessions. */
-        $tenantPolicy=westy_policy_read($pdo);
-        if($tenantPolicy!==null){
-            // Read before trying a candidate: a broken fence must leave the rest of the tenant's work runnable.
-            $block=null;
-            $readFailed=false;
-            try{
-                if(ai_staff_intake_allowed($pdo)&&westy_automatic_intake_state($pdo,$tenantPolicy)!==null){
-                    $block=westy_intake_block($pdo);
-                }
-            }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
-            catch(Throwable){
-                $readFailed=true;
-                ++$intakeReadFailures;
-                fwrite(STDERR,'Westy alert intake: tenant='.$tid.' reason=blocker_read_failed'.PHP_EOL);
-            }
-            if(!$readFailed && westy_automatic_queue_start($pdo,$refusal)!==null)return;
-            if(($refusal??null)!==null)++$intakeRefused;
-            // An operator may have pressed Stop while candidates were being checked.
-            if(($block['alarm']??false)&&ai_staff_intake_allowed($pdo)
-                &&westy_automatic_intake_state($pdo,westy_policy_read($pdo))!==null){
-                ++$intakeBlocked;
-                $detail='reason='.$block['reason'].' kind='.$block['kind'].' session='.$block['session_id']
-                    .' job='.($block['job_id']??'none');
-                fwrite(STDERR,'Westy alert intake blocked: tenant='.$tid.' '.$detail.' since='.$block['since'].PHP_EOL);
-                westy_intake_audit_once($pdo,'westy_intake_blocked',$detail);
-            }
-        }
         $policies = $tenantPolicy===null ? ($cfg['auto_start'] ?? []) : [];
         if (is_array($policies)) foreach ($policies as $policy) {
             if (!is_array($policy) || ($policy['enabled'] ?? false) !== true || (int)($policy['tenant_id'] ?? 0) !== $tid) continue;
@@ -195,6 +168,7 @@ try {
     $takeback=westy_takeback_counts();
     fwrite(STDOUT, 'Westy workflow: settled='.$settlement['settled'].' settle_held='.$settlement['held']
         .' settle_unattributed='.$settlement['unattributed'].' settle_errors='.$settlement['errors']
+        .($holdLapsed > 0 ? ' hold_lapsed='.$holdLapsed : '')
         .' takeback_sent='.$takeback['sent'].' takeback_granted='.$takeback['granted'].' takeback_final='.$takeback['final']
         .' takeback_waiting='.$takeback['waiting'].' takeback_held='.$takeback['held']
         .' takeback_unbound='.$takeback['unbound'].' resume_expired='.$takeback['expired']

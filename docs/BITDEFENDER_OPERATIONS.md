@@ -53,6 +53,127 @@ activation proof, dedicated scoped HMAC identities, tenant allowlists and migrat
 The enabled tenant is `8west`; this closeout does not enable every tenant or map the seven clients
 still needing setup in the September 14 nine-client directory.
 
+## Automatic company and Windows package setup
+
+When automatic setup is enabled, adding a client as an administrator queues its GravityZone
+company. After the company binds, Milepost checks that client's package catalogue and creates
+**&lt;client name&gt; - Windows** if the read succeeds and the catalogue is empty. The template
+enables Antimalware, Advanced Threat Control, Advanced Anti-Exploit and Network Attack Defense.
+EDR Sensor is on by default, including when the company model is unknown. The first request
+leaves EDR off only for confirmed `mspSecureEssentials`. Firewall, web protection, Device Control,
+competitor removal and pre-install scanning are off. Installation still requires reviewing
+a particular computer and its package.
+
+The worker learns the company model from its own fresh company POST in the same pass. The successful receipt,
+the verified client binding and the package catalogue must all identify the same company.
+A receipt recovered from an earlier pass, a resumed submission or a manual connection leaves
+the model unknown, even if the configured product has since changed. The submission audit and
+the client's **Protection** tab identify a template requested for confirmed Secure Essentials.
+
+Release the gateway first to enable rejection details. Milepost tolerates either release order.
+If a provisions read or package create with `rejection_detail=1` returns HTTP 400 with the
+old gateway's exact JSON refusal `{"error":{"message":"query strings are not accepted"}}`,
+Milepost retries once without the query and uses the older contract for that gateway for the
+rest of the worker process or web request. Other HTTP 400 responses return `invalid_request` on the first send.
+
+If the gateway confirms that an EDR-on package request failed with `rejection_code=provider_rejected_parameters`,
+the worker submits one fresh request with EDR off and the same package settings. It records the
+fallback intent on the queue row before sending. A gateway 429, 401, 403 or 404 before the
+provider call leaves the fallback available. After the normal backoff, the worker checks the
+original rejection and package catalogue again. Three fallback reservations refused with 401, 403
+or 404 put the row in **Needs an administrator**. Only these three statuses count toward the limit.
+Older rows without a recorded count start at zero. **Retry now** resets the count.
+An unknown outcome, a different rejection, or a receipt
+without that detail follows the existing receipt and retry rules. Historical requests with no
+evidence of their EDR setting use the ordinary template. A failed fallback receipt requires
+**Retry now**. An administrator can retry the normal template, but the row has already used its fallback.
+
+The fallback submission has the fixed audit reason `edr_off_license`. Once its receipt reports
+creation, Protection shows “Created without EDR: Bitdefender rejected the EDR setting for this client's license.”
+After a lost response or an HTTP 409 on the fallback POST, the worker keeps the reservation and the
+original rejected request's reference. It checks for a replacement receipt without resending the POST.
+Milepost assumes the gateway and MySQL clocks are synchronized to within five seconds. A replacement
+receipt is eligible when its gateway creation time is at or after the MySQL intent time minus five seconds.
+For older intents recorded to the second, Milepost uses the start of the next second as the intent time.
+The notice requires the client catalogue to confirm EDR is off on the package identified by that receipt.
+If no receipt can be attributed, a single package whose name exactly matches the template in the live
+catalogue for the same client binding closes the request as `package_available`. The EDR setting remains
+unconfirmed.
+
+Operator-created clients queue in `needs_admin`. Signup and existing unmapped clients without a
+queue row are discovered on the client's **Protection** tab when automatic setup is enabled, where
+an active administrator can choose **Set up now** (or run backfill). **Set up now** queues setup
+for the signed-in administrator, and **Retry now** takes over a held request. The worker checks
+that person’s active tenant role before every gateway call. The client-add request only writes the
+local queue. If that write is unavailable, the client is retained and Protection discovery or a
+later backfill can pick it up.
+
+### Release and backfill
+
+1. Apply `portal/db/migrations/2026-12-07_bitdefender_provision_requests.sql` through the normal
+   migration release. No database grant changes are needed; automatic signup does not write this
+   table.
+2. Check the existing provisioning identity, customer-companies reader and tenant allowlists.
+   Client package reads also require the existing deployment identity. Keep
+   `security_gateway.customer_auto_provision_enabled` false during the first plan. From the
+   portal application root, run the read-only command below. Omitting `--plan` has the same effect.
+
+   ```sh
+   php cron/bitdefender_backfill.php --tenant=8west --plan
+   ```
+
+3. Review each client ID, name and action. `create_company` and `create_package` identify the
+   setup needed. For an open creation receipt the worker checks the existing operation first.
+   `none` means this client's catalogue already has a package. A failed catalogue read is
+   `blocked:catalogue_unavailable`. Check that connection before treating the client as empty.
+4. After reviewing the plan, set `security_gateway.customer_auto_provision_enabled` to boolean
+   `true` and `security_gateway.customer_auto_provision_protection_model` to the approved product.
+   The sample and omitted-model default are `mspSecurePlus`. Other supported values are
+   `mspSecureEssentials`, `mspSecure` and `mspSecureExtra`. This setting selects the product for a
+   new company. A false switch or an explicitly empty or unsupported model pauses automatic writes.
+5. Substitute the numeric ID of an active administrator of that tenant. Apply checks the
+   catalogues again, enqueues work and runs one bounded worker pass. The existing five-minute
+   reconcile cron picks up further work under its separate provisioning lock.
+
+   ```sh
+   php cron/bitdefender_backfill.php --tenant=8west --apply --admin-user-id=ADMIN_ID
+   ```
+
+6. Review the clients in **Protection**. Confirm the company connection and the child company's
+   available package. Transport failures back off from five minutes to an hour. Creating or
+   created receipts use gateway reconciliation. A package receipt still in `created` after 24
+   hours moves to **Needs an administrator**. For an unknown package receipt, the worker and
+   **Retry now** require the operation's original name to match the current template exactly.
+   Exactly one package with that name in the connected company's catalogue closes the local
+   request as `package_available`. Other package names can be present. A rename, a missing or
+   duplicate match, a changed binding or a failed read leaves the hold in place. This check
+   only reads the gateway. The original creation outcome stays unknown.
+   To pause enqueues and worker writes, set the automatic switch to false. Existing company,
+   package and receipt records remain available for review.
+
+| Queue or backfill reason | Operator action |
+| --- | --- |
+| `admin_required` | An active tenant administrator opens the client in Protection and chooses **Set up now** or **Retry now**. |
+| `missing_customer_id` | Finish suite onboarding to establish the client's permanent identity. |
+| `company_name_too_long`, `name_invalid` | Review the client name. GravityZone company names allow up to 64 characters. |
+| `client_changed` | Recheck the client details and suite identity before retrying. |
+| `company_name_exists` | Verify the existing GravityZone company and connect it in Protection. |
+| `package_name_exists` | Review the packages and creation results for the mapped client. |
+| `not_bound` | Verify and connect the client's GravityZone company. |
+| `checking_receipt` | Wait for the worker to check the existing operation. |
+| `outcome_unknown`, `receipt_unavailable` | Review Creation results and the client catalogue. An unknown creation is never replayed. |
+| `provider_rejected`, `attempts_exhausted` | After three definitive rejections, an active tenant admin can select **Retry now**. The worker checks the failed receipt and the client's catalogue before sending a fresh create with the current template. |
+| `edr_fallback_rejected` | Bitdefender also rejected the EDR-off request. Review the connection and product, then use **Retry now** for the normal template. |
+| `fallback_access_refused` | The gateway refused three fallback reservations. Check the provisioning identity and its access to this client, then use **Retry now**. |
+| `catalogue_unavailable`, `gateway_unavailable`, `gateway_refused` | Check the scoped connection, credentials and access. Temporary gateway failures are scheduled for another check. |
+| `verified`, `package_available` | Company or package setup is ready. Check computer installation separately. |
+
+An administrator can separately choose **Review existing package** in Creation results. When
+Bitdefender omits a requested default description or pre-install scan setting, a gateway that
+supports this review marks it **Not reported by Bitdefender**. Acknowledgement is required for
+any unreported module or setting before linking a package. If the review is refused, the page
+shows the reason supplied by the gateway when it recognizes the code.
+
 ## Install and verify one computer
 
 1. An admin or tech opens the selected client's computer and reviews its offered packages.
@@ -75,10 +196,22 @@ still needing setup in the September 14 nine-client directory.
    Installer completion means **awaiting enrollment**, not confirmed protection.
 5. Reconciliation checks the exact company's fresh endpoint evidence, applied policy, installed
    BEST and every selected enabled module. A unique match can advance automatically; ambiguous
-   matches require an admin/tech choice. The approved `8west` worker runs every five minutes.
+   matches require an admin/tech choice. The approved cadence for the `8west` worker is every five minutes.
 6. Check **Installed**, **Licensed** and **Active protection** separately. A successful historical
    receipt is not current health; licensing, signatures, updates and MDR activation need their own
    provider evidence. Do not reinstall an enrolled endpoint to hide an alert or an unknown result.
+
+## Reconcile cron (installed by ops, not deploy.sh)
+
+Ops manages this entry in its own file, `/etc/cron.d/milepost-bitdefender-reconcile` (installed and verified live 2026-11-17). Check for it with `grep -r bitdefender_reconcile /etc/cron.d/`; output goes to syslog under the tag `milepost-bitdefender-reconcile`.
+Without the entry, an install can sit at `awaiting_enrollment` until someone opens the computer's Bitdefender panel.
+The first phase checks installation evidence when `security_gateway.reconcile_enabled` is the boolean `true` and the reader allows the tenant. The second phase processes automatic company and package setup under its own switch and tenant lock.
+
+The production entry (approved five-minute `8west` schedule):
+
+```cron
+*/5 * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/bitdefender_reconcile.php 2>&1 | /usr/bin/logger -t milepost-bitdefender-reconcile
+```
 
 ## Move included protection to a replacement computer (source only, default off)
 

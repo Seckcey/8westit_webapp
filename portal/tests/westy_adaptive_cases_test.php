@@ -8,8 +8,8 @@ $adaptiveFacts=static fn(string $stage,bool $pending=false,bool $reboot=false):a
     'hardware'=>['memory_bytes'=>17179869184,'system_disk_bytes'=>512000000000,'system_disk_free_bytes'=>100000000000,'tpm_version'=>'2.0','secure_boot_enabled'=>true,'disks'=>[]],
     'interactive_user_present'=>false,'reboot_pending'=>$reboot,
     'update_scan'=>['state'=>'complete','installer_busy'=>false,'total'=>$pending?1:0,'remaining'=>0,'updates'=>$pending?[$adaptiveDriver+['title'=>'Synthetic network driver','kb'=>'']]:[]]];
-$adaptiveBegin=static function()use($p,$resetV2,$setStaffGuard):array{
-    $resetV2();$setStaffGuard(null);$GLOBALS['CONFIG']['ai']['rate_limit']=1000000;
+$adaptiveBegin=static function(bool $open=true)use($p,$resetV2,$setStaffGuard):array{
+    $resetV2();$setStaffGuard(null);s1_fixture_install_window($p,$open);$GLOBALS['CONFIG']['ai']['rate_limit']=1000000;
     $policy=westy_policy_defaults();$policy['automatic_updates']=true;westy_policy_save($p,1,1,$policy);
     $p->exec("UPDATE agents SET agent_version='1.26.24',capabilities_json='[\"powershell_jobs\",\"action_patch_install\"]' WHERE id=3");
     $p->exec("UPDATE alerts SET rule_key='svc_running:SyntheticService',metric_key='svc_running',instance='SyntheticService',message='SyntheticService is stopped' WHERE id=100");
@@ -27,23 +27,81 @@ $adaptiveNext=static function(array $queue,string $stage)use($p,$system):array{
 $adaptiveComplete=static function(array $claim,array $facts)use($finishLearning):void{$finishLearning($claim,json_encode($facts,JSON_THROW_ON_ERROR));};
 // S0 off is the real planner default. An unattended case never proposes the install: the
 // assessment runs, the update stage is skipped, and the model is told to carry on with the symptom.
-$q=$adaptiveBegin();$current=westy_policy_read($p);$off=$current['capabilities'];$off['automatic_updates']=false;
-westy_policy_save($p,1,$current['revision'],$off);
+foreach ([true,false] as $openWindow) {
+    $q=$adaptiveBegin($openWindow);$current=westy_policy_read($p);$off=$current['capabilities'];$off['automatic_updates']=false;
+    westy_policy_save($p,1,$current['revision'],$off);
+    $adaptiveComplete($adaptiveNext($q,'assess'),$adaptiveFacts('assess',true));
+    $sid=(int)queue_item($q)['session_id'];
+    $GLOBALS['queue_provider_requests']=[];
+    $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'Synthetic report: one driver update is pending for staff.']];
+    westy_queue_tick($p);
+    $actor=json_decode($GLOBALS['queue_provider_requests'][0]['user'],true,32,JSON_THROW_ON_ERROR);
+    $stages=array_map(static fn(array $row):?string=>westy_adaptive_saved_stage($row)['name']??null,
+        $p->query('SELECT * FROM westy_diag_probes WHERE session_id='.$sid)->fetchAll(PDO::FETCH_ASSOC));
+    check($stages===['assess']&&westy_diag_probe_pending($p,$sid)===null
+        &&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1
+        &&(int)$p->query("SELECT COUNT(*) FROM westy_queue_approvals WHERE status='pending'")->fetchColumn()===0
+        &&in_array('The current scan lists 1 applicable Windows or driver update(s), but automatic update installation is turned off for this workspace. '
+            .'Do not install updates and do not start any updater. Continue with the original symptom, and name the pending updates in your report as a recommendation for staff.',
+            $actor['instructions'],true)
+        &&(int)$p->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND agent_id=3 AND action='westy_install_deferred' AND detail='session=".$sid." reason=outside_window'")->fetchColumn()===0
+        &&str_contains(json_encode($actor['untrusted_data']),'Synthetic network driver'),
+        'UP-5 updates off sends only the assessment and keeps diagnosing with the restart window '.($openWindow?'open':'closed'));
+    unset($GLOBALS['queue_provider_requests']);
+}
+// The level decision precedes the window decision. Outside the window, repeated planner ticks keep
+// the pending update and continue with the original symptom, with precisely one audit for this case.
+$q=$adaptiveBegin(false);
 $adaptiveComplete($adaptiveNext($q,'assess'),$adaptiveFacts('assess',true));
-$sid=(int)queue_item($q)['session_id'];
+$sid=(int)queue_item($q)['session_id']; $session=westy_diag_session_get($p,1,$sid);
+$device=diag_load_agent($p,1,3);
+for ($i=0;$i<2;++$i) {
+    $plan=westy_adaptive_plan($p,$session,$device);
+    check(!isset($plan['stage']) && !isset($plan['turn']) && str_contains(implode(' ',$plan['instructions']),'outside its restart window'),
+        'no unattended install stage while the restart window is closed');
+}
 $GLOBALS['queue_provider_requests']=[];
-$GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'Synthetic report: one driver update is pending for staff.']];
+$GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'Synthetic service diagnosis.']];
 westy_queue_tick($p);
 $actor=json_decode($GLOBALS['queue_provider_requests'][0]['user'],true,32,JSON_THROW_ON_ERROR);
-$stages=array_map(static fn(array $row):?string=>westy_adaptive_saved_stage($row)['name']??null,
-    $p->query('SELECT * FROM westy_diag_probes WHERE session_id='.$sid)->fetchAll(PDO::FETCH_ASSOC));
-check($stages===['assess']&&westy_diag_probe_pending($p,$sid)===null
-    &&(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1
-    &&(int)$p->query("SELECT COUNT(*) FROM westy_queue_approvals WHERE status='pending'")->fetchColumn()===0
-    &&str_contains(implode("\n",$actor['instructions']),'automatic update installation is turned off')
-    &&str_contains(json_encode($actor['untrusted_data']),'Synthetic network driver'),
-    'UP-5 unattended case with updates off skips the install, sends only the assessment and keeps diagnosing');
+$audit=$p->prepare("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND agent_id=3 AND action='westy_install_deferred' AND detail=?");
+$audit->execute(['session='.$sid.' reason=outside_window']);
+check((int)$audit->fetchColumn()===1 && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1
+    && westy_diag_probe_count($p,$sid)===1 && str_contains(implode(' ',$actor['instructions']),'original symptom')
+    && str_contains(json_encode($actor['untrusted_data']),'Synthetic network driver'),'one audit and only the assessment; next turn diagnoses the symptom');
 unset($GLOBALS['queue_provider_requests']);
+
+// Close the actual window after planning, before native reservation.
+$q=$adaptiveBegin(); $adaptiveComplete($adaptiveNext($q,'assess'),$adaptiveFacts('assess',true));
+$sid=(int)queue_item($q)['session_id']; $session=westy_diag_session_get($p,1,$sid);
+$plan=westy_adaptive_plan($p,$session,diag_load_agent($p,1,3));
+check($plan['stage']['name']==='install_updates','open restarts-only window admits the rated update');
+$stage=$plan['stage']; $script=westy_adaptive_install_script($stage['updates']);
+$review=endpoint_terminal_alert_review($p,$session,$script,'Install the measured update',[],
+    static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic review']],$stage);
+$probe=westy_diag_probe_add($p,$sid,2,'Pending reviewed update','Install the measured update',$script,'mutating','auto',$review);
+$before=(int)$p->query('SELECT COUNT(*) FROM endpoint_shell_actions')->fetchColumn();
+s1_fixture_install_window($p,false);
+try {
+    mp_job_dispatch_rt($p,3,(int)$session['user_id'],'powershell',$script,['execution'=>['kind'=>'westy',
+        'subject_id'=>(int)$probe['id'],'probe_id'=>(int)$probe['id'],'session_id'=>$sid]]);
+    throw new RuntimeException('Closed window accepted a new native install');
+} catch (DesktopRefused $error) { check($error->reason==='outside_window','delivery identifies the closed window'); }
+check($before===(int)$p->query('SELECT COUNT(*) FROM endpoint_shell_actions')->fetchColumn()
+    && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1,'no native action or orphan install job after window closure');
+
+// An attended exact-hash approval still uses the normal grant with no open window.
+$resetV2(); $setStaffGuard(null); s1_fixture_install_window($p,false);
+$p->exec("UPDATE agents SET agent_version='1.26.24' WHERE tenant_id=1 AND id=3");
+$staffSession=$freeform(); $sid=(int)$staffSession['id'];
+check(!westy_autonomy_unattended($p,$sid),'technician-owned session');
+$review=endpoint_terminal_alert_review($p,$staffSession,$script,'Install the measured update',[],
+    static fn()=>['ok'=>true,'data'=>['decision'=>'approval','reason'=>'Confirm this install']],$stage);
+$probe=westy_diag_probe_add($p,$sid,1,'Pending update','Install the measured update',$script,'mutating','pending',$review);
+s0_fixture_approve_pending($p,$sid);
+$claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']??null;
+check(is_array($claim) && json_decode($claim['payload_json'],true)['command']===$script,'exact approved install delivers outside the window');
+
 // A long native assessment must not demote or truncate server planner directives.
 $restartPolicy=['policy'=>'never','grace_min'=>37,'prompt_user'=>true];
 $p->prepare('INSERT INTO policies(id,tenant_id,doc_json) VALUES(99001,1,?)')
@@ -274,7 +332,7 @@ $settleSilentInstall=static function(int $job)use($p):void{
         'zero-frame install settles once as not_started and retains empty result and progress');
 };
 foreach(['explicit_unknown','native_expiry','retry_expiry'] as $receiptKind){
-    $resetV2();$setStaffGuard(null);$messages=[];
+    $resetV2();$setStaffGuard(null);s1_fixture_install_window($p);$messages=[];
     $policy=westy_policy_defaults();$policy['automatic_updates']=true;westy_policy_save($p,1,1,$policy);
     $GLOBALS['CONFIG']['ai']['rate_limit']=1000000;$GLOBALS['CONFIG']['westy_queue']['enabled']=false;
     $p->exec("UPDATE agents SET agent_version='1.26.24' WHERE id=3");

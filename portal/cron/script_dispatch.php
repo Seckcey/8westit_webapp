@@ -55,7 +55,7 @@ if (!scheduled_scripts_enabled()) {
 // SAFE AGGREGATE OUTPUT ONLY (Phase 4A.4 C6): bounded reason counts — never a name, id, agent id, rule key,
 // fingerprint, note, payload, SQL/PDO error, or stack trace.
 $counts = ['fired' => 0, 'approval_blocked' => 0, 'stale' => 0, 'missing_reference' => 0,
-           'storage_unavailable' => 0, 'malformed' => 0, 'skipped' => 0, 'internal_error' => 0];
+           'storage_unavailable' => 0, 'malformed' => 0, 'skipped' => 0, 'internal_error' => 0, 'held_devices' => 0];
 $bump = static function (string $r) use (&$counts): void { if (!array_key_exists($r, $counts)) $r = 'internal_error'; $counts[$r]++; };
 $hadError = false;
 
@@ -65,6 +65,7 @@ try {
     // Phase 7 / Slice B: dispatch runs once per ACTIVE tenant, bound via tenant_scope(). The list
     // read and runnable targets are bounded to that tenant, including for a `global` schedule.
     $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $nowTs, $bump): void {
+    $countedHeld = [];
     // The list read is only a cheap pre-filter; the authoritative subject is re-fetched and LOCKED per schedule.
     $scheds = tenant_query($pdo, 'SELECT * FROM script_schedules WHERE is_enabled=1 AND tenant_id = ? ORDER BY id', [tenant_require()])->fetchAll();
 
@@ -77,7 +78,8 @@ try {
         // and runs the claim + dispatch INSIDE the same transaction so the exact approved revision is the one
         // dispatched. On any refusal or failure the whole transaction rolls back — NO last_run_at claim, NO
         // job, NO run_count. The claim, all jobs, and run_count updates commit together.
-        $res = automation_approval_guarded('schedule', (int)$listRow['id'], static function (array $ctx) use ($nowTs): array {
+        $held = [];
+        $res = automation_approval_guarded('schedule', (int)$listRow['id'], static function (array $ctx) use ($nowTs, &$held): array {
             $pdo = $ctx['pdo'];
             $s   = $ctx['subject'];                                       // locked current row
             if (empty($s['is_enabled']))      return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled
@@ -93,6 +95,14 @@ try {
             $agents = schedule_runnable_agents($pdo, $agents, $ctx['script']);
             if (!$agents) return ['ok' => false, 'reason' => 'skipped'];                                   // no targets → nothing fires
             require_once __DIR__ . '/../lib/repair_execution.php';
+            foreach ($agents as $key => $id) {
+                $hold = repair_execution_expired_hold($pdo, (int)$id);
+                if ($hold !== null) {
+                    $held[$id] = $hold['job_id'];
+                    unset($agents[$key]);
+                }
+            }
+            if (!$agents) return ['ok' => false, 'reason' => 'skipped'];
             $queue = westy_queue_active($pdo);
             if ($queue !== null) {
                 $caseAgent = westy_queue_print_verify_agent($pdo, $queue, null);
@@ -128,13 +138,36 @@ try {
             foreach ($agents as $aid) {
                 $enq = mp_enqueue_locked_script($ctx['pdo'], $ctx['script'], (int)$aid, ['kind'=>'schedule','subject_id'=>(int)$s['id'],'fingerprint'=>mp_locked_fingerprint('schedule',$s,$ctx['script'])]);
                 if (empty($enq['ok'])) return ['ok' => false, 'reason' => ((string)($enq['reason'] ?? '') === 'malformed' ? 'malformed' : 'internal_error')];
-                $link?->execute([(int)$enq['job_id'], (int)$s['id'], (int)$ctx['script']['id'], (int)$aid]);
+                if ($link !== null) {
+                    $link->execute([(int)$enq['job_id'], (int)$s['id'], (int)$ctx['script']['id'], (int)$aid]);
+                } else {
+                    // Before dispatch links are installed the poll still needs durable schedule provenance.
+                    mp_audit_write($pdo, tenant_require(), null, (int)$aid, 'unattended_script_queued', 'job='.(int)$enq['job_id'].' schedule='.(int)$s['id'], '', true);
+                }
                 $made++;
             }
             if ($made < 1) return ['ok' => false, 'reason' => 'skipped'];                                  // no job created → never fired
             return ['ok' => true, 'reason' => 'fired'];
         }, true); // Tenant lock first, in the same order as cleanup Stop writes and job creation.
         $bump(!empty($res['ok']) ? 'fired' : (string)($res['reason'] ?? 'internal_error'));
+        foreach ($held as $id => $job) {
+            if (!isset($countedHeld[$id])) {
+                $bump('held_devices');
+                $countedHeld[$id] = true;
+            }
+            $detail = 'source=schedule schedule='.(int)$listRow['id'].' job='.$job;
+            $tenantId = tenant_require();
+            try {
+                mp_active_tenant_write($pdo, $tenantId, static function () use ($pdo, $tenantId, $id, $detail): void {
+                    $seen = $pdo->prepare("SELECT 1 FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='execution_held'
+                        AND detail=? AND created_at>=UTC_TIMESTAMP()-INTERVAL 24 HOUR LIMIT 1");
+                    $seen->execute([$tenantId, $id, $detail]);
+                    if ($seen->fetchColumn() === false) {
+                        mp_audit_write($pdo, $tenantId, null, (int)$id, 'execution_held', $detail, '', true);
+                    }
+                });
+            } catch (Throwable $e) { $bump('internal_error'); }
+        }
     }
     });
     if ($tenantRun['exit_code'] !== 0) {

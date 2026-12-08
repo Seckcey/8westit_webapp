@@ -102,7 +102,16 @@ wu_expect(westy_case_verdict_checks() === [
     'svc_running:wuauserv'=>['check'=>'diag_update_service_wuauserv','kind'=>'update_service'],
     'svc_running:BITS'=>['check'=>'diag_update_service_bits','kind'=>'update_service'],
     'eventlog_error_count:System'=>['check'=>'diag_eventlog_system_services','kind'=>'eventlog_services'],
+    'script_signal'=>['check'=>'diag_restart_signal_state','kind'=>'restart_signal'],
 ], 'Fixed read-only checks');
+$restartCheck=array_column(mp_builtin_script_catalog(),'body','key')['diag_restart_signal_state'];
+foreach (['operator','westy','automation','rollback','schedule'] as $owner) {
+    foreach ([null,9] as $sessionId) {
+        $allowed=($owner==='operator' && $sessionId===null) || ($owner==='westy' && $sessionId!==null);
+        wu_expect(mp_catalog_update_service_owner_allowed(hash('sha256',$restartCheck),$owner,$sessionId)===$allowed,
+            'restart signal ownership for '.$owner.' with session '.($sessionId??'none'));
+    }
+}
 foreach (['wuauserv','BITS'] as $name) {
     $rule='svc_running:'.$name;
     foreach (['Running','Stopped','StartPending','StopPending','ContinuePending','PausePending','Paused'] as $status)

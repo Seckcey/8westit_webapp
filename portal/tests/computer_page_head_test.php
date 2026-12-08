@@ -54,7 +54,7 @@ require_once __DIR__ . '/../lib/computer_head.php';
 // ── the real closure, from the real page ──
 $page = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../public/agent.php'));
 $from = strpos($page, '$render_pagehead = function () use (');
-$to = strpos($page, '$render_flash = function () use (');
+$to = strpos($page, '$render_flash = function (?array $rotationNotice = null) use (');
 head_check($from !== false && $to !== false && $to > $from, 'agent.php defines the page-head closure before the flash closure');
 $source = rtrim(substr($page, $from + strlen('$render_pagehead = '), $to - $from - strlen('$render_pagehead = ')));
 head_check(str_ends_with($source, '};'), 'the closure ends where the flash closure begins');

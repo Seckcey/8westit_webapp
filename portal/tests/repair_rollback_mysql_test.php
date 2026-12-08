@@ -261,9 +261,13 @@ $gates=[
     'second execution'=>['lineage_changed',static function(array $case) use ($p,$attempt): void {
         $next=(int)$p->query('SELECT MAX(id)+1 FROM jobs')->fetchColumn();
         repair_test_seed_unknown_job($p,$next,1,'synthetic historical refusal');
+        // This duplicate reservation was refused before delivery. Its receipt still breaks the undo lineage.
+        $p->prepare('UPDATE jobs j JOIN agents a ON a.id=j.agent_id AND a.tenant_id=? SET j.picked_at=NULL
+            WHERE j.id=? AND j.agent_id=?')->execute([1,$next,1]);
         $p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,subject_id,session_id,
             script_sha256,expires_at,refused_at) VALUES(1,1,1,?,?,?,'rollback',?,?,?,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()-INTERVAL 1 HOUR)")
             ->execute([$case['customer_id'],$next,hash('sha256','duplicate:'.$next),$attempt($case)['automation_run_id'],$case['session_id'],str_repeat('0',64)]);
+        check(repair_execution_hold_notice($p,1)===null,'a refused second reservation has no delivered job to hold the device');
     },null],
 ];
 $refused=static function(array $w,int $undo,string $label) use ($p,$attempt,$note,$reasons): void {

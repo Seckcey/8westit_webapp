@@ -114,6 +114,55 @@ function westy_intake_audit_once(PDO $pdo,string $action,string $detail):void
     catch(Throwable){error_log('[milepost] westy_intake_audit_unavailable');}
 }
 
+/** Schedule one tenant under its queue mutex. The cron reports the admission outcome even when a queue owns the driver. */
+function westy_workflow_schedule_tick(PDO $pdo): array
+{
+    $result=['drive'=>false,'policy'=>null,'refused'=>false,'blocked'=>null,'read_failed'=>false];
+    $queue=westy_queue_tick($pdo,$observerSlot);
+    // A queued case keeps its driver. A continuation checks its own current authority.
+    $driveWorkflows=(!$queue || $observerSlot) && !westy_continuation_tick($pdo) && westy_workflow_enabled();
+    if ($driveWorkflows) {
+        if (!westy_workflow_available($pdo)) throw new RuntimeException('Workflow storage unavailable.');
+        if (!$queue) westy_repair_recurrences($pdo);
+    }
+    // Terminal records must still converge when a stopped or closed case has lost its driver.
+    require_once __DIR__.'/ai_staff.php';
+    ai_staff_record_after($pdo,static fn()=>westy_repair_fact_sweep($pdo),'Repair fact sweep unavailable');
+    ai_staff_record_after($pdo,static fn()=>westy_repair_rollback_outcomes($pdo),'Repair undo reconciliation unavailable');
+    if (!$driveWorkflows) return $result;
+    if (!ai_enabled() || empty(ai_assistant_gate((string)(ai_assistant_approval_state()['state'] ?? ''))['ok'])) return $result;
+    /* Installed policies use current admission and supported rules. Before migration,
+     * only the existing explicit pilot configuration may start unattended sessions. */
+    $tenantPolicy=$result['policy']=westy_policy_read($pdo);
+    if($tenantPolicy!==null){
+        // Read before trying a candidate: a broken fence must leave the rest of the tenant's work runnable.
+        $block=null;
+        try{
+            if(ai_staff_intake_allowed($pdo)&&westy_automatic_intake_state($pdo,$tenantPolicy)!==null){
+                $block=westy_intake_block($pdo,null,$observerSlot?westy_queue_observer_sessions($pdo):[]);
+            }
+        }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
+        catch(Throwable){
+            $result['read_failed']=true;
+        }
+        if (!$result['read_failed'] && ($new=westy_automatic_queue_start($pdo,$refusal))!==null) {
+            if ($observerSlot) westy_queue_tick_foreground($pdo,$new);
+            return $result;
+        }
+        $result['refused']=($refusal??null)!==null;
+        // An operator may have pressed Stop while candidates were being checked.
+        if(($block['alarm']??false)&&ai_staff_intake_allowed($pdo)
+            &&westy_automatic_intake_state($pdo,westy_policy_read($pdo))!==null){
+            $detail='reason='.$block['reason'].' kind='.$block['kind'].' session='.$block['session_id']
+                .' job='.($block['job_id']??'none');
+            $result['blocked']=$detail.' since='.$block['since'];
+            westy_intake_audit_once($pdo,'westy_intake_blocked',$detail);
+        }
+    }
+    $result['drive']=!$observerSlot;
+    return $result;
+}
+
 /** Caller owns the shared queue mutex. Continuations receive fresh identities;
  * existing sessions, human decisions and actual execution fences are never reset.
  */
@@ -153,7 +202,9 @@ function westy_automatic_deferred_age(PDO $pdo,array $alert,bool $lock=false):bo
 function westy_automatic_intake_state(PDO $pdo,?array $policy):?array
 {
     if($policy===null||!$policy['capabilities']['alert_automation']||!$policy['capabilities']['diagnostics']
-        ||!$policy['capabilities']['automatic_diagnostics']||!westy_queue_enabled()||westy_queue_active($pdo))return null;
+        ||!$policy['capabilities']['automatic_diagnostics']||!westy_queue_enabled())return null;
+    $queue=westy_queue_active($pdo);
+    if ($queue && !westy_queue_observing_only($pdo,$queue)) return null;
     $state=westy_intake_state($pdo);
     if($state['stopped'])return null;
     // The resolver owns signed tenant binding and setup state. No legacy global
@@ -184,6 +235,8 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
             WHERE i.tenant_id=a.tenant_id AND i.alert_id=al.id)
             AND NOT EXISTS(SELECT 1 FROM westy_alert_queue_items i JOIN westy_alert_queues q ON q.id=i.queue_id AND q.tenant_id=i.tenant_id
                 WHERE i.tenant_id=a.tenant_id AND i.alert_id=al.id AND q.created_at>DATE_ADD(al.opened_at,INTERVAL ? MINUTE))))
+        AND NOT EXISTS(SELECT 1 FROM westy_alert_queue_items held WHERE held.tenant_id=a.tenant_id AND held.agent_id=a.id
+            AND held.status IN ('active','draining') AND held.reason IN ('observing_baseline','skipping_baseline'))
         AND NOT EXISTS(SELECT 1 FROM westy_alert_workflows w WHERE w.tenant_id=? AND w.alert_id=al.id)
         AND NOT EXISTS(SELECT 1 FROM westy_alert_queue_items q WHERE q.tenant_id=? AND q.alert_id=al.id
             AND (q.status<>'deferred' OR q.reason NOT IN ('device_busy','device_offline') OR q.session_id IS NOT NULL))

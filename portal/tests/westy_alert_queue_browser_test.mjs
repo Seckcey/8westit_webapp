@@ -146,7 +146,7 @@ try {
  for(const name of ['render','auth','ai','tenancy','realtime','patch','job_dispatch','westy_failure','westy_diag','westy_workflow','westy_alert_queue','westy_diag_driver']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
  await copyWorkQueuePage(portal, root);
  for(const name of ['westy_queue_policy','script_runs','repair_execution','repair_settlement',
-   'westy_case_log','westy_workflow_learning','westy_workflow_policy','endpoint_shell_policy','script_catalog','repair_recipes']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
+   'westy_case_log','westy_workflow_learning','westy_workflow_policy','endpoint_shell_policy','script_catalog','repair_recipes','westy_case_check_parser']) await copyFile(path.join(portal,'lib',name+'.php'),path.join(root,'lib',name+'.php'));
  for(const name of ['westy_queue','westy_diag']) await copyFile(path.join(portal,'public',name+'.php'),path.join(root,'public',name+'.php'));
  await copyFile(path.join(portal,'public','api','assistant_queue.php'),path.join(root,'public','api','assistant_queue.php'));
  await copyFile(path.join(portal,'public','api','assistant_diag.php'),path.join(root,'public','api','assistant_diag.php'));

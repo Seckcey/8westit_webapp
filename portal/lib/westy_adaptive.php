@@ -376,6 +376,38 @@ function westy_adaptive_without_install(array $plan):array
         .'Do not install updates and do not start any updater. Continue with the original symptom, and name the pending updates in your report as a recommendation for staff.']];
 }
 
+function westy_adaptive_install_window(PDO $pdo,int $agentId,int $now): bool
+{
+    try {
+        return mp_active_tenant_write($pdo,tenant_require(),static fn()=>
+            maintenance_active_for_agent($agentId,$now,$now+900,'restart'));
+    } catch (Throwable) {
+        return false;
+    }
+}
+
+function westy_adaptive_outside_window(array $plan): array
+{
+    if (($plan['stage']['name']??null)!=='install_updates') return $plan;
+    return ['context'=>$plan['context']??'','opportunities'=>$plan['opportunities']??[],'instructions'=>[
+        'Windows or driver updates are pending and this computer is outside its restart window. Do not install updates or start an updater. '
+        .'Continue with the original symptom and name the pending updates in your report for staff.']];
+}
+
+/** The tenant lock serializes concurrent planner ticks and the audit insert. */
+function westy_adaptive_note_install_deferred(PDO $pdo,array $session): void
+{
+    $tid=tenant_require();
+    mp_active_tenant_write($pdo,$tid,static function() use ($pdo,$tid,$session):void {
+        $detail='session='.(int)$session['id'].' reason=outside_window';
+        $agent=(int)$session['agent_id'];
+        $seen=$pdo->prepare("SELECT id FROM audit_log WHERE tenant_id=? AND agent_id=?
+            AND action='westy_install_deferred' AND detail=? LIMIT 1 FOR UPDATE");
+        $seen->execute([$tid,$agent,$detail]);
+        if ($seen->fetchColumn()===false) mp_audit_write($pdo,$tid,null,$agent,'westy_install_deferred',$detail,'',true);
+    });
+}
+
 /** The helper ran after the assessment. Its receipt returns the next decision to the planner. */
 function westy_adaptive_after_helper(array $plan,string $finding): array
 {
@@ -400,6 +432,10 @@ function westy_adaptive_plan(PDO $pdo,array $session,array $agent):?array
         $level=westy_autonomy_effective($pdo,$session,'C2-updates')['level'];
         if($level==='off'||($level==='propose'&&westy_autonomy_unattended($pdo,(int)$session['id'])))
             $plan=westy_adaptive_without_install($plan);
+        elseif (westy_autonomy_unattended($pdo,(int)$session['id']) && !westy_adaptive_install_window($pdo,(int)$session['agent_id'],time())) {
+            $plan=westy_adaptive_outside_window($plan);
+            westy_adaptive_note_install_deferred($pdo,$session);
+        }
     }
     $plan['history']=$history;
     // Read effective policy now; a failed policy read is explicitly unknown.
@@ -459,7 +495,7 @@ function westy_adaptive_unknown_continuation(PDO $pdo,array $item):bool
         }
         if(array_diff($unknown,$covered))return false;
         // A done session may reconcile its original symptom, but cannot mint another command.
-        try{repair_execution_staff_assert_idle($pdo,(int)$item['agent_id'],(int)$session['user_id'],$closing?null:(int)$session['id']);}
+        try{repair_execution_staff_assert_idle($pdo,(int)$item['agent_id'],(int)$session['user_id'],$closing?null:(int)$session['id'],caseSessionId:(int)$session['id']);}
         catch(RepairExecutionStaffRefused){return false;}
         return true;
     });
@@ -548,7 +584,7 @@ function westy_adaptive_recovery_prerequisites(PDO $pdo,array $session):array
         $history=westy_adaptive_history($pdo,$current);
         if(!$history||!westy_adaptive_saved_stage($history[0]))return [];
         // Reconciliation retains current device/user authority, active execution and explicit Deny checks.
-        try{repair_execution_staff_assert_idle($pdo,(int)$current['agent_id'],(int)$current['user_id']);}
+        try{repair_execution_staff_assert_idle($pdo,(int)$current['agent_id'],(int)$current['user_id'],caseSessionId:(int)$current['id']);}
         catch(RepairExecutionStaffRefused){return [];}
         $item=westy_queue_item_for_session($pdo,(int)$current['id']);
         if($item){

@@ -22,10 +22,21 @@ function westy_repair_helper_target(PDO $pdo, array $alert, string $rule): bool
 {
     if (!isset(MP_DEVICE_WIDE_HELPERS[$rule]) || ($alert['rule_key'] ?? null) !== $rule || !array_key_exists('instance', $alert)
         || !self_healing_v2_device_wide_trigger($alert['rule_key'], $alert['metric_key'] ?? null, $alert['instance'])) return false;
-    $q = $pdo->prepare('SELECT os_name FROM agents WHERE tenant_id=? AND id=? AND is_archived=0');
+    $q = $pdo->prepare('SELECT os_name,agent_version FROM agents WHERE tenant_id=? AND id=? AND is_archived=0');
     $q->execute([tenant_require(), (int)$alert['agent_id']]);
-    $os = $q->fetchColumn();
-    return $os !== false && !mp_os_name_is_server((string)$os);
+    $agent = $q->fetch(PDO::FETCH_ASSOC);
+    if (!$agent || mp_os_name_is_server((string)$agent['os_name'])) return false;
+    if (str_starts_with($rule, 'baseline:')) {
+        return stripos((string)$agent['os_name'], 'Windows') !== false && version_compare((string)$agent['agent_version'],'1.26.9','>=');
+    }
+    return true;
+}
+
+function westy_repair_baseline_watched(string $metric): bool
+{
+    require_once __DIR__.'/baseline_alerts.php';
+    $config=mp_baseline_alert_config((array)cfg('alerts', []));
+    return in_array($metric,$config['metrics']??[],true);
 }
 
 /** Recheck the computer and the independently issued probe at setup, reservation and delivery. */
@@ -76,6 +87,7 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
         $contract = mp_catalog_self_heal_contract($automation, $script, $pdo);
         if (!$contract['ok'] || $contract['mode'] !== 'v2' || !westy_repair_helper_target($pdo, $al, $automation['match_rule'])
             || !mp_catalog_device_wide_helper($al['rule_key'], (string)$script['body'])) return false;
+        if ($recipe['value_kind']==='baseline_band' && !westy_repair_baseline_watched($al['metric_key'])) return false;
     }
     $service=mp_catalog_restart_service_name($recipe['catalog_key']);
     if ($service!==null) {
@@ -85,6 +97,7 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
     }
     $effective=westy_autonomy_effective($pdo,$s,$recipe['action_class'],$recipe);
     if($effective['level']==='off'||(!$human&&!$card&&!in_array($effective['level'],['auto_notify','auto'],true)))return false;
+    if ($recipe['value_kind']==='baseline_band' && $effective['level']!=='auto' && !$human && !$card) return false;
     if(in_array($recipe['catalog_key'], ['maint_clear_print_queue','fix_restart_overdue','fix_component_cleanup_low_disk'], true)){
         // Pre-S4 ledgers record every change as C1. This irreversible action must be recorded as C2.
         if(!ai_staff_installed($pdo)||!ai_staff_autonomy_columns($pdo))return false;
@@ -310,6 +323,10 @@ function westy_repair_step(PDO $pdo, array $session,?array $firstChoice=null,boo
 /** Monitoring samples must span the complete window with no gap exceeding the recipe's limit. */
 function westy_repair_recovery(array $r, array $e, int $now): array
 {
+    if ((westy_repair_recipe($e['rule_key']??'')['value_kind']??null)==='baseline_band') {
+        require_once __DIR__.'/baseline_repair.php';
+        return westy_baseline_recovery($r,$e,$now);
+    }
     if ((westy_repair_recipe($e['rule_key']??'')['value_kind']??null)==='service_startable')
         return westy_update_service_recovery($r,$e,$now);
     $out=['state'=>$r['state'],'reason'=>$r['reason'],'healthy_since'=>$r['healthy_since'],'last_evidence_at'=>$r['last_evidence_at'],'verified_at'=>$r['verified_at']];
@@ -649,7 +666,7 @@ function westy_repair_record_facts(PDO $pdo,array $w,array $r,array $e,string $s
     return ['undoing'=>$kept && $undoing,'note'=>$note];
 }
 
-function westy_repair_evidence(PDO $pdo,array $w,array $r): array
+function westy_repair_evidence(PDO $pdo,array $w,array $r,bool $includeBaselineReading=true): array
 {
     $q=tenant_prepare($pdo,"SELECT j.id AS job_id,j.status AS job_status,j.exit_code,j.finished_at,a.status AS alert_status,a.resolved_at,a.rule_key,a.compare_op AS op,a.threshold,
         st.last_eval_at,st.last_val,st.breach_level,o.verification_timeout_min,o.outcome_state,ex.generation,ex.delivered_at,ex.refused_at,ex.script_sha256 AS execution_sha256,j.payload,
@@ -667,6 +684,12 @@ function westy_repair_evidence(PDO $pdo,array $w,array $r): array
     $e['lineage_valid']=$e && westy_repair_recipe((string)$e['rule_key'])!==null && hash_equals($r['script_sha256'],(string)$e['execution_sha256'])
         && hash_equals($r['script_sha256'],hash('sha256',(string)$e['payload']))
         && ($e['job_status']!=='done' || $e['delivered_at']!==null && $e['refused_at']===null);
+    if ($includeBaselineReading && ($e['lineage_valid']??false) && (westy_repair_recipe($e['rule_key'])['value_kind']??null)==='baseline_band') {
+        require_once __DIR__.'/baseline_repair.php';
+        $observation=baseline_repair_evidence($pdo,(int)$r['automation_run_id']);
+        $e['last_eval_at']=$observation['last_eval_at']??null;
+        $e['breach_level']=$observation['breach_level']??null;
+    }
     unset($e['payload']);
     return $e;
 }
@@ -751,11 +774,23 @@ function westy_repair_reconcile(PDO $pdo, array $w, ?callable $clock=null): ?arr
                 && westy_queue_item_for_session($pdo,(int)$w['session_id'])!==null) {
                 $serviceObservationRun=(int)$r['automation_run_id'];
             }
+            // An open baseline alert is expected during the three-hour averaging window.
+            // Only historical reconciliation can present this run to the parked-item authority check.
+            if ($serviceObservationRun===null && $e['lineage_valid'] && $e['job_status']==='done'
+                && (westy_repair_recipe($e['rule_key'])['value_kind']??null)==='baseline_band'
+                && (westy_queue_item_for_session($pdo,(int)$w['session_id'])['reason']??null)==='observing_baseline') {
+                $serviceObservationRun=(int)$r['automation_run_id'];
+            }
             if (!$receipt || !$agent || !$job
                 || !repair_execution_check_authority($pdo,$receipt,$job,$agent,null,$printDeliveryAt,$serviceObservationRun)) {
                 $next['state']='failed'; $next['reason']='authority_or_ownership_changed'; $next['verified_at']=null;
             }
         }
+        // Serialize a parked observer's verification with the staff role Stop before freezing its ticket resolution.
+        if ($next['state']==='verified' && $r['state']==='observing'
+            && (westy_repair_recipe($e['rule_key']??'')['value_kind']??null)==='baseline_band'
+            && (westy_queue_item_for_session($pdo,(int)$w['session_id'])['reason']??null)==='observing_baseline'
+            && baseline_repair_role_stopped($pdo)) return array_intersect_key($r,$next);
         $w=westy_workflow_for_session($pdo,(int)$w['session_id']);
         $resolve=null;
         if ($startable && $next['state']==='verified' && $r['state']!=='verified') {

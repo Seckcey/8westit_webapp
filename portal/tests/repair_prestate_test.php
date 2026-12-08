@@ -32,6 +32,8 @@ $metadata = [
     $cleanup=>['component_cleanup','removed_components_not_restorable','system_drive_low'],
     'mem'=>['memory_helpers','helper_restarts_itself','memory_helper_runaway'],
     'cpu'=>['cpu_helpers','helper_restarts_itself','cpu_helper_runaway'],
+    'baseline:mem'=>['memory_helpers','helper_restarts_itself','memory_helper_runaway'],
+    'baseline:cpu'=>['cpu_helpers','helper_restarts_itself','cpu_helper_runaway'],
     'svc_running:Audiosrv'=>['service_state','restart_not_reversible','service_stopped'],
     'svc_running:WSearch'=>['service_state','restart_not_reversible','service_stopped'],
 ];
@@ -86,6 +88,8 @@ $valid = [
     $defender=>['signature_version'=>'1.2.3','engine_version'=>'1.0','signature_age_days'=>4294967295],
     $queue=>['name'=>'Spooler','status'=>'Running','job_files'=>1000000],
 ];
+$valid['baseline:mem']=$valid['mem'];
+$valid['baseline:cpu']=$valid['cpu'];
 $serviceRules=array_keys(array_filter(westy_repair_recipes(),static fn(array $r):bool=>$r['value_kind']==='service'));
 ps_check($serviceRules===[$spooler,'svc_running:Audiosrv','svc_running:WSearch'],'D13 exact service observation set');
 foreach (['bits','Wuauserv','audiosrv','Audiosrv ','AudioEndpointBuilder'] as $excluded)
@@ -266,6 +270,17 @@ foreach ([
     $pdo->prepare('UPDATE automations SET match_rule=? WHERE id=1')->execute([$rule]);
     ps_check(ai_staff_execution_recipe($pdo,$receipt,$body)===($eligible?westy_repair_recipe('cpu'):null)
         && ai_staff_execution_class($pdo,$receipt)===($eligible?'C1':'C4'), 'CPU receipt binds rule, key and exact payload');
+}
+foreach (['mem','cpu'] as $metric) {
+    $baselineRule='baseline:'.$metric;
+    $body=$entryByKey[MP_DEVICE_WIDE_HELPERS[$metric]]['body'];
+    $pdo->prepare('UPDATE jobs SET payload=? WHERE id=1')->execute([$body]);
+    foreach ([$metric,$baselineRule] as $catalogRule) foreach ([$metric,$baselineRule] as $automationRule) {
+        $pdo->prepare('UPDATE scripts SET catalog_key=?,body=? WHERE id=1')->execute([MP_DEVICE_WIDE_HELPERS[$catalogRule],$body]);
+        $pdo->prepare('UPDATE automations SET match_rule=? WHERE id=1')->execute([$automationRule]);
+        ps_check(ai_staff_execution_recipe($pdo,$receipt,$body)===($catalogRule===$automationRule?westy_repair_recipe($automationRule):null),
+            'shared helper bytes require matching catalog and trigger identities');
+    }
 }
 ps_check(westy_queue_impact('recipe','cpu')==='Westy acts only if measured processes together use at least 75% of total CPU over 10 seconds. One listed Windows helper must use at least 25% and more than every other process after each share is rounded down to a whole percent. If that helper still uses at least 25% on a five-second recheck, Westy ends it or restarts Windows Search. Search or management queries may pause briefly. The WMI and compatibility helpers start again by themselves. If the Windows Search restart fails, check the service.',
     'CPU queue explains the selection and its consequences');

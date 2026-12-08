@@ -215,6 +215,9 @@ if (in_array('--parse-prestates',$argv,true)) {
     while (($line=fgets(STDIN))!==false) {
         $parsed=westy_repair_prestate_parse(westy_repair_recipe($rule),$rule,$line);
         dw_check($parsed['state']==='captured','the PHP parser accepts each exact PowerShell prestate');
+        $baseline='baseline:'.$rule;
+        dw_check(westy_repair_prestate_parse(westy_repair_recipe($baseline),$baseline,$line)===$parsed,
+            'the baseline helper parses exactly the same prestate');
         if ($rule==='cpu' && $parsed['values']['reason']==='not_main_cause') $sawMainCauseRefusal=true;
         ++$count;
     }

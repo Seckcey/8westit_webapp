@@ -75,6 +75,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 'ok',
                 'Client added. You can now add its first computer.',
             ];
+            if ((cfg('security_gateway', [])['customer_auto_provision_enabled'] ?? false) === true) {
+                require_once __DIR__ . '/../lib/bitdefender_auto_provision.php';
+                if (mp_bd_auto_enqueue(db(), tenant_require(), $createdClientId, 'company', $actorUserId)) {
+                    $_SESSION['mp_flash'][1] .= ' Bitdefender setup is queued. Follow its progress in Protection.';
+                }
+            }
         } catch (InvalidArgumentException | TenantLifecycleInvalid $e) {
             $_SESSION['mp_flash'] = ['err', $e->getMessage() . ' Saved client records are retained.'];
         } catch (Throwable $e) {

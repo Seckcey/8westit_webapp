@@ -28,6 +28,21 @@ function bd_deploy_confirmation(): string
     return 'INSTALL BITDEFENDER';
 }
 
+/** Only these install refusal codes may be written to the audit log. */
+function bd_deploy_refusal_code(string $reason): string
+{
+    return in_array($reason, [
+        'role_not_allowed', 'confirmation_mismatch', 'package_ref_invalid', 'tenant_not_enabled', 'form_invalid',
+        'endpoint_archived', 'unknown_job_type', 'unknown_platform', 'platform_not_allowed', 'capability_missing',
+        'agent_version_unsupported', 'deployment_in_flight', 'already_protected', 'provider_evidence_stale',
+        'provider_evidence_unknown', 'customer_evidence_unavailable', 'customer_company_not_linked',
+        'customer_gateway_unavailable', 'customer_mapping_changed', 'no_package_available', 'package_not_offered',
+        'review_expired', 'review_changed', 'benefit_refused', 'replacement_requires_preparation', 'replacement_not_included',
+        'customer_authorization_changed', 'customer_ownership_changed', 'customer_request_changed', 'customer_package_changed',
+        'customer_deployment_not_connected', 'create_failed',
+    ], true) ? $reason : 'other';
+}
+
 /**
  * The stable idempotency key this deployment presents to the gateway.
  *
@@ -176,6 +191,16 @@ function bd_deploy_eligibility(array $agentRow, ?array $providerEndpoint, ?array
         }
     }
     return ['ok' => true, 'reason' => 'ok'];
+}
+
+/** Apply a successfully read package list and any customer inventory matches to this computer's eligibility. */
+function bd_deploy_catalogue_eligibility(array $eligibility, array $packages, ?array $candidates = null): array
+{
+    if (!$eligibility['ok']) return $eligibility;
+    if ($candidates !== null && ($candidates['owned'] !== null || $candidates['name'] !== [] || $candidates['fqdn'] !== [])) {
+        return ['ok' => false, 'reason' => 'already_protected'];
+    }
+    return $packages === [] ? ['ok' => false, 'reason' => 'no_package_available'] : $eligibility;
 }
 
 /**

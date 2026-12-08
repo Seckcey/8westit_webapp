@@ -182,7 +182,16 @@ foreach (['automatic','card','stop','done_one','timeout','launcher','expired','a
         [1,1,'session='.$sid.' workflow='.$w['id'].' automation=1 phase=intent'])->fetchColumn();
     check($intentCount()===1,'one intent for the selected helper');
     if ($case==='done_one') {
-        $ordinaryPlan=westy_adaptive_plan($p,$session(),diag_load_agent($p,1,1));
+        $caseSession=$session();
+        $agent=diag_load_agent($p,1,1);
+        $deferred=westy_adaptive_plan($p,$caseSession,$agent);
+        $deferrals=$sql("SELECT COUNT(*) FROM audit_log WHERE tenant_id=? AND agent_id=?
+            AND action='westy_install_deferred' AND detail=?",[1,1,'session='.$sid.' reason=outside_window'])->fetchColumn();
+        check(is_array($deferred) && !array_key_exists('stage',$deferred) && !array_key_exists('turn',$deferred) && (int)$deferrals===1,
+            'unattended helper hand-back defers the pending driver outside the device restart window');
+
+        s1_fixture_install_window($p,agentId:1);
+        $ordinaryPlan=westy_adaptive_plan($p,$caseSession,$agent);
         check($ordinaryPlan['stage']['name']==='install_updates' && $ordinaryPlan['stage']['updates']===[$driver],
             'ordinary plan selects the exact pending driver');
         $poll(); $GLOBALS['queue_provider_reply']=$ordinary(); westy_queue_tick($p);
@@ -191,6 +200,7 @@ foreach (['automatic','card','stop','done_one','timeout','launcher','expired','a
         check($nextStage!==null && endpoint_terminal_staff_stage_hash($nextStage)===endpoint_terminal_staff_stage_hash($ordinaryPlan['stage'])
             && $runs()===1 && $intentCount()===1 && $noBill(),
             'hand-back preserves the ordinary update stage and adds no recipe or charge');
+        s1_fixture_install_window($p,open:false,agentId:1);
         continue;
     }
     if ($case==='stop') {

@@ -483,8 +483,8 @@ function westy_case_log_sync(PDO $pdo,array $w): ?bool
                     if ($noAction!==null) {
                         $newOutcome=false;
                         if (!isset($logged[$refusalKey])) $refusalSentence=westy_repair_no_action_sentence($noAction);
-                    } elseif ($r['rule_key']==='cpu' && !isset($logged[$refusalKey])) {
-                        $sentence=westy_repair_helper_failure_sentence('cpu',$helperAttempt,$refusalReason);
+                    } elseif (mp_catalog_device_wide_metric($r['rule_key'])==='cpu' && !isset($logged[$refusalKey])) {
+                        $sentence=westy_repair_helper_failure_sentence($r['rule_key'],$helperAttempt,$refusalReason);
                         if ($refusalReason==='not_main_cause') $refusalSentence=$sentence;
                     }
                 } elseif ($newOutcome && $helperAttempt && $r['outcome_state']==='failed'

@@ -60,7 +60,7 @@ $reset();
 $alert(901,'baseline:mem');$alert(902,'script_signal');
 $p->exec("UPDATE alerts SET metric_key='mem',instance='' WHERE id=901");
 $p->exec("UPDATE alerts SET metric_key='script#12',instance='' WHERE id=902");
-check($tick()===[901,902],'new baseline and script signals admitted under diagnosis caps');
+check($tick()===[901,902],'both the baseline alert and the script signal are admitted');
 westy_queue_tick($p);
 $baselineItem=queue_item(westy_queue_active($p));
 $baselineSession=westy_diag_session_get($p,1,(int)$baselineItem['session_id']);
@@ -69,8 +69,17 @@ $p->exec("CREATE TEMPORARY TABLE client_autonomy_policies AS SELECT 1 AS tenant_
     1 AS revision,NULL AS stopped_at,NULL AS stopped_by,NULL AS updates_paused_at,NULL AS updates_paused_until,NULL AS updates_paused_by,
     NULL AS updates_stopped_at,NULL AS updates_stopped_by,NULL AS updated_by,'Synthetic policy' AS reason,UTC_TIMESTAMP() AS updated_at");
 $limits=westy_autonomy_effective($p,$baselineSession,'C4');
-check($baselineItem['rule_key']==='baseline:mem' && $limits['limits']['client']==='auto' && $limits['limits']['route']==='propose' && $limits['level']==='propose',
-    'a change on the admitted baseline case requires approval at auto');
+check($baselineItem['rule_key']==='baseline:mem' && $limits['limits']['client']==='auto' && !array_key_exists('route',$limits['limits']) && $limits['level']==='auto',
+    'the admitted baseline case retains the client Auto level');
+$reset();
+$alert(902,'script_signal');
+$p->exec("UPDATE alerts SET metric_key='script#12',instance='' WHERE id=902");
+check($tick()===[902],'admit the diagnose-only signal on its own');
+westy_queue_tick($p);
+$item=queue_item(westy_queue_active($p));
+$limits=westy_autonomy_effective($p,westy_diag_session_get($p,1,(int)$item['session_id']),'C4');
+check($item['rule_key']==='script_signal' && $limits['limits']['client']==='auto' && $limits['limits']['route']==='propose' && $limits['level']==='propose',
+    'the diagnose-only route still requires approval for a change at Auto');
 $p->exec('DROP TEMPORARY TABLE client_autonomy_policies');
 $reset();
 foreach(['A','a','B','C','D','E','F'] as $i=>$instance)$alert(1000+$i,'eventlog_error_count:'.$instance);

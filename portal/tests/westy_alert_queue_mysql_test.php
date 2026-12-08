@@ -54,6 +54,11 @@ function queue_reset(): void {
       (103,3,'cpu','cpu','','warning','open',UTC_TIMESTAMP(),'Second eligible alert')");
 }
 function queue_item(array $q): array { return tenant_query(db(),'SELECT * FROM westy_alert_queue_items WHERE tenant_id=? AND queue_id=? ORDER BY position LIMIT 1',[1,$q['id']])->fetch(); }
+function queue_held_banner(PDO $p,int $agent,int $job): bool {
+    $notice=repair_execution_hold_notice($p,$agent);
+    return $notice!==null && $notice['job_id']===$job && $notice['text']===REPAIR_EXECUTION_HELD_TEXT
+        && $notice['releases_at']>$notice['since'];
+}
 function queue_probe(array $q,string $script): array {
     $i=queue_item($q); $sid=(int)$i['session_id'];
     $probe=westy_diag_probe_add(db(),$sid,westy_diag_probe_count(db(),$sid)+1,'Synthetic hypothesis','Synthetic rationale',$script,'unknown','pending');
@@ -476,8 +481,10 @@ $old=mp_job_insert($p,3,1,'powershell','synthetic pre-pilot command');
 $p->exec("UPDATE jobs SET status='expired',picked_at=UTC_TIMESTAMP() WHERE id=$old");
 $legacyBefore=$p->query('SELECT * FROM jobs WHERE id='.$old)->fetch();
 $q=westy_queue_start($p,1,[100],westy_workflow_uuid()); westy_queue_tick($p);
-check(queue_item($q)['status']==='active'&&$p->query('SELECT * FROM jobs WHERE id='.$old)->fetch()===$legacyBefore,
-    'default staff Allow admits independent work alongside unchanged historical legacy uncertainty');
+// This picked-up legacy command expired without a finish timestamp; its recent pickup starts the window.
+check(queue_item($q)['status']==='deferred' && queue_item($q)['reason']==='device_busy' && queue_item($q)['session_id']===null
+    && queue_held_banner($p,3,$old) && $p->query('SELECT * FROM jobs WHERE id='.$old)->fetch()===$legacyBefore,
+    'the new queue case defers on the displayed legacy job without rewriting it');
 
 queue_reset(); $q=queue_start_one();
 $script='Write-Output "synthetic outside reviewed catalog"';
@@ -531,12 +538,14 @@ foreach (['permission','identity','policy','ticket','expiry'] as $change) {
 }
 
 queue_reset(); $GLOBALS['CONFIG']['repair_execution']['scope']='all'; $GLOBALS['CONFIG']['westy_repairs']['enabled']=true;
-repair_test_seed_unknown_job($p,11506,1,'Synthetic expired historical uncertainty',86400);
+repair_test_seed_unknown_job($p,11506,1,'Synthetic expired historical uncertainty',8*86400);
 $p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,script_sha256,expires_at,delivered_at)
-    VALUES(1,1,1,?,11506,?,'operator',?,UTC_TIMESTAMP()-INTERVAL 1 DAY,UTC_TIMESTAMP()-INTERVAL 1 DAY)")
+    VALUES(1,1,1,?,11506,?,'operator',?,UTC_TIMESTAMP()-INTERVAL 8 DAY,UTC_TIMESTAMP()-INTERVAL 8 DAY)")
     ->execute([$customer,hash('sha256','synthetic-old-owner'),hash('sha256','Synthetic expired historical uncertainty')]);
 $recipeHistory=static fn():array=>[$p->query('SELECT * FROM jobs WHERE id=11506')->fetch(),$p->query('SELECT * FROM repair_executions WHERE job_id=11506')->fetch()];
 $recipeBefore=$recipeHistory();
+// The approval binds the whole execution policy. Stage the recipe after the operator hold lapses under the default policy.
+check(repair_execution_hold_days()===7 && repair_execution_hold_notice($p,1)===null,'the operator job is outside the default hold at approval');
 $q=westy_queue_start($p,1,[1],westy_workflow_uuid()); westy_queue_tick($p); $i=queue_item($q);
 $s=westy_diag_session_get($p,1,(int)$i['session_id']);
 check(westy_repair_step($p,$s),'existing automatic recipe controller yields to queue review');
@@ -551,7 +560,21 @@ $recipeAutomation=mp_lock_row($p,'automations',(int)$a['subject_id']);$recipeScr
 check(westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScript,$recipeJob),'consumed recipe approval authorizes its own job A');
 check(!westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScript,11506)
     &&!westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScript,null),'consumed recipe approval cannot authorize job B or a proposal without a job');
-check(repair_execution_claim($p,$recipeJob,1),'approved repair passes its actual durable claim alongside expired UNKNOWN history');$p->commit();
+// Model a later timeout of that same delivery. Only its expiry moves inside the window for this transaction.
+$p->prepare('UPDATE jobs j JOIN agents a ON a.id=j.agent_id AND a.tenant_id=? SET j.finished_at=UTC_TIMESTAMP()-INTERVAL 1 DAY
+    WHERE j.id=? AND j.agent_id=?')->execute([1,11506,1]);
+$inWindowBefore=$recipeHistory();
+check(westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScript,$recipeJob) && queue_held_banner($p,1,11506),
+    'the consumed card still authorizes its own job while the operator hold is visible');
+try { repair_execution_staff_session_idle($p,1,(int)$s['id'],$recipeJob); $claimReason=null; }
+catch (RepairExecutionStaffRefused $e) { $claimReason=$e->getMessage(); }
+check($claimReason===REPAIR_EXECUTION_HELD_TEXT && !repair_execution_claim($p,$recipeJob,1) && queue_held_banner($p,1,11506)
+    && $p->query('SELECT refused_at FROM repair_executions WHERE job_id='.$recipeJob)->fetchColumn()!==null
+    && $recipeHistory()===$inWindowBefore,'the in-window operator delivery blocks the approved recipe at its durable claim');
+$p->rollBack();
+check($recipeHistory()===$recipeBefore && repair_execution_hold_notice($p,1)===null,'rolling back restores the lapsed operator delivery');
+$p->beginTransaction();check(repair_execution_claim($p,$recipeJob,1),'the original approved recipe claims after the operator hold lapses');$p->commit();
+check(repair_execution_hold_days()===7,'subsequent alerts use the default seven-day hold');
 check($recipeHistory()===$recipeBefore,'approved repair admission, mint and claim preserve original UNKNOWN job and receipt bytes');
 require_once __DIR__.'/repair_policy_queue_fixture.php';
 $workflow=westy_workflow_for_session($p,(int)$s['id']);
@@ -888,9 +911,14 @@ try{
         $separate=static fn():array=>[$p->query('SELECT * FROM jobs WHERE id=11506')->fetch(),$p->query('SELECT * FROM repair_executions WHERE job_id=11506')->fetch(),
             $p->query("SELECT * FROM endpoint_shell_actions WHERE action_id='".str_repeat('e',32)."'")->fetchAll()];
         $unknownBefore=$separate();$result=westy_continuation_step($p,$w['id'],$receiver);
-        $allowed=in_array($gate,['missing','expired_native'],true);
-        check($result['state']===($allowed?'active':'ineligible')&&$server['resume_calls']===($allowed?1:0),
-            'confirmed-unsent case with separate UNKNOWN follows current staff '.$gate.' through actual continuation');
+        // A grant for the unsent case cannot clear another command's one-hour-old expiry.
+        check($result['state']==='ineligible' && $server['resume_calls']===0 && queue_held_banner($p,3,11506),
+            'confirmed-unsent continuation preserves the grant and does not resume across '.$gate);
+        if (in_array($gate,['missing','expired_native'],true)) {
+            try { mp_active_tenant_write($p,1,static fn()=>westy_continuation_ready($p,$w,westy_continuation_history($p,$w))); $reason=null; }
+            catch (RuntimeException $e) { $reason=[$e->getMessage(),$e->getPrevious()?->getMessage()]; }
+            check($reason===['continuation_device_busy',REPAIR_EXECUTION_HELD_TEXT],'the separate job supplies the actual local continuation refusal');
+        }
         check($oldRows($w)===$before&&$separate()===$unknownBefore,'continuation '.$gate.' preserves original unsent proof and separate unknown evidence');
     }
     $p->exec('DELETE FROM endpoint_shell_preferences');$p->exec('UPDATE users SET suite_subject=NULL WHERE id=1');
@@ -1355,8 +1383,10 @@ try{
     $GLOBALS['remote']='working';
     $next=westy_queue_start($p,1,[103,104],westy_workflow_uuid());westy_queue_tick($p);westy_queue_tick($p);
     $nextItems=westy_queue_snapshot($p,westy_queue_get($p,$next['id']))['items'];
-    check(array_column($nextItems,'status')===['active','pending']
-        &&$unknownRows($job,$action)===$before,'default staff Allow starts independent later work on the same device with unchanged UNKNOWN history');
+    // The handoff released the tenant slot; the new case on device 3 still sees the just-expired command.
+    check(array_column($nextItems,'status')===['deferred','active'] && $nextItems[0]['reason']==='device_busy'
+        && $nextItems[0]['session_id']===null && (int)$nextItems[1]['agent_id']===1 && queue_held_banner($p,3,$job)
+        && $unknownRows($job,$action)===$before,'later work advances on the other computer while the original delivery remains held');
 
     foreach(['job_running','job_unfinished','native_claimed','native_running','native_unfinished','native_lease','result','progress','progress_schema','generation','owner','request_key','staff_user','staff_session','missing_native','missing_execution'] as $bad){
         [$q,$item,$job,$action]=$makeUnknownQueue();$server=[];$unknownReceiver($item,$server);
@@ -1603,8 +1633,10 @@ try{
             $p->exec("INSERT INTO alerts(id,agent_id,rule_key,metric_key,instance,severity,status,opened_at,message) VALUES(104,1,'cpu','cpu','','warning','open',UTC_TIMESTAMP(),'Synthetic after resolved case')");
             $next=westy_queue_start($p,1,[103,104],westy_workflow_uuid());westy_queue_tick($p);westy_queue_tick($p);
             $items=westy_queue_snapshot($p,westy_queue_get($p,$next['id']))['items'];
-            check(array_column($items,'status')===['active','pending']&&$unknownRows($job,$action)===$before,
-                $phase.' permits independent later work on the same device under staff Allow and preserves original UNKNOWN evidence');
+            // Resolving the ticket leaves this just-expired command without a result in both handoff phases.
+            check(array_column($items,'status')===['deferred','active'] && $items[0]['reason']==='device_busy'
+                && $items[0]['session_id']===null && (int)$items[1]['agent_id']===1 && queue_held_banner($p,3,$job)
+                && $unknownRows($job,$action)===$before,$phase.' leaves the same-device case held and admits the other computer');
         }
     }
     check(count(array_filter($resolvedCases,static fn($case)=>$case['item']==='needs_human'&&$case['next_active']===1))===2,

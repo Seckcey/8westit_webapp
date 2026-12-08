@@ -12,23 +12,26 @@ require_once __DIR__ . '/managed_customer_identity.php';
 require_once __DIR__ . '/installer_delivery.php';
 
 const MP_MANAGED_CUSTOMER_OPERATOR_MAX_OUTPUT_BYTES = 4096;
+const MP_MANAGED_CUSTOMER_OPERATOR_JSON_FLAGS = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR;
 const MP_MANAGED_CUSTOMER_OPERATOR_IDENTITY_CONFIRMATION_CONTEXT =
     'milepost:managed-customer-identity-create-confirmation:v1';
 const MP_MANAGED_CUSTOMER_OPERATOR_IDENTITY_UPGRADE_CONFIRMATION_CONTEXT =
     'milepost:managed-customer-identity-upgrade-confirmation:v1';
 const MP_MANAGED_CUSTOMER_OPERATOR_RESTORE_CONFIRMATION_CONTEXT =
     'milepost:managed-customer-identity-restore-confirmation:v1';
+const MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATION_PREFIX = 'APPLY MANAGED CUSTOMER ';
 const MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATIONS = [
-    'create' => 'APPLY MANAGED CUSTOMER CREATE',
-    'create-identity' => 'APPLY MANAGED CUSTOMER IDENTITY CREATE',
-    'upgrade-identity' => 'APPLY MANAGED CUSTOMER IDENTITY UPGRADE',
-    'restore' => 'APPLY MANAGED CUSTOMER IDENTITY RESTORE',
-    'adopt' => 'APPLY MANAGED CUSTOMER ADOPT',
-    'rename' => 'APPLY MANAGED CUSTOMER RENAME',
-    'replay' => 'APPLY MANAGED CUSTOMER REPLAY',
-    'deliver-inactive-event' => 'APPLY MANAGED CUSTOMER DELIVER-INACTIVE-EVENT',
-    'deliver-restored-event' => 'APPLY MANAGED CUSTOMER DELIVER-RESTORED-EVENT',
-    'deliver-identity-event' => 'APPLY MANAGED CUSTOMER DELIVER-IDENTITY-EVENT',
+    'create' => MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATION_PREFIX . 'CREATE',
+    'create-identity' => MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATION_PREFIX . 'IDENTITY CREATE',
+    'upgrade-identity' => MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATION_PREFIX . 'IDENTITY UPGRADE',
+    'restore' => MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATION_PREFIX . 'IDENTITY RESTORE',
+    'adopt' => MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATION_PREFIX . 'ADOPT',
+    'rename' => MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATION_PREFIX . 'RENAME',
+    'replay' => MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATION_PREFIX . 'REPLAY',
+    'deliver-inactive-event' => MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATION_PREFIX . 'DELIVER-INACTIVE-EVENT',
+    'requeue-dead-letter' => MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATION_PREFIX . 'REQUEUE-DEAD-LETTER',
+    'deliver-restored-event' => MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATION_PREFIX . 'DELIVER-RESTORED-EVENT',
+    'deliver-identity-event' => MP_MANAGED_CUSTOMER_OPERATOR_CONFIRMATION_PREFIX . 'DELIVER-IDENTITY-EVENT',
 ];
 
 /** @return array<string,string> */
@@ -1100,10 +1103,87 @@ function mp_managed_customer_operator_replay(
     ];
 }
 
-/** Plan/apply one original inactive event; this explicit route never changes dispatch allowlists. */
-function mp_managed_customer_operator_deliver_inactive_event(
-    PDO $pdo, int $tenantId, array $options, ?callable $sender
-): array {
+/** One page of undelivered dead letters and past-grace deletions, in stable outbox order. */
+function mp_managed_customer_operator_list_held(PDO $pdo, int $tenantId, string $tenantSlug, array $options): array
+{
+    mp_managed_customer_operator_option_shape($options, ['tenant'], ['after-outbox-id']);
+    $cursor = $options['after-outbox-id'] ?? '0';
+    $after = filter_var($cursor, FILTER_VALIDATE_INT);
+    if ($after === false || $after < 0 || (string)$after !== $cursor || $options['tenant'] !== $tenantSlug) {
+        throw new InvalidArgumentException('invalid held listing selector');
+    }
+    return mp_active_tenant_write($pdo, $tenantId, static function (PDO $tx) use ($tenantId, $tenantSlug, $after): array {
+        if (mp_managed_customer_tenant_slug($tx, $tenantId) !== $tenantSlug) {
+            throw new TenantLifecycleInvalid('held listing tenant changed');
+        }
+        $enabled = mp_managed_customer_dispatch_enabled();
+        [$allowlists, $signupAllowed] = $enabled ? mp_managed_customer_dispatch_scope($tx, $tenantSlug, true) : [[], false];
+        $now = time();
+        $nowUtc = gmdate('Y-m-d H:i:s', $now);
+        $cutoff = gmdate('Y-m-d H:i:s', $now - MP_MANAGED_CUSTOMER_HELD_GRACE_SECONDS);
+        $query = tenant_query($tx,
+            "SELECT o.*,
+                    EXISTS (SELECT 1 FROM managed_customer_outbox d WHERE d.tenant_id = ?
+                        AND d.suite_customer_id = o.suite_customer_id AND d.source_version < o.source_version
+                        AND d.delivered_at IS NULL AND d.dead_lettered_at IS NOT NULL) AS blocked_dead,
+                    EXISTS (SELECT 1 FROM managed_customer_outbox p WHERE p.tenant_id = ?
+                        AND p.suite_customer_id = o.suite_customer_id AND p.source_version < o.source_version
+                        AND p.delivered_at IS NULL) AS blocked_pending
+               FROM managed_customer_outbox o WHERE o.tenant_id = ? AND o.id > ? AND o.delivered_at IS NULL
+                AND (o.dead_lettered_at IS NOT NULL OR (o.status = 'inactive' AND o.created_at <= ?))
+               ORDER BY o.id ASC LIMIT 6",
+            [$tenantId, $tenantId, $tenantId, $after, $cutoff], $tenantId);
+        $envelope = ['ok' => true, 'operation' => 'list-held', 'tenant_slug' => $tenantSlug];
+        $page = ['rows' => [], 'more' => false];
+        foreach ($query->fetchAll() as $row) {
+            if (count($page['rows']) === 5) {
+                $page['more'] = true;
+                break;
+            }
+            $reason = match (true) {
+                $row['dead_lettered_at'] !== null => 'dead_lettered',
+                (bool)$row['blocked_dead'] => 'blocked_dead_letter',
+                (bool)$row['blocked_pending'] => 'blocked_pending',
+                mp_managed_customer_exact_armed($row['last_error']) => 'armed',
+                (int)$row['attempts'] > 0 || $row['next_attempt_at'] > $nowUtc => 'retrying',
+                default => null,
+            };
+            if ($reason === null) {
+                $route = $enabled
+                    ? mp_managed_customer_locked_route($tx, $tenantId, $tenantSlug, $allowlists, $signupAllowed, $row)
+                    : null;
+                if ($route !== null) {
+                    try {
+                        mp_managed_customer_prove_locked_route($tx, $tenantId, $tenantSlug, $row, $route);
+                    } catch (TenantLifecycleInvalid $error) {
+                        $route = null;
+                    }
+                }
+                $reason = $route === null ? 'unroutable' : 'routable_pending';
+            }
+            $body = (string)$row['payload_json'];
+            $name = json_decode($body, true, 8)['display_name'] ?? null;
+            $page['rows'][] = [
+                'outbox_id' => (int)$row['id'], 'event_id' => $row['event_id'], 'customer_id' => $row['suite_customer_id'],
+                'source_version' => (int)$row['source_version'], 'status' => $row['status'],
+                'display_name' => is_string($name) && mp_managed_customer_display_name_valid($name) ? $name : null,
+                'payload_sha256' => hash('sha256', $body), 'attempts' => (int)$row['attempts'], 'reason' => $reason,
+            ];
+            // Keep complete names and tuples, even when JSON escaping expands a maximum-length name.
+            $wireBytes = strlen(json_encode($envelope + $page, MP_MANAGED_CUSTOMER_OPERATOR_JSON_FLAGS)) + 1;
+            if ($wireBytes >= MP_MANAGED_CUSTOMER_OPERATOR_MAX_OUTPUT_BYTES) {
+                array_pop($page['rows']);
+                $page['more'] = true;
+                break;
+            }
+        }
+        return $page;
+    });
+}
+
+/** Parse the exact frozen event tuple and bind every field to this operation's confirmation. */
+function mp_managed_customer_operator_event_options(string $operation, array $options): array
+{
     mp_managed_customer_operator_option_shape($options, [
         'tenant', 'outbox-id', 'event-id', 'customer-id', 'expected-version', 'expected-status',
         'expected-name', 'expected-payload-sha256', 'mode',
@@ -1117,15 +1197,24 @@ function mp_managed_customer_operator_deliver_inactive_event(
     ];
     if (!mp_managed_customer_uuidv4_valid($expected['event_id'])
         || !mp_managed_customer_uuidv4_valid($expected['customer_id'])
-        || $expected['source_version'] < 2 || $expected['status'] !== 'inactive'
+        || !in_array($expected['status'], ['active', 'inactive'], true)
+        || ($operation === 'deliver-inactive-event' && ($expected['source_version'] < 2 || $expected['status'] !== 'inactive'))
         || !mp_managed_customer_display_name_valid($expected['display_name'])
         || preg_match('/^[a-f0-9]{64}$/D', $expected['payload_sha256']) !== 1) {
-        throw new InvalidArgumentException('invalid inactive event expectation');
+        throw new InvalidArgumentException('invalid managed customer event expectation');
     }
-    $confirmation = mp_managed_customer_operator_confirmation('deliver-inactive-event',
+    $confirmation = mp_managed_customer_operator_confirmation($operation,
         $options['tenant'], $options['outbox-id'], $expected['event_id'], $expected['customer_id'],
         $options['expected-version'], $expected['status'], $expected['display_name'], $expected['payload_sha256']);
     $mode = mp_managed_customer_operator_mode($options, $confirmation);
+    return [$expected, $mode, $confirmation];
+}
+
+/** Plan/apply one original inactive event; this explicit route never changes dispatch allowlists. */
+function mp_managed_customer_operator_deliver_inactive_event(
+    PDO $pdo, int $tenantId, array $options, ?callable $sender
+): array {
+    [$expected, $mode, $confirmation] = mp_managed_customer_operator_event_options('deliver-inactive-event', $options);
     if (mp_managed_customer_dispatch_transport() === null) {
         throw new TenantLifecycleInvalid('inactive delivery transport unavailable');
     }
@@ -1136,6 +1225,15 @@ function mp_managed_customer_operator_deliver_inactive_event(
         'event_id' => $expected['event_id'], 'customer_id' => $expected['customer_id'],
         'source_version' => $expected['source_version'], 'status' => 'inactive',
         'payload_sha256' => $expected['payload_sha256']] + $result;
+    if ($mode === 'plan') $output['confirmation_required'] = $confirmation;
+    return $output;
+}
+
+function mp_managed_customer_operator_requeue_dead_letter(PDO $pdo, int $tenantId, array $options): array
+{
+    [$expected, $mode, $confirmation] = mp_managed_customer_operator_event_options('requeue-dead-letter', $options);
+    $result = mp_managed_customer_requeue_dead_letter($pdo, $tenantId, $options['tenant'], $expected, $mode === 'plan');
+    $output = ['mode' => $mode] + $expected + $result;
     if ($mode === 'plan') $output['confirmation_required'] = $confirmation;
     return $output;
 }
@@ -1209,7 +1307,7 @@ function mp_managed_customer_operator_run(
             || !in_array(
                 $operation,
                 ['inspect', 'create', 'create-identity', 'upgrade-identity', 'restore', 'adopt', 'rename', 'replay',
-                    'deliver-inactive-event', 'deliver-restored-event', 'deliver-identity-event'],
+                    'deliver-inactive-event', 'deliver-restored-event', 'deliver-identity-event', 'list-held', 'requeue-dead-letter'],
                 true
             )) {
             throw new InvalidArgumentException('invalid operator operation');
@@ -1238,7 +1336,9 @@ function mp_managed_customer_operator_run(
                 $sender,
                 $identityConfirmationSigner
             ): array {
-                return match ($operation) {
+                $result = match ($operation) {
+                    'list-held' => mp_managed_customer_operator_list_held($database, $tenantId, $tenantSlug, $options),
+                    'requeue-dead-letter' => mp_managed_customer_operator_requeue_dead_letter($database, $tenantId, $options),
                     'inspect' => mp_managed_customer_operator_inspect(
                         $database,
                         $tenantId,
@@ -1287,6 +1387,13 @@ function mp_managed_customer_operator_run(
                         $sender
                     ),
                 };
+                // Both CLI create variants arrive here after commit. Web onboarding supplies its own admin.
+                if (in_array($operation, ['create','create-identity'], true) && ($result['created'] ?? false) === true
+                    && (cfg('security_gateway', [])['customer_auto_provision_enabled'] ?? false) === true) {
+                    require_once __DIR__ . '/bitdefender_auto_provision.php';
+                    mp_bd_auto_enqueue($database, $tenantId, (int)($result['client_id'] ?? 0), 'company', null);
+                }
+                return $result;
             }
         );
         $payload = ['ok' => true, 'operation' => $operation, 'tenant_slug' => $tenantSlug] + $result;
@@ -1319,10 +1426,7 @@ function mp_managed_customer_operator_run(
 function mp_managed_customer_operator_output(array $payload): string
 {
     try {
-        $raw = json_encode(
-            $payload,
-            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
-        );
+        $raw = json_encode($payload, MP_MANAGED_CUSTOMER_OPERATOR_JSON_FLAGS);
     } catch (Throwable $e) {
         return '{"ok":false,"error":"output_error"}' . "\n";
     }

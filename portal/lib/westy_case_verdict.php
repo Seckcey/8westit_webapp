@@ -5,6 +5,7 @@ require_once __DIR__.'/repair_recipes.php';
 
 // Repeated System errors warrant earlier review. An on-demand update service can repeatedly stop while healthy.
 const WESTY_EVENTLOG_HANDOFF_OCCURRENCE = 4;
+const WESTY_RESTART_SIGNAL_HANDOFF_OCCURRENCE = 3;
 const WESTY_UPDATE_SERVICE_HANDOFF_OCCURRENCE = 5;
 
 function westy_case_verdict_checks(?string $kind=null): array
@@ -12,12 +13,57 @@ function westy_case_verdict_checks(?string $kind=null): array
     $checks=[];
     foreach (MP_UPDATE_SERVICES as $name=>$entry) $checks['svc_running:'.$name]=['check'=>$entry['check'],'kind'=>'update_service'];
     $checks['eventlog_error_count:System']=['check'=>'diag_eventlog_system_services','kind'=>'eventlog_services'];
+    $checks['script_signal']=['check'=>'diag_restart_signal_state','kind'=>'restart_signal'];
     return $kind===null ? $checks : array_filter($checks,static fn(array $entry):bool=>$entry['kind']===$kind);
+}
+
+function westy_restart_signal_alert(PDO $pdo,array $alert): bool
+{
+    if ((int)($alert['tenant_id']??0)!==tenant_require() || ($alert['rule_key']??null)!=='script_signal'
+        || !is_string($alert['metric_key']??null) || !preg_match('/\Ascript#([1-9][0-9]{0,9})\z/',$alert['metric_key'],$m)) return false;
+    $lock=$pdo->inTransaction() && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR SHARE':'';
+    $row=tenant_query($pdo,'SELECT * FROM scripts WHERE tenant_id=? AND id=?'.$lock,[tenant_require(),$m[1]])->fetch(PDO::FETCH_ASSOC);
+    if (!$row || ($row['community_publication_id']??null)!==null || ($row['community_publisher_tenant_id']??null)!==null) return false;
+    static $entry;
+    $entry??=array_column(mp_builtin_script_catalog(),null,'key')['diag_pending_reboot'];
+    return mp_catalog_entry_status($entry,$row)==='up_to_date';
+}
+
+function westy_restart_signal_server(PDO $pdo,array $workflow,array $agent): bool
+{
+    if (!mp_os_name_is_server((string)$agent['os_name']) || (int)$workflow['tenant_id']!==tenant_require()
+        || (int)$workflow['agent_id']!==(int)$agent['id']) return false;
+    $alert=westy_workflow_alert($pdo,(int)$workflow['alert_id']);
+    return $alert && (int)$alert['agent_id']===(int)$agent['id'] && westy_restart_signal_alert($pdo,$alert);
+}
+
+function westy_restart_signal_workstation(string $caption): bool
+{
+    return stripos($caption,'Windows')!==false && !mp_os_name_is_server($caption);
 }
 
 function westy_case_verdict_context(PDO $pdo,array $workflow,string $rule): array
 {
-    if ($rule!=='eventlog_error_count:System' || (int)$workflow['tenant_id']!==tenant_require()) return [];
+    if ((int)$workflow['tenant_id']!==tenant_require()) return [];
+    if ($rule==='script_signal') {
+        $rows=tenant_query($pdo,"SELECT original.id AS signal_id,related.id AS restart_id,st.last_eval_at
+            FROM westy_alert_workflows w JOIN agents ag ON ag.id=w.agent_id AND ag.tenant_id=w.tenant_id AND ag.is_archived=0
+            JOIN alerts original ON original.id=w.alert_id AND original.agent_id=ag.id AND BINARY original.rule_key='script_signal'
+            LEFT JOIN alerts related ON related.agent_id=ag.id AND BINARY related.rule_key='custom_restart_overdue_days:Windows'
+                AND BINARY related.metric_key='custom_restart_overdue_days' AND BINARY related.instance='Windows'
+                AND related.status IN ('open','acked') AND related.resolved_at IS NULL
+            LEFT JOIN alert_state st ON st.agent_id=ag.id AND BINARY st.rule_key='custom_restart_overdue_days:Windows'
+            WHERE w.tenant_id=? AND w.id=? AND w.agent_id=? AND w.alert_id=? ORDER BY related.id"
+            .($pdo->inTransaction()?' FOR UPDATE':''),
+            [tenant_require(),$workflow['id'],$workflow['agent_id'],$workflow['alert_id']])->fetchAll(PDO::FETCH_ASSOC);
+        if (!$rows) return [];
+        $ids=array_map('intval',array_filter(array_column($rows,'restart_id')));
+        $eval=westy_workflow_utc($rows[0]['last_eval_at']);
+        $now=time();
+        return ['signal_id'=>(int)$rows[0]['signal_id'],'restart_alert_ids'=>$ids,'restart_alert_open'=>$ids!==[],
+            'restart_check_fresh'=>$eval!==null && $eval>=$now-180*60 && $eval<=$now];
+    }
+    if ($rule!=='eventlog_error_count:System') return [];
     $rules=array_map(static fn(string $name):string=>'svc_running:'.$name,MP_EVENTLOG_SERVICES);
     $rows=tenant_query($pdo,"SELECT original.opened_at, related.rule_key, related.id
         FROM westy_alert_workflows w JOIN agents ag ON ag.id=w.agent_id AND ag.tenant_id=w.tenant_id
@@ -44,6 +90,16 @@ function westy_case_verdict(string $ruleKey, array $parsed, array $context=[]): 
     $bound = westy_case_check_parse($check['kind'], $ruleKey, 'MP-CHECK-V1 '.$parsed['json']);
     if ($bound !== $parsed) return $unknown;
     $v = $bound['values'];
+    if ($check['kind']==='restart_signal') {
+        if (!$v['workstation']) return ['verdict'=>'person','reason'=>'not_workstation'];
+        if (!is_bool($context['restart_alert_open']??null) || !is_bool($context['restart_check_fresh']??null)) return $unknown;
+        if (!$v['cbs_pending'] && !$v['wu_pending'])
+            return $v['file_renames'] || $v['rename_pending'] ? ['verdict'=>'person','reason'=>'other_restart_reason']
+                : ['verdict'=>'seen_no_action','reason'=>'not_pending_now'];
+        if ($context['restart_alert_open']) return ['verdict'=>'seen_no_action','reason'=>'deferred'];
+        return $context['restart_check_fresh'] ? ['verdict'=>'seen_no_action','reason'=>'watched']
+            : ['verdict'=>'person','reason'=>'restart_check_missing'];
+    }
     if ($eventlog) {
         if (!$v['workstation']) return ['verdict'=>'continue','reason'=>'not_workstation'];
         $opened=westy_workflow_utc($context['opened_at']??null);
@@ -82,12 +138,14 @@ function westy_case_check_rule(PDO $pdo, array $workflow, ?array &$record=null):
     if ((int)$workflow['tenant_id']!==tenant_require()) return null;
     $alert = westy_workflow_alert($pdo,(int)$workflow['alert_id']);
     $rule = $alert['rule_key'] ?? '';
-    if ($rule==='eventlog_error_count:System') {
+    if ($rule==='eventlog_error_count:System' || $rule==='script_signal') {
+        if ($rule==='script_signal' && !westy_restart_signal_alert($pdo,$alert)) return null;
         if ((int)$alert['agent_id']!==(int)$workflow['agent_id']) return null;
         $q=$pdo->prepare('SELECT id,os_name,agent_version FROM agents WHERE tenant_id=? AND id=? AND is_archived=0');
         $q->execute([tenant_require(),$workflow['agent_id']]);
         $agent=$q->fetch(PDO::FETCH_ASSOC);
-        if (!$agent || trim((string)$agent['os_name'])==='' || mp_os_name_is_server((string)$agent['os_name'])) return null;
+        if (!$agent || trim((string)$agent['os_name'])==='' || mp_os_name_is_server((string)$agent['os_name'])
+            || ($rule==='script_signal' && !westy_restart_signal_workstation((string)$agent['os_name']))) return null;
         $record=westy_case_check_record($pdo,$workflow,$rule);
         if ($record!==null) {
             if (!$record['owned'] || westy_diag_probe_count($pdo,(int)$workflow['session_id'])>1
@@ -100,16 +158,25 @@ function westy_case_check_rule(PDO $pdo, array $workflow, ?array &$record=null):
 /** Only the first probe stamped by the case driver may use this catalog identity. */
 function westy_case_eventlog_probe_owned(PDO $pdo,int $agent,int $sid,int $probe): bool
 {
+    return westy_case_first_probe_owned($pdo,$agent,$sid,$probe,'diag_eventlog_system_services');
+}
+
+function westy_case_first_probe_owned(PDO $pdo,int $agent,int $sid,int $probe,string $key): bool
+{
     require_once __DIR__.'/script_catalog_pins.php';
-    return tenant_query($pdo,"SELECT p.id FROM westy_diag_sessions s JOIN westy_alert_workflows w
+    $restart=$key==='diag_restart_signal_state';
+    if (!$restart && $key!=='diag_eventlog_system_services') return false;
+    $row=tenant_query($pdo,"SELECT a.rule_key,a.metric_key,a.instance,s.tenant_id,ag.os_name FROM westy_diag_sessions s JOIN westy_alert_workflows w
         ON w.tenant_id=s.tenant_id AND w.id=s.workflow_key AND w.session_id=s.id AND w.agent_id=s.agent_id
-        JOIN alerts a ON a.id=w.alert_id AND a.agent_id=s.agent_id AND BINARY a.rule_key='eventlog_error_count:System'
-            AND a.metric_key='eventlog_error_count' AND BINARY a.instance='System'
+        JOIN agents ag ON ag.id=s.agent_id AND ag.tenant_id=s.tenant_id AND ag.is_archived=0
+        JOIN alerts a ON a.id=w.alert_id AND a.agent_id=s.agent_id
         JOIN westy_diag_probes p ON p.session_id=s.id AND p.seq=1
         JOIN audit_log l ON l.tenant_id=s.tenant_id AND l.agent_id=s.agent_id AND l.action='westy_case_check' AND l.detail=?
         WHERE s.tenant_id=? AND s.id=? AND s.agent_id=? AND p.id=? AND p.script_sha256=? AND SHA2(p.script,256)=p.script_sha256 LIMIT 1",
-        ['session='.$sid.' probe='.$probe.' check=diag_eventlog_system_services',tenant_require(),$sid,$agent,$probe,
-         MP_SCRIPT_CATALOG_PINS['diag_eventlog_system_services']])->fetchColumn()!==false;
+        ['session='.$sid.' probe='.$probe.' check='.$key,tenant_require(),$sid,$agent,$probe,MP_SCRIPT_CATALOG_PINS[$key]])->fetch(PDO::FETCH_ASSOC);
+    if (!$row) return false;
+    return $restart ? westy_restart_signal_workstation((string)$row['os_name']) && westy_restart_signal_alert($pdo,$row)
+        : $row['rule_key']==='eventlog_error_count:System' && $row['metric_key']==='eventlog_error_count' && $row['instance']==='System';
 }
 
 /** An exact check selected by this driver has a durable audit marker and its own delivered job.
@@ -120,10 +187,11 @@ function westy_case_check_record(PDO $pdo, array $workflow, string $rule): ?arra
     $check = westy_case_verdict_checks()[$rule] ?? null;
     $tid = tenant_require();
     if (!$check || (int)$workflow['tenant_id'] !== $tid) return null;
-    $sequence=$check['kind']==='eventlog_services'?'p.seq,':'';
+    $first=in_array($check['kind'],['eventlog_services','restart_signal'],true);
+    $sequence=$first?'p.seq,':'';
     $row = tenant_query($pdo,"SELECT p.id,{$sequence}p.decision,p.script_sha256,j.id AS job_id,j.status,
             j.finished_at,j.exit_code,j.output,ex.generation,ex.delivered_at,ex.refused_at,ex.expires_at,
-            w.created_at AS case_created_at,s.created_at AS session_created_at,al.rule_key,al.metric_key,al.instance
+            w.created_at AS case_created_at,s.created_at AS session_created_at,ag.os_name,al.rule_key,al.metric_key,al.instance
         FROM westy_alert_workflows w JOIN westy_diag_sessions s ON s.tenant_id=w.tenant_id AND s.id=w.session_id AND s.workflow_key=w.id AND s.agent_id=w.agent_id
         JOIN agents ag ON ag.tenant_id=s.tenant_id AND ag.id=s.agent_id AND ag.is_archived=0
         JOIN clients c ON c.tenant_id=ag.tenant_id AND c.id=ag.client_id AND c.suite_customer_id=w.customer_id
@@ -141,7 +209,9 @@ function westy_case_check_record(PDO $pdo, array $workflow, string $rule): ?arra
     $digest=MP_SCRIPT_CATALOG_PINS[$key];
     $marker=$pdo->prepare("SELECT id FROM audit_log WHERE tenant_id=? AND agent_id=? AND action='westy_case_check' AND detail=? LIMIT 1");
     $marker->execute([$tid,$workflow['agent_id'],'session='.$workflow['session_id'].' probe='.$row['id'].' check='.$key]);
-    $owned = ($check['kind']!=='eventlog_services' || (int)$row['seq']===1) && $row['rule_key'] === $rule && $row['metric_key'].':'.$row['instance'] === $rule
+    $identity=$rule==='script_signal' ? westy_restart_signal_workstation((string)$row['os_name']) && westy_restart_signal_alert($pdo,$row+['tenant_id'=>$tid])
+        : $row['metric_key'].':'.$row['instance'] === $rule;
+    $owned = (!$first || (int)$row['seq']===1) && $row['rule_key'] === $rule && $identity
         && hash_equals($digest,$row['script_sha256'])
         && $marker->fetchColumn() !== false;
     $now=gmdate('Y-m-d H:i:s');
@@ -154,7 +224,7 @@ function westy_case_check_record(PDO $pdo, array $workflow, string $rule): ?arra
         ? westy_case_check_parse($check['kind'],$rule,$row['output']) : $missing;
     $context=westy_case_verdict_context($pdo,$workflow,$rule);
     $evidence=['job_id'=>(int)$row['job_id'],'job_finished_at'=>$row['finished_at'],'check_sha256'=>$parsed['sha256']];
-    if ($check['kind']==='eventlog_services') {
+    if ($first) {
         $evidence['alert_context']=$context;
         $context['job_finished_at']=$row['finished_at'];
     }
@@ -247,7 +317,11 @@ function westy_case_close_no_action(PDO $pdo,array $session,array $workflow,stri
             AND e.kind='finding' AND e.step_key='close:seen_no_action'
             AND e.occurred_at BETWEEN ? AND ?",[$tid,$w['agent_id'],$rule,gmdate('Y-m-d H:i:s',time()-604800),gmdate('Y-m-d H:i:s')])->fetchColumn();
         $kind=westy_case_verdict_checks()[$rule]['kind'];
-        $limit=$kind==='eventlog_services'?WESTY_EVENTLOG_HANDOFF_OCCURRENCE:WESTY_UPDATE_SERVICE_HANDOFF_OCCURRENCE;
+        $limit=match ($kind) {
+            'restart_signal'=>WESTY_RESTART_SIGNAL_HANDOFF_OCCURRENCE,
+            'eventlog_services'=>WESTY_EVENTLOG_HANDOFF_OCCURRENCE,
+            default=>WESTY_UPDATE_SERVICE_HANDOFF_OCCURRENCE,
+        };
         if ((int)$seen+1 >= $limit) {
             westy_case_escalate_check($pdo,$s,$w,'seen_repeated');
             return true;
@@ -290,6 +364,19 @@ function westy_case_finish_seen(PDO $pdo,array $session,array $workflow,string $
 
 function westy_case_verdict_sentence(string $reason,string $kind='update_service'): string
 {
+    if ($kind==='restart_signal') return match ($reason) {
+        'not_pending_now'=>'Windows reports no pending restart. No action was needed.',
+        'other_restart_reason'=>'Windows reports pending file renames or a computer rename only. The restart fix acts only on Windows Update and servicing restarts.',
+        'deferred'=>"The pending restart has its own open restart-overdue alert on this computer. That alert's case handles the restart.",
+        'watched'=>"A restart is pending. The restart-overdue check reported on this computer in the last three hours and has not raised its alert. No action was taken.",
+        'restart_check_missing'=>"A restart is pending and no restart check is running for this computer. Schedule 'Check — Restart overdue' hourly for this client so Westy can handle it.",
+        'not_workstation'=>'This computer is a server. A technician must review it.',
+        'seen_repeated'=>'This computer keeps reporting a pending restart. A technician must investigate.',
+        'check_too_old'=>'The restart check is over an hour old. A technician must review the current state.',
+        'gate_refused'=>'The restart check finished, but the case could not be closed. A technician must review the case.',
+        'unreadable'=>'The Windows restart indicators could not be read. A technician must review this computer.',
+        default=>throw new InvalidArgumentException('Unknown restart signal reason'),
+    };
     if ($kind==='eventlog_services') return match ($reason) {
         'recovered'=>'The event log shows a service failure, and the service is running again. No repair was needed.',
         'deferred'=>"The event log shows a service failure that has its own open alert on this computer. That alert's case handles the repair.",

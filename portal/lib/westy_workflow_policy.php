@@ -7,7 +7,7 @@ function westy_workflow_escalation_valid(mixed $cause):bool
     return in_array($cause,['escalation:execution_unknown','escalation:start_unacknowledged','escalation:start_failed',
         'escalation:review_refused','escalation:gate_refused','escalation:autonomy_off','escalation:ai_hold','escalation:provider_failed',
         'escalation:policy_managed','escalation:not_workstation','escalation:unreadable','escalation:check_too_old','escalation:seen_repeated','escalation:repair_repeated','escalation:repair_unavailable',
-        'escalation:service_down','escalation:not_verified','escalation:cleared_unverified','escalation:self_recovered_repeated','escalation:stopped'],true);
+        'escalation:restart_check_missing','escalation:other_restart_reason','escalation:service_down','escalation:not_verified','escalation:cleared_unverified','escalation:self_recovered_repeated','escalation:stopped'],true);
 }
 const WESTY_WORKFLOW_CLEARED_SUMMARY='The alert cleared on its own before Westy finished. No repair was made. Close the ticket if monitoring stays clear.';
 const WESTY_SELF_RECOVERY_RELEASE_REPORT='The alert cleared while Westy was checking this computer.';

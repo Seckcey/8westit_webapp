@@ -313,13 +313,16 @@ if ($isAdmin && $deployOn && $lanOn && $tree) {
         if (!empty($n['matched_agent_id'])) $matchedIds[(int)$n['matched_agent_id']] = true;
     }
     if ($matchedIds && !$installUi) {
-        $mq = db()->query(
-            'SELECT id, enrolled_at FROM agents WHERE id IN ('
-            . implode(',', array_map('intval', array_keys($matchedIds))) . ')'
-        );
-        foreach ($mq->fetchAll() as $m) {
-            $ts = strtotime((string)$m['enrolled_at'] . ' UTC');
-            if ($ts !== false) $agentEnrolledTs[(int)$m['id']] = $ts;
+        $tenantId = tenant_require();
+        // The node list has no size limit. Keep each prepared read within MySQL's parameter limit.
+        foreach (array_chunk(array_keys($matchedIds), 1000) as $ids) {
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            $mq = db()->prepare("SELECT id, enrolled_at FROM agents WHERE id IN ($placeholders) AND tenant_id=?");
+            $mq->execute([...$ids, $tenantId]);
+            foreach ($mq->fetchAll() as $m) {
+                $ts = strtotime((string)$m['enrolled_at'] . ' UTC');
+                if ($ts !== false) $agentEnrolledTs[(int)$m['id']] = $ts;
+            }
         }
     }
 }

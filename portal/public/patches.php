@@ -552,6 +552,7 @@ layout_header('Updates', $user);
         meter.ariaHidden = 'true'; progTd.appendChild(meter);
       }
       progTd.appendChild(el('div', null, `${p.verified || 0} of ${ro.total} done, ${p.failed || 0} failed, ${inprog} in progress`));
+      if (p.held > 0) progTd.appendChild(el('div', null, `${p.held} held: an earlier command expired with no result. Open the computer to see how to release it.`));
       const listedFailures = ro.failures || [];
       if (listedFailures.length) {
         const failures = el('ul');

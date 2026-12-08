@@ -15,11 +15,11 @@ register_shutdown_function(static function () use ($root): void {
 foreach (['tenancy','westy_routes','westy_automatic_queue','automation_alert_age','westy_autonomy','westy_workflow_policy',
     'westy_probe_policy','westy_adaptive','repair_execution','repair_settlement','endpoint_terminal_policy','endpoint_shell_policy','westy_sponsor','westy_stop',
     'westy_alert_queue','westy_queue_policy','westy_workflow','westy_self_recovery','terminal_grant','westy_workflow_learning','westy_workflow_continuation','westy_automatic_retry',
-    'westy_repair_continuation','westy_takeback','westy_capability_policy','westy_untrusted','ai_staff','script_catalog','repair_recipes','svc_notify',
-    'svc_triage','alerts','alert_rule_keys','baseline_alerts','patch','operator_language','script_metric','native_telemetry','native_contract','endpoint_terminal_fence'] as $name) {
+    'westy_repair_continuation','westy_takeback','westy_capability_policy','westy_untrusted','ai_staff','script_catalog','repair_recipes','westy_case_check_parser','svc_notify',
+    'svc_triage','alerts','alert_rule_keys','baseline_alerts','patch','policy','operator_language','script_metric','native_telemetry','native_contract','endpoint_terminal_fence','baseline_repair','self_healing','repair_observation','script_catalog_pins'] as $name) {
     copy(__DIR__.'/../lib/'.$name.'.php',$root.'/lib/'.$name.'.php');
 }
-foreach (['bootstrap','policy','winget','capabilities','patch_schedule','patch_health_gate','script_runs'] as $name) {
+foreach (['bootstrap','winget','capabilities','patch_schedule','patch_health_gate','script_runs'] as $name) {
     file_put_contents($root.'/lib/'.$name.'.php','<?php');
 }
 copy(__DIR__.'/../resources/endpoint-shell-policy.json',$root.'/resources/endpoint-shell-policy.json');
@@ -28,6 +28,7 @@ foreach (['westy_automatic_queue','westy_autonomy','westy_alert_queue','westy_wo
     require_once $root.'/lib/'.$name.'.php';
 }
 function cfg(string $key,mixed $default=null):mixed { return $GLOBALS['s11config'][$key]??$default; }
+function db():PDO { return $GLOBALS['p']; }
 function westy_diag_fresh_level(PDO $pdo,int $uid):string { return 'auto'; }
 function s11_check(bool $ok,string $name):void { if(!$ok)throw new RuntimeException($name); ++$GLOBALS['checks']; }
 $checks=0;
@@ -47,7 +48,9 @@ foreach($corpus as $rule) s11_check(westy_automatic_rule_supported($rule)===$leg
     && westy_route_mode($rule)===($legacy($rule)?'standard':null),'legacy corpus: '.json_encode($rule));
 $new=['agent_update_stalled','win_patch_install_failed','eventlog_error_count:System','eventlog_error_count:'.str_repeat('A',64),'eventlog_error_count:App log.1-_'];
 foreach($new as $rule)s11_check(westy_automatic_rule_supported($rule)&&westy_route_diagnose_only($rule),'new route: '.$rule);
-foreach(['baseline:cpu','baseline:mem','script_signal'] as $rule)
+foreach(['baseline:cpu','baseline:mem'] as $rule)
+    s11_check(westy_automatic_rule_supported($rule) && westy_route_mode($rule)==='standard','baseline repair route: '.$rule);
+foreach(['script_signal'] as $rule)
     s11_check(westy_automatic_rule_supported($rule)&&westy_route_diagnose_only($rule),'diagnosis only: '.$rule);
 foreach(['baseline:disk','baseline:','script_signal:x','Script_Signal'] as $rule)
     s11_check(!westy_automatic_rule_supported($rule),'unsupported: '.$rule);
@@ -69,7 +72,15 @@ foreach(['custom_print_jobs_stuck','custom_print_jobs_stuck:Other','custom_x:Spo
     "custom_print_jobs_stuck:Spooler\n"] as $rule)s11_check(!westy_automatic_rule_supported($rule),'unsupported print rule '.$rule);
 foreach(array_keys(westy_repair_recipes()) as $rule)s11_check(!westy_route_diagnose_only($rule),'recipe rule '.$rule);
 
-$p=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
+$p=new class('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]) extends PDO {
+    public function prepare(string $query,array $options=[]):PDOStatement|false {
+        // SQLite has no row-lock suffix. The window reader still has to hold a transaction.
+        if ($this->inTransaction() && str_contains($query,'FROM maintenance_windows') && str_ends_with($query,' FOR UPDATE')) {
+            $query=substr($query,0,-strlen(' FOR UPDATE'));
+        }
+        return parent::prepare($query,$options);
+    }
+};
 $p->exec("CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,is_archived INTEGER);
     INSERT INTO agents VALUES(1,1,1,0),(2,2,2,0);
     CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,suite_customer_id TEXT); INSERT INTO clients VALUES(1,1,NULL),(2,2,NULL);
@@ -117,6 +128,7 @@ foreach(['event_log_errors','agent_update','pending_restart','stopped_auto_servi
     s11_check(endpoint_terminal_fence_recorded(['authority_kind'=>'customer','server_identity'=>'check:'.$key],hash('sha256',$script))==='check:'.$key,'fence '.$key);
 }
 foreach(['cpu','agent_update_stalled','eventlog_error_count:System','win_patch_install_failed','baseline:cpu','baseline:mem','script_signal'] as $rule){
+    $standard=in_array($rule,['cpu','baseline:cpu','baseline:mem'],true);
     $setRule($rule);
     foreach(westy_autonomy_levels() as $requested){
         $setLevel($requested);
@@ -124,7 +136,7 @@ foreach(['cpu','agent_update_stalled','eventlog_error_count:System','win_patch_i
             $linked=(int)$s['id']!==4;
             $sourceMax=in_array((int)$s['id'],[1,5],true)?'auto':'auto_notify';
             foreach(westy_autonomy_classes() as $class){
-                $clamped=$linked && $rule!=='cpu' && $class!=='C0';
+                $clamped=$linked && !$standard && $class!=='C0';
                 $eff=westy_autonomy_effective($p,$s+['rule_key'=>'forged'],$class);
                 $expected=westy_autonomy_min([$requested,$sourceMax,$clamped?'propose':'auto']);
                 s11_check($eff['level']===$expected && !isset($eff['limits']['unavailable'])
@@ -137,12 +149,16 @@ foreach(['cpu','agent_update_stalled','eventlog_error_count:System','win_patch_i
         }
     }
     $setLevel('auto');$s=$sessions[0];
-    $wire=json_decode(westy_autonomy_actor_turn($s,[],$plant,null),true,flags:JSON_THROW_ON_ERROR);
+    $turn=westy_autonomy_actor_turn($s,[],$plant,null);
+    $wire=json_decode($turn,true,flags:JSON_THROW_ON_ERROR);
     $modelScript=$wire['untrusted_data']['fields']['device'];
-    s11_check(!str_contains(implode(' ',$wire['instructions']),$plant) && $modelScript===$plant
-        && westy_autonomy_gate($p,$s,$modelScript,$review,true)===($rule==='cpu'?'run':'prompt'),'ordinary reviewer with planted output');
+    s11_check(!str_contains(implode(' ',$wire['instructions']),$plant) && $modelScript===$plant && substr_count($turn,$plant)===1,
+        'planted output stays in untrusted device text for '.$rule);
+    s11_check(westy_autonomy_gate($p,$s,$modelScript,$review,true)===($standard?'run':'prompt'),
+        'ordinary reviewer with planted output for '.$rule);
+    s11_check(westy_autonomy_gate($p,$s,$modelScript,null,true)==='prompt','planted output alone cannot authorize a run for '.$rule);
     foreach([$check,$plan] as $body)s11_check(westy_autonomy_gate($p,$s,$body,$review,true)==='run','C0 identity at auto');
-    s11_check(westy_autonomy_gate($p,$s,$install,$review+['stage'=>$stage],true)===($rule==='cpu'?'run':'prompt'),'exact update');
+    s11_check(westy_autonomy_gate($p,$s,$install,$review+['stage'=>$stage],true)===($standard?'run':'prompt'),'exact update for '.$rule);
     $p->exec("UPDATE client_autonomy_policies SET stopped_at='2026-01-01'");
     foreach(westy_autonomy_classes() as $class)s11_check(westy_autonomy_effective($p,$s,$class)['level']==='off','Stop for '.$class);
     s11_check(westy_autonomy_gate($p,$s,$check,$review,true)==='refuse','Stop refuses a reviewed check');
@@ -188,6 +204,14 @@ $p->exec('ALTER TABLE westy_alert_workflows_absent RENAME TO westy_alert_workflo
 s11_check(!westy_autonomy_session_diagnose_only($p,[]) && !westy_autonomy_session_diagnose_only($p,['id'=>0]),'no session, no ceiling');
 
 // A current native assessment with a pending update exercises the real planner on both routes.
+$p->exec("CREATE TABLE tenants(id INTEGER PRIMARY KEY,status TEXT); INSERT INTO tenants VALUES(1,'active');
+    CREATE TABLE maintenance_windows(tenant_id INTEGER,scope_type TEXT,scope_id INTEGER,is_enabled INTEGER,
+        purpose TEXT,starts_at TEXT,ends_at TEXT,recurrence TEXT)");
+$windowTime=time();
+s11_check(!westy_adaptive_install_window($p,1,$windowTime),'unattended planner starts without a restart window');
+$p->prepare("INSERT INTO maintenance_windows VALUES(1,'device',1,1,'restarts_only',?,?,'none')")
+    ->execute([gmdate('Y-m-d H:i:s',$windowTime-3600),gmdate('Y-m-d H:i:s',$windowTime+7200)]);
+s11_check(westy_adaptive_install_window($p,1,$windowTime),'the pending install has a device restart window');
 $p->sqliteCreateFunction('JSON_UNQUOTE',static fn($v)=>$v,1);
 $p->exec("CREATE TABLE westy_diag_probes(id INTEGER,session_id INTEGER,seq INTEGER,script_sha256 TEXT,terminal_review_json TEXT,decision TEXT,job_id INTEGER);
     CREATE TABLE repair_executions(job_id INTEGER,session_id INTEGER,tenant_id INTEGER,agent_id INTEGER,subject_id INTEGER,client_id INTEGER,customer_id TEXT,generation INTEGER,script_sha256 TEXT);

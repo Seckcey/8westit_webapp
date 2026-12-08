@@ -18,6 +18,16 @@ foreach(westy_repair_recipes() as $rule=>$recipe){
 }
 rr_check(westy_repair_recipe('disk_pct:I:')===null && westy_repair_recipe('svc_running:bits')===null,'unsupported symptom cannot select recipe');
 $disk=westy_repair_recipe('disk_pct:C:'); $free=westy_repair_recipe('disk_free_gb:C:'); $defender=westy_repair_recipe('av_signature_age_days:Microsoft Defender Antivirus');
+foreach (['mem','cpu'] as $metric) {
+    $baseline=westy_repair_recipe('baseline:'.$metric);
+    $original=westy_repair_recipe($metric);
+    rr_check($baseline['prestate_probe']===$original['prestate_probe'] && $baseline['value_kind']==='baseline_band'
+        && $baseline['max_gap_seconds']===1200 && $baseline['service_code']===$original['service_code']
+        && $baseline['action_class']==='C1' && $baseline['rollback']===null && $baseline['restart']===false,
+        'baseline helper contract '.$metric);
+    rr_check(westy_repair_sample_healthy($baseline,'none',100) && !westy_repair_sample_healthy($baseline,'none',101)
+        && westy_repair_original_threshold_clear($baseline,100,null,null),'baseline has no numeric alert threshold');
+}
 $memory=westy_repair_recipe('mem');
 rr_check($memory['action_class']==='C1' && $memory['value_kind']==='mem_pct'
     && $memory['service_code']==='memory_helper_restart' && $memory['rollback']===null, 'whole-computer memory recipe');

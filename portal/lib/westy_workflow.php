@@ -455,7 +455,7 @@ function westy_workflow_send_budget():int
     return $deadline===null?12000:max(1,(int)(($deadline-hrtime(true))/1000000));
 }
 
-function westy_workflow_delivery_binding(PDO $pdo,array $w):bool
+function westy_workflow_delivery_binding(PDO $pdo,array $w,?array &$alert=null):bool
 {
     $alert=westy_workflow_alert($pdo,(int)$w['alert_id']);
     return $alert&&westy_workflow_allowed($alert,$pdo)&&$alert['suite_customer_id']===$w['customer_id']
@@ -475,12 +475,26 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null, ?b
         $s->execute([$tid, $sid]);
         $w = $s->fetch(PDO::FETCH_ASSOC);
         if (!$w) return null;
-        if (!westy_workflow_delivery_binding($pdo,$w)) {
+        if (!westy_workflow_delivery_binding($pdo,$w,$alert)) {
             throw new RuntimeException('Workflow ownership or authorization changed.');
         }
         if ($w['pending_payload'] === null || (int)$w['attempts'] >= 10
             || ($w['next_attempt_at'] !== null && $w['next_attempt_at'] > gmdate('Y-m-d H:i:s'))) return $w;
         $request = json_decode($w['pending_payload'], true, 32, JSON_THROW_ON_ERROR);
+        // Check the baseline hold before self-recovery can replace a frozen resolution.
+        if ($request['action']==='resolve' && str_starts_with($alert['rule_key']??'','baseline:')) {
+            require_once __DIR__.'/westy_alert_queue.php';
+            $item=westy_queue_item_for_session($pdo,$sid);
+            $terminal=$item && in_array($item['status'],['skipped','needs_human'],true);
+            if ($item && ($terminal || in_array($item['reason'],['observing_baseline','skipping_baseline'],true))) {
+                require_once __DIR__.'/ai_staff.php';
+                require_once __DIR__.'/baseline_repair.php';
+                if (baseline_repair_role_stopped($pdo)) return $w;
+                if ($terminal) {
+                    if ($item['rule_key']!==$alert['rule_key'] || !baseline_repair_terminal_resolve_matches($pdo,$item,$w,$request)) return $w;
+                } elseif ($item['status']!=='active' || (westy_queue_get($pdo,$item['queue_id'])['status']??null)!=='running') return $w;
+            }
+        }
         if (in_array($request['action'],['resolve','close_self_recovered'],true)) {
             require_once __DIR__.'/westy_self_recovery.php';
             if (!westy_self_recovery_can_send($pdo,$w,$request['action'])) {

@@ -441,12 +441,15 @@ function patch_allows_overdue_restart(PDO $pdo, int $agentId): bool
  * KBs from an agent's latest scan whose classification/severity matches its auto_approve list.
  * The rollout cron uses this to decide what to auto-install (Security/Critical by default).
  */
-function patch_auto_approve_kbs(int $agentId, bool $standard = false): array
+function patch_auto_approve_kbs(int $agentId, bool $standard = false, ?bool &$known = null): array
 {
+    $known = false;
     $st = patch_status($agentId);
     if (!$st) return [];
-    $pending = json_decode((string)($st['pending_json'] ?? '[]'), true);
+    $raw = (string)($st['pending_json'] ?? '');
+    $pending = json_decode($raw, true);
     if (!is_array($pending)) return [];
+    $known = !empty($st['last_scan_at']) && str_starts_with(ltrim($raw), '[');
     return patch_approved_scan_kbs($pending, patch_settings_for_agent($agentId)['auto_approve'], $standard);
 }
 
@@ -482,15 +485,19 @@ function patch_approved_scan_kbs(array $pending, array $configuredClasses, bool 
  * policy (patch_settings.winget). Returns [] when auto_upgrade is off. include='all' upgrades every
  * scanned app except `exclude`; a list restricts to those Ids (minus `exclude`).
  */
-function winget_auto_upgrade_ids(int $agentId): array
+function winget_auto_upgrade_ids(int $agentId, ?bool &$known = null): array
 {
+    $known = true; // A disabled track has nothing to install.
     if (!winget_enabled()) return [];
     $w = patch_settings_for_agent($agentId)['winget'] ?? [];
     if (empty($w['auto_upgrade'])) return [];
+    $known = false;
     $st = winget_status($agentId);
     if (!$st) return [];
-    $apps = json_decode((string)($st['apps_json'] ?? '[]'), true);
+    $raw = (string)($st['apps_json'] ?? '');
+    $apps = json_decode($raw, true);
     if (!is_array($apps)) return [];
+    $known = !empty($st['last_scan_at']) && str_starts_with(ltrim($raw), '[');
     $include = $w['include'] ?? 'all';
     $exclude = is_array($w['exclude'] ?? null) ? array_map('strval', $w['exclude']) : [];
     $ids = [];

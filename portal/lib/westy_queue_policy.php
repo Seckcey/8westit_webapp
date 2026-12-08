@@ -24,6 +24,8 @@ function westy_queue_reason(string $code): string
         'device_not_enabled' => 'This computer is not in the approved Westy scope.',
         'device_unavailable' => 'This computer is no longer available to this support team.',
         'device_offline' => 'This computer is offline or live command connectivity is unavailable. Retry when it reconnects.',
+        'skipping_baseline' => 'Finishing the handoff for the skipped baseline case.',
+        'observing_baseline' => 'Waiting for baseline monitoring to confirm recovery. Other computers can continue.',
         'terminal_offline' => 'The Windows SYSTEM runtime is unavailable. This computer is held while other computers continue; Westy will check again when it reconnects.',
         'unsupported_device' => 'This computer cannot run the reviewed Windows diagnostics.',
         'alert_changed' => 'The original alert or its client, computer, or monitoring rule changed. A technician must review it.',
@@ -112,7 +114,7 @@ function westy_queue_impact(string $kind, string $rule): string
             }
         }
     }
-    if ($kind === 'recipe') return match ($rule) {
+    if ($kind === 'recipe') return match (mp_catalog_device_wide_metric($rule) ?? $rule) {
         'mem' => 'If a listed Windows helper uses at least 500 MB and 15% of installed memory, Westy ends that one helper or restarts Windows Search. Search or management queries may pause briefly. The WMI and compatibility helpers start again by themselves. If the Windows Search restart fails, check the service.',
         'cpu' => 'Westy acts only if measured processes together use at least 75% of total CPU over 10 seconds. One listed Windows helper must use at least 25% and more than every other process after each share is rounded down to a whole percent. If that helper still uses at least 25% on a five-second recheck, Westy ends it or restarts Windows Search. Search or management queries may pause briefly. The WMI and compatibility helpers start again by themselves. If the Windows Search restart fails, check the service.',
         'custom_component_cleanup_due:C:' => 'Runs Windows component store cleanup (DISM) on this computer. It can take 30 minutes or more and slow the computer while it runs. Older versions of updated Windows components are removed, so some installed updates can no longer be uninstalled. This cannot be undone.',

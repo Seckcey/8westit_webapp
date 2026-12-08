@@ -40,6 +40,13 @@ foreach ([[1,'case',7],[2,'case',7],[1,'device',7],[1,'case',8]] as [$tid,$kind,
 eval_check(count(array_unique($ids))===4 && $ids[0]!==westy_eval_id('other',1,'case',7),'key, tenant, kind and id separation');
 $ord=westy_eval_ordinals([7,42,9],'key');
 eval_check($ord===westy_eval_ordinals([42,7,9,7],'key') && array_values($ord)===[1,2,3],'ordinals have a stable keyed order');
+foreach (['memory','cpu'] as $metric) {
+    $key='maint_'.$metric.'_helper_';
+    $state=['helper'=>'WmiPrvSE','action'=>'end_process','reason'=>'acted','untrusted'=>'private'];
+    $ordinary=westy_eval_prestate($key.'restart',$state);
+    $baseline=westy_eval_prestate($key.'baseline',$state);
+    eval_check($baseline==$ordinary && isset($baseline['prestate']->helper) && $baseline['prestate_dropped']===1,'same typed helper facts for '.$metric);
+}
 $scrub=westy_eval_prestate('fix_update_service_bits',['name'=>'not-BITS','policy_managed'=>true,'reason'=>'disabled','injected'=>['private']]);
 eval_check($scrub['prestate'] instanceof stdClass && get_object_vars($scrub['prestate'])===['policy_managed'=>true,'reason'=>'disabled']
     && $scrub['prestate_dropped']===2,'per-recipe types and literals');

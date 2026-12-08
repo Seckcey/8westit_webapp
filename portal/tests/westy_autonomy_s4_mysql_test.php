@@ -97,7 +97,7 @@ $resetS4=static function(bool $sponsor=true)use($p,$resetS1):void{
     $p->exec('TRUNCATE TABLE ai_actions');$p->exec('DELETE FROM ai_spend_ledger');
     $p->exec('UPDATE ai_staff_caps SET case_micro_usd=1000000000,client_month_micro_usd=1000000000,tenant_day_micro_usd=1000000000,device_day_actions=1000,client_day_actions=1000,tenant_day_actions=1000');
 };
-$enableUpdates=static function()use($p):void{$current=westy_policy_read($p);$caps=$current['capabilities'];$caps['automatic_updates']=true;westy_policy_save($p,1,$current['revision'],$caps);};
+$enableUpdates=static function()use($p):void{s1_fixture_install_window($p);$current=westy_policy_read($p);$caps=$current['capabilities'];$caps['automatic_updates']=true;westy_policy_save($p,1,$current['revision'],$caps);};
 $ordinary=static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic independent review']];
 $script='Get-Date > C:\Windows\Temp\synthetic-s4.txt';
 $updates=[['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>1,'type'=>'Driver']];
@@ -322,6 +322,17 @@ check((int)tenant_query($p,'SELECT COUNT(*) FROM repair_executions WHERE tenant_
     &&(int)tenant_query($p,"SELECT COUNT(*) FROM westy_diag_sessions s JOIN audit_log l ON l.agent_id=s.agent_id AND l.tenant_id=s.tenant_id
         WHERE s.tenant_id=? AND s.id=? AND l.action='westy_session_closed' AND l.detail=?",[1,$s['id'],'session='.$s['id'].' cause=escalation:ai_hold'])->fetchColumn()===1,
     'new device cap rolls the complete retry reservation back and records a staff hold');
+
+// The window can close after native reservation. An automatic session must still pass the window at claim.
+$resetS4(); $enableUpdates(); $q=$startS1();
+$ready=$prepare($q,$install,$stage);
+check(westy_autonomy_effective($p,$ready[0],'C2-updates')['level']==='auto','unattended update at real client Auto');
+$job=$dispatch($ready,$install); $authorityControl($job);
+s1_fixture_install_window($p,false);
+$reply=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
+check($reply['state']==='idle' && !isset($reply['terminal'])
+    && $p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null,
+    'closing the window after reservation withholds the command from the native runtime');
 
 // T24: exercise the approved path independently of the review hash. Session authorization never
 // reads that hash: only its update hold check can make these negatives pass.

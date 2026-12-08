@@ -21,9 +21,11 @@ $temp=sys_get_temp_dir().'/mp-westy-queue-'.bin2hex(random_bytes(8));
 mkdir($temp.'/lib',0700,true); mkdir($temp.'/cron',0700,true);
 $pdo=null;
 try {
-    foreach (['tenancy.php','script_runs.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','westy_takeback.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php','westy_automatic_queue.php','automation_alert_age.php','westy_hardware.php','westy_hardware_contract.php','ai_staff.php','westy_stop.php'] as $file) copy(__DIR__.'/../lib/'.$file,$temp.'/lib/'.$file);
+    foreach (['tenancy.php','script_runs.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','westy_takeback.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_capability_policy.php','westy_automatic_queue.php','automation_alert_age.php','westy_hardware.php','westy_hardware_contract.php','ai_staff.php','westy_stop.php',
+        'baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','self_healing.php','repair_observation.php'] as $file) copy(__DIR__.'/../lib/'.$file,$temp.'/lib/'.$file);
     copy(__DIR__.'/../cron/westy_workflow.php',$temp.'/cron/westy_workflow.php');
     copy(__DIR__.'/../lib/repair_settlement.php',$temp.'/lib/repair_settlement.php');
+    copy(__DIR__.'/../lib/repair_execution.php',$temp.'/lib/repair_execution.php');
     copy(__DIR__.'/../lib/westy_automatic_retry.php',$temp.'/lib/westy_automatic_retry.php');
     copy(__DIR__.'/../lib/westy_self_recovery.php',$temp.'/lib/westy_self_recovery.php');
     copy(__DIR__.'/../lib/terminal_grant.php',$temp.'/lib/terminal_grant.php');
@@ -31,10 +33,33 @@ try {
     $source = file_get_contents($temp.'/cron/westy_workflow.php');
     $locked = strpos($source, 'if ($queueLock === null) return;');
     $notice = strpos($source, 'ai_assistant_notice_tick($pdo)');
-    $queueTick = strpos($source, 'westy_queue_tick($pdo)');
+    $queueTick = strpos($source, 'westy_workflow_schedule_tick($pdo)');
+    $schedule = file_get_contents($temp.'/lib/westy_automatic_queue.php');
+    $observe = strpos($schedule, 'westy_queue_tick($pdo,$observerSlot)');
+    $continue = strpos($schedule, 'westy_continuation_tick($pdo)');
+    $admit = strpos($schedule, 'westy_automatic_queue_start($pdo,$refusal)');
+    queue_check($observe !== false && $continue !== false && $admit !== false && $observe < $continue && $continue < $admit,
+        'the locked scheduler reconciles observers and checks continuations before admission');
+    queue_check(!str_contains(file_get_contents($temp.'/lib/westy_alert_queue.php'),'westy_automatic_queue_start('),
+        'the queue driver cannot bypass the scheduler to start unattended work');
     $unlock = strpos($source, 'diag_unlock($pdo, $queueLock)');
     queue_check($locked !== false && $queueTick !== false && $notice !== false && $unlock !== false
         && $locked < $queueTick && $queueTick < $notice && $notice < $unlock, 'notice follows queue processing under the lock');
+    file_put_contents($temp.'/observer-schedule.php', <<<'PHP'
+<?php
+require __DIR__.'/lib/westy_automatic_queue.php';
+$visits=[];
+function westy_queue_tick(PDO $pdo,?bool &$observerSlot=null):bool { $GLOBALS['visits'][]='observer'; $observerSlot=true; return true; }
+function westy_continuation_tick(PDO $pdo):bool { $GLOBALS['visits'][]='continuation'; return true; }
+function westy_repair_fact_sweep(PDO $pdo):void { $GLOBALS['visits'][]='facts'; }
+function westy_repair_rollback_outcomes(PDO $pdo):void { $GLOBALS['visits'][]='undo'; }
+$pass=westy_workflow_schedule_tick(new PDO('sqlite::memory:'));
+echo json_encode([$visits,$pass]);
+PHP);
+    $continued=queue_php($temp.'/observer-schedule.php');
+    queue_check($continued['code']===0 && $continued['err']==='' && json_decode($continued['out'],true)===[
+        ['observer','continuation','facts','undo'],['drive'=>false,'policy'=>null,'refused'=>false,'blocked'=>null,'read_failed'=>false],
+    ],'an active continuation prevents intake after the observer tick and still records terminal repairs');
     file_put_contents($temp.'/lib/ai_assistant_notice.php', <<<'PHP'
 <?php
 function ai_assistant_notice_tick(PDO $pdo): string {
@@ -131,6 +156,7 @@ PHP);
 CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,is_active INTEGER,role TEXT);
 CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,suite_customer_id TEXT);
 CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,is_archived INTEGER);
+CREATE TABLE jobs(id INTEGER PRIMARY KEY,agent_id INTEGER,job_type TEXT,status TEXT,exit_code INTEGER);
 CREATE TABLE alerts(id INTEGER PRIMARY KEY,agent_id INTEGER,status TEXT);
 CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INTEGER,user_id INTEGER,agent_id INTEGER,workflow_key TEXT,status TEXT,created_at TEXT,closed_at TEXT,polls INTEGER DEFAULT 0);
 CREATE TABLE westy_alert_workflows(id TEXT PRIMARY KEY,tenant_id INTEGER,agent_id INTEGER,alert_id INTEGER,session_id INTEGER,tenant_slug TEXT,customer_id TEXT,remote_state TEXT,remote_version INTEGER DEFAULT 1,pending_payload TEXT,attempts INTEGER DEFAULT 0,last_error TEXT,next_attempt_at TEXT,updated_at TEXT,ticket_id INTEGER,ticket_url TEXT);
@@ -204,7 +230,7 @@ PHP);
     }
 
     // The earlier runs cover a pre-S5 fixture. Now let the real work-log hook classify a synthetic 1213.
-    foreach (['westy_case_log.php', 'repair_execution.php', 'repair_recipes.php', 'script_catalog.php'] as $file) copy(__DIR__.'/../lib/'.$file, $temp.'/lib/'.$file);
+    foreach (['westy_case_log.php', 'repair_recipes.php', 'westy_case_check_parser.php', 'script_catalog.php', 'script_catalog_pins.php'] as $file) copy(__DIR__.'/../lib/'.$file, $temp.'/lib/'.$file);
     $pdo->exec('UPDATE westy_diag_sessions SET agent_id=4 WHERE id=1');
     $readWorkflow = static fn(PDO $db) => $db->query('SELECT * FROM westy_alert_workflows WHERE session_id=1')->fetch();
     $cron = $temp.'/cron/westy_workflow.php';
@@ -246,7 +272,7 @@ PHP);
     $resolved=realpath($temp); $parent=realpath(sys_get_temp_dir());
     if (!$resolved || !$parent || !str_starts_with($resolved,$parent.DIRECTORY_SEPARATOR) || !str_starts_with(basename($resolved),'mp-westy-queue-')) throw new RuntimeException('Fixture cleanup scope changed');
     foreach (['bootstrap.php','tenancy.php','script_runs.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','westy_takeback.php','endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_queue_policy.php','westy_alert_queue.php','westy_diag_driver.php','westy_capability_policy.php','westy_automatic_queue.php','automation_alert_age.php','westy_hardware.php','westy_hardware_contract.php','ai_staff.php','westy_stop.php'] as $file) @unlink($temp.'/lib/'.$file);
-    foreach (['westy_case_log.php', 'repair_execution.php', 'repair_settlement.php', 'westy_automatic_retry.php', 'westy_self_recovery.php', 'terminal_grant.php', 'repair_recipes.php', 'script_catalog.php', 'ai_assistant_notice.php'] as $file) @unlink($temp.'/lib/'.$file);
-    foreach (['queue.sqlite','queue.sqlite-journal','queue.sqlite-wal','queue.sqlite-shm','held-probe.php','hook.log'] as $file) @unlink($temp.'/'.$file);
+    foreach (['westy_case_log.php', 'repair_execution.php', 'repair_settlement.php', 'westy_automatic_retry.php', 'westy_self_recovery.php', 'terminal_grant.php', 'repair_recipes.php','westy_case_check_parser.php', 'script_catalog.php','script_catalog_pins.php','baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','self_healing.php','repair_observation.php', 'ai_assistant_notice.php'] as $file) @unlink($temp.'/lib/'.$file);
+    foreach (['queue.sqlite','queue.sqlite-journal','queue.sqlite-wal','queue.sqlite-shm','held-probe.php','observer-schedule.php','hook.log'] as $file) @unlink($temp.'/'.$file);
     @unlink($temp.'/cron/westy_workflow.php'); @rmdir($temp.'/lib'); @rmdir($temp.'/cron'); @rmdir($temp);
 }

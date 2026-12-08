@@ -36,6 +36,8 @@ function diag_poll_step_scoped(PDO $pdo, int $tid, int $uid, array $session, boo
             if ($session['status']!=='active' || !$agent) return null;
             return diag_advance_scoped($pdo,$tid,$uid,$session,$agent,null);
         }
+        if ($agent && $session['status']==='active' && westy_restart_signal_server($pdo,$linked,$agent))
+            return diag_advance_scoped($pdo,$tid,$uid,$session,$agent,null);
     }
     if($agent&&westy_adaptive_has_stages($pdo,$sid)&&!westy_adaptive_eligible($agent,[]))
         return 'This saved update-first case needs its supported SYSTEM runtime to continue. Its original commands remain in history.';
@@ -281,6 +283,8 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
     if (isset($workflow['alert_id'])) {
         require_once __DIR__.'/westy_case_verdict.php';
         $rule=westy_case_check_rule($pdo,$workflow,$record);
+        // Known servers use the existing person handoff without reserving a workstation probe.
+        if ($rule===null && westy_restart_signal_server($pdo,$workflow,$agentRow)) $rule='script_signal';
     }
     // A recorded undo has its own ownership, Stop and cleared-alert checks at reservation and delivery.
     if ($rule!==null && (westy_repair_current_attempt($pdo,$workflow)['state']??null)==='undoing') {
@@ -343,8 +347,9 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         } else {
             $check=$entry['check'];
             $eventlog=$entry['kind']==='eventlog_services';
-            $adaptive=['turn'=>['done'=>false,'report'=>null,'hypothesis'=>$eventlog?'Check whether the System errors are explained by known service failures.':'Check the current service state and startup policy.',
-                'explanation'=>$eventlog?'Count recent System errors and read the current service states.':'Read the service state, startup type, workstation type and management policy.',
+            $restartSignal=$entry['kind']==='restart_signal';
+            $adaptive=['turn'=>['done'=>false,'report'=>null,'hypothesis'=>$restartSignal?'Check which Windows restart indicators are present.':($eventlog?'Check whether the System errors are explained by known service failures.':'Check the current service state and startup policy.'),
+                'explanation'=>$restartSignal?'Read the pending restart indicators, workstation type and uptime.':($eventlog?'Count recent System errors and read the current service states.':'Read the service state, startup type, workstation type and management policy.'),
                 'probe_script'=>mp_catalog_case_check_bodies()[$check]]];
         }
         if (isset($reason)) {

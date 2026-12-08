@@ -57,8 +57,49 @@ const SURFACES = [
   ['portal/public/policies.php', 'device group membership'],
 ];
 
+// These request-id lookups check agents.tenant_id directly. A client's matching
+// tenant in a JOIN cannot stand in for the device's current owner.
+const AGENT_OWNER_LOOKUPS = [
+  ['portal/public/agent.php'],
+  ['portal/public/agent_update_policy.php'],
+  ['portal/lib/native_page.php', 'mp_native_page_agent'],
+  ['portal/public/terminal_open.php', 'mp_term_open_find_agent'],
+  ['portal/lib/native_management.php', 'mp_native_request'],
+  ['portal/lib/jobs.php', 'mp_job_insert_scoped'],
+  ['portal/lib/westy_diag_driver.php', 'diag_load_agent'],
+];
+
+test('staff device lookups require the agent id, its current tenant and an unarchived device', () => {
+  for (const [file, name] of AGENT_OWNER_LOOKUPS) {
+    let code = stripPhpComments(readN(file));
+    if (name) {
+      const start = code.indexOf('function ' + name + '(');
+      assert.ok(start >= 0, file + ' missing ' + name);
+      code = code.slice(start).split(/\nfunction\s/)[0];
+    }
+    const reads = [...code.matchAll(/\bFROM\s+agents\b(?:\s+(a)\b)?[^'";]*?\bWHERE\s+([^'";]+)/gi)];
+    assert.ok(reads.length, file + ' missing device lookup');
+    for (const [, alias, where] of reads) {
+      const column = alias ? 'a\\.' : '';
+      for (const predicate of ['id\\s*=\\s*\\?', 'tenant_id\\s*=\\s*\\?', 'is_archived\\s*=\\s*0\\b']) {
+        assert.match(where, new RegExp('(?:^|\\bAND\\s+)' + column + predicate, 'i'), file);
+      }
+    }
+  }
+});
+
 /** The exact weakness this guard exists to prevent coming back. */
 const EXISTENCE_ONLY = /(?:db\(\)|\$\w+)\s*->\s*(?:query|prepare)\s*\(\s*(['"])[^'"]*\bFROM\s+agents\s+WHERE\s+id\s*=\s*\?/i;
+
+test('network enrollment dates are read within the acting tenant', () => {
+  const code = stripPhpComments(readN('portal/public/network.php'));
+  const reads = code.split(';').filter(sql => /\bFROM\s+agents\s+WHERE\b/i.test(sql) && /\bid\s+IN\s*\(/i.test(sql));
+  assert.ok(reads.some(sql => /\bSELECT\s+id\s*,\s*enrolled_at\b/i.test(sql)), 'missing enrollment-date lookup');
+  for (const sql of reads) {
+    assert.match(sql, /\btenant_id\s*=\s*\?/, 'scope the network device list to its tenant');
+    assert.match(sql, /->prepare\s*\(/, 'bind the device ids on the enrollment read');
+  }
+});
 
 test('every request-id device lookup resolves OWNERSHIP, not mere existence', () => {
   const offenders = [];
