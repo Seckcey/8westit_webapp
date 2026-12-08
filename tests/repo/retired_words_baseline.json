@@ -145,10 +145,10 @@
     "workspace": 1
   },
   "portal/lib/managed_customer_operator.php": {
-    "customer": 10
+    "customer": 1
   },
   "portal/lib/managed_customer_web_onboarding.php": {
-    "workspace": 3
+    "workspace": 2
   },
   "portal/lib/manual_admin_commands.php": {
     "tenant": 1
@@ -221,7 +221,7 @@
     "customer": 2
   },
   "portal/lib/unifi_view.php": {
-    "customer": 3
+    "customer": 1
   },
   "portal/lib/westy_capability_policy.php": {
     "endpoint": 1,
@@ -274,7 +274,7 @@
     "workspace": 2
   },
   "portal/public/clients.php": {
-    "customer": 20,
+    "customer": 19,
     "tenant": 2,
     "workspace": 2
   },
@@ -301,7 +301,6 @@
     "customer": 1
   },
   "portal/public/network.php": {
-    "machine": 1,
     "fleet": 1
   },
   "portal/public/noc.php": {
@@ -356,7 +355,7 @@
     "endpoint": 23,
     "tenant": 3,
     "Dashboard": 2,
-    "Computer security": 3,
+    "Computer security": 1,
     "Endpoint security": 3,
     "fleet": 1,
     "workspace": 1
@@ -375,13 +374,13 @@
     "tenant": 9
   },
   "portal/public/unifi_network.php": {
-    "customer": 5
+    "customer": 4
   },
   "portal/public/westy_diag.php": {
     "tenant": 1,
     "workspace": 2
   },
   "portal/public/westy_settings.php": {
-    "workspace": 3
+    "workspace": 2
   }
 }

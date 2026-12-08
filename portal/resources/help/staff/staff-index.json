@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.4.4",
+  "version": "0.5.1",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -1921,6 +1921,966 @@
       "approval": {
         "approved_by": "opus-5.5",
         "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+      }
+    },
+    {
+      "id": "mp-alert-disk-space",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Low disk space on a Windows computer",
+      "summary": "Match the drive in the alert to the cleanup Westy can run and use fresh readings to see whether it freed enough space.",
+      "keywords": [
+        "storage",
+        "free space",
+        "temporary files",
+        "Recycle Bin",
+        "component store"
+      ],
+      "ui_labels": [
+        "Storage space needs a check",
+        "System drive cleanup due"
+      ],
+      "related": [
+        "mp-work-alert",
+        "mp-autonomy"
+      ],
+      "anchor": "mp-alert-disk-space",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 280,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-06",
+        "commit": "137e16158e2914ba9e1c2bb85037b53e6f19875d"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**What this alert means.** **Storage space needs a check** names the drive that's running low. **System drive cleanup due** means the Windows system drive is critically low and clearing old temporary files would leave too little room."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy checks.** Westy reads how much space is free on the affected drive. On the system drive, it can estimate how much room old temporary files take up. On a supported data drive, it can measure the space used by old Recycle Bin items."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy may fix.** **System temporary-file cleanup** removes old Windows temporary files. **Old Recycle Bin cleanup** permanently removes items over 30 days old on a supported data drive when they total at least 1 GB. **Component store cleanup** removes old versions of Windows components when clearing temporary files would free too little space."
+          },
+          {
+            "type": "paragraph",
+            "text": "**When Westy hands off to a person.** If the drive has no matching cleanup or fresh readings still show too little free space, a technician checks what else is using space on that drive."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked three fix labels and cleanup conditions against Milepost 137e1615 recipes and script catalog; both ui_labels verbatim; glossary words; 985 bytes."
+      }
+    },
+    {
+      "id": "mp-alert-memory-cpu",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "High or unusual memory or processor use",
+      "summary": "See when a high reading points to a Windows helper and when a change from the computer's usual pattern calls for diagnosis only.",
+      "keywords": [
+        "slow computer",
+        "busy app",
+        "background process",
+        "Windows Search",
+        "usage history"
+      ],
+      "ui_labels": [
+        "Performance"
+      ],
+      "related": [
+        "mp-westy-troubleshoot",
+        "mp-computer-page"
+      ],
+      "anchor": "mp-alert-memory-cpu",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 281,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-06",
+        "commit": "137e16158e2914ba9e1c2bb85037b53e6f19875d"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**What this alert means.** Memory or processor use crossed the limit set for this computer, or recent readings differ from what is usual for it. A busy app and a Windows background helper can both cause high use."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy checks.** The history under **Performance** shows whether use stayed high. On a Windows workstation, Westy can measure how much memory a background helper uses or check which process is taking the most processor time."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy may fix.** For high use, **Windows helper memory recovery** or **Windows helper CPU recovery** can restart Windows Search or end a known helper that Windows starts again. An alert about a change from the usual pattern alone is for diagnosis only."
+          },
+          {
+            "type": "paragraph",
+            "text": "**When Westy hands off to a person.** If an ordinary app accounts for the load, a technician checks what the app was doing. If use stays high after a helper fix, compare the new readings with the ones that raised the alert."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked both helper fix labels, workstation-only helper behaviour and baseline diagnose-only route against Milepost 137e1615; ui_label verbatim; 902 bytes."
+      }
+    },
+    {
+      "id": "mp-alert-service-stopped",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "When a Windows service or program stops",
+      "summary": "Find out which service or program stopped, whether it can be idle, and which services Westy can repair.",
+      "keywords": [
+        "process missing",
+        "startup setting",
+        "printing",
+        "audio",
+        "search",
+        "background downloads"
+      ],
+      "ui_labels": [
+        "Technical details"
+      ],
+      "related": [
+        "mp-work-alert",
+        "mp-westy-troubleshoot"
+      ],
+      "anchor": "mp-alert-service-stopped",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 282,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-06",
+        "commit": "137e16158e2914ba9e1c2bb85037b53e6f19875d"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**What this alert means.** Windows reported that a watched service or program was not running. The update and background download services can stop normally while they wait for work."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy checks.** Open **Technical details** on the alert to see the name. Westy can check whether the service or program is running now. For an update service, it also checks how the service is set to start and whether a policy controls that setting."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy may fix.** Depending on the service, Westy may run **Print Spooler recovery**, **Windows Audio recovery** or **Windows Search recovery**. **Windows Update service repair** and **Background transfer service repair** can let a disabled service start on demand again."
+          },
+          {
+            "type": "paragraph",
+            "text": "**When Westy hands off to a person.** A missing program goes to a technician. So does a disabled update service controlled by policy, or a service that still fails after a repair. Check whether the work that depends on it, such as printing or downloading updates, has resumed."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked five fix labels, idle update services, policy-managed hand-off and no program fix against Milepost 137e1615; ui_label verbatim; 957 bytes."
+      }
+    },
+    {
+      "id": "mp-alert-printing",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "When print jobs get stuck",
+      "summary": "Read the queue to tell when the printing service needs a restart and when clearing the queue would discard everyone's waiting jobs.",
+      "keywords": [
+        "printer",
+        "spooler",
+        "queue",
+        "deleting",
+        "paper"
+      ],
+      "ui_labels": [
+        "Print jobs stuck"
+      ],
+      "related": [
+        "mp-westy-troubleshoot",
+        "mp-autonomy"
+      ],
+      "anchor": "mp-alert-printing",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 283,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-06",
+        "commit": "137e16158e2914ba9e1c2bb85037b53e6f19875d"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**What this alert means.** **Print jobs stuck** means Windows found jobs that have stayed in an error state or are still waiting to be deleted. The count skips jobs that are paused or waiting for paper."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy checks.** Westy can read the queue, count jobs in those states and see whether the Print Spooler is running. The spooler is the Windows service that sends waiting jobs to printers."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy may fix.** **Print queue clear** discards every pending job on this computer for every user. Anyone who still needs a copy must print again. For a stopped spooler, **Print Spooler recovery** restarts the service and keeps the queued jobs."
+          },
+          {
+            "type": "paragraph",
+            "text": "**When Westy hands off to a person.** When clearing the queue needs approval, a technician decides whether everyone's waiting jobs can be discarded. If fresh checks still find stuck jobs after a fix, the technician checks the printer and the queue."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked both fix labels, stuck-job states and discard-for-every-user wording against Milepost 137e1615 script catalog; ui_label verbatim; 872 bytes."
+      }
+    },
+    {
+      "id": "mp-alert-restart-pending",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "When Windows is waiting for a restart",
+      "summary": "Tell a restart notice from an overdue restart and see how Westy checks for active work before scheduling one.",
+      "keywords": [
+        "reboot",
+        "uptime",
+        "pending",
+        "overdue",
+        "maintenance window",
+        "unsaved work"
+      ],
+      "ui_labels": [
+        "Restart overdue"
+      ],
+      "related": [
+        "mp-updates-status",
+        "mp-autonomy"
+      ],
+      "anchor": "mp-alert-restart-pending",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 284,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-06",
+        "commit": "137e16158e2914ba9e1c2bb85037b53e6f19875d"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**What this alert means.** A scheduled check can flag several problems. A message about a pending restart means Windows may need one to finish an update. **Restart overdue** means a restart is pending and the computer has been running past the alert limit."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy checks.** Westy checks whether Windows still needs a restart and how long the computer has been running. Before scheduling one, it checks whether anyone is using the computer and whether Windows is installing software."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy may fix.** A restart notice by itself is for diagnosis only. For a confirmed overdue alert, Westy may run **Overdue computer restart** if the team's settings allow it. Automatic restarts need an open restart window. Open programs close and unsaved work can be lost."
+          },
+          {
+            "type": "paragraph",
+            "text": "**When Westy hands off to a person.** If someone is working, software is installing, or Westy cannot tell, a technician arranges a suitable time. Afterward, a fresh reading shows whether Windows has cleared the restart request."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked fix label, in-use and installing checks, settings gate and notice diagnose-only route against Milepost 137e1615; ui_label verbatim; 974 bytes."
+      }
+    },
+    {
+      "id": "mp-alert-event-log",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "When Windows reports repeated errors in a log",
+      "summary": "Use the error count and the state of the services involved to decide which Windows log entries need a technician's attention.",
+      "keywords": [
+        "event viewer",
+        "system log",
+        "application log",
+        "printing",
+        "audio",
+        "search"
+      ],
+      "ui_labels": [
+        "Event Log errors"
+      ],
+      "related": [
+        "mp-work-alert",
+        "mp-westy-troubleshoot"
+      ],
+      "anchor": "mp-alert-event-log",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 285,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-06",
+        "commit": "137e16158e2914ba9e1c2bb85037b53e6f19875d"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**What this alert means.** An **Event Log errors** alert names a Windows log where the error count reached the alert limit. Several entries can come from a single service, even if that service is running again."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy checks.** Westy checks the log named in the alert. For the System log on a supported Windows workstation, it can count recent errors tied to printing, audio or search and check whether those services are running now."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy may fix.** Westy diagnoses only and does not change the computer. Its findings can show that a service has recovered or that a separate open alert already covers the same service."
+          },
+          {
+            "type": "paragraph",
+            "text": "**When Westy hands off to a person.** If a service is still down, errors keep returning, or other entries account for the count, a technician reviews the named log. If a service alert is also open, compare its opening time with the times of the errors."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked diagnose-only route and System log printing, audio and search service check against Milepost 137e1615; ui_label verbatim; glossary words; 869 bytes."
+      }
+    },
+    {
+      "id": "mp-alert-antivirus",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Antivirus warnings and ransomware canary alerts",
+      "summary": "Tell old Defender definitions from a warning about real-time protection or a canary that needs a person's response.",
+      "keywords": [
+        "security",
+        "virus definitions",
+        "signatures",
+        "real-time scanning",
+        "isolation"
+      ],
+      "ui_labels": [
+        "Ransomware canary"
+      ],
+      "related": [
+        "mp-work-alert",
+        "mp-needs-attention"
+      ],
+      "anchor": "mp-alert-antivirus",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 286,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-06",
+        "commit": "137e16158e2914ba9e1c2bb85037b53e6f19875d"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**What this alert means.** Antivirus definitions may be out of date, or real-time scanning may be off. A **Ransomware canary** alert means a file set aside as an early warning was changed or went missing."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy checks.** Westy can read the age and version of Microsoft Defender's definitions. For a real-time protection warning, the last protection reading shows whether scanning was on when the computer reported."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy may fix.** For old Defender definitions, **Defender signature update** requests new definitions and reports the version before and after. A technician can check the next reading to see whether the definitions are current."
+          },
+          {
+            "type": "paragraph",
+            "text": "**When Westy hands off to a person.** Westy never acts on a ransomware canary alert. It pages a person, who decides whether to isolate the computer. The alert stays open until a person resolves it. A technician also investigates real-time protection that is off or definitions that stay out of date."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked Defender fix label and that the canary has no Westy route or fix and is human-resolve-only in Milepost 137e1615; ui_label verbatim; 935 bytes."
+      }
+    },
+    {
+      "id": "mp-alert-windows-update",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "When a Windows update fails or a Milepost agent update stalls",
+      "summary": "Identify which update ran into trouble and which result a technician needs before deciding whether to try again.",
+      "keywords": [
+        "failed installation",
+        "missing progress",
+        "update plan",
+        "scan",
+        "version"
+      ],
+      "ui_labels": [
+        "Windows updates"
+      ],
+      "related": [
+        "mp-updates-status",
+        "mp-work-alert"
+      ],
+      "anchor": "mp-alert-windows-update",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 287,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-06",
+        "commit": "137e16158e2914ba9e1c2bb85037b53e6f19875d"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**What this alert means.** A Windows update plan reported a failed installation, or Milepost stopped receiving the expected progress reports for an update to its agent. The agent is the program that reports back from the computer."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy checks.** Westy reads the alert and recent alerts from the same computer. For a failed install, it can look for an error in the reported result. For a stalled agent update, it can read the last reported agent version."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy may fix.** Westy diagnoses only and does not change the computer. It reports what the available readings show. A missing progress report leaves the outcome of the agent update open."
+          },
+          {
+            "type": "paragraph",
+            "text": "**When Westy hands off to a person.** A technician decides whether to retry. For a Windows update, compare the update numbers in the failed plan with the latest scan under **Windows updates** and read the install result. For an agent update, check whether the computer has reported a newer version."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked both families are diagnose-only in Milepost 137e1615 routes and hand-off matches the on-screen alert summary; ui_label verbatim; 938 bytes."
+      }
+    },
+    {
+      "id": "mp-alert-offline",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "When a computer stops checking in",
+      "summary": "Use the last check-in and other computers' reports to tell whether to check one computer or the shared network.",
+      "keywords": [
+        "lost connection",
+        "power",
+        "gateway",
+        "network outage",
+        "last seen"
+      ],
+      "ui_labels": [
+        "Needs attention"
+      ],
+      "related": [
+        "mp-needs-attention",
+        "mp-work-alert"
+      ],
+      "anchor": "mp-alert-offline",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 288,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-06",
+        "commit": "137e16158e2914ba9e1c2bb85037b53e6f19875d"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**What this alert means.** The computer missed its expected check-ins. It may be turned off or disconnected. Other computers losing contact around the same time can point to a shared network problem."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy checks.** Westy cannot reach an offline computer. It uses saved reports to compare when this computer and others for the same client last checked in. It can also see whether the network gateway is down or the computer had just received a restart or a Milepost agent update."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy may fix.** Westy diagnoses only and does not change the computer. Its note says whether the problem appears to affect one computer or several, or whether there is too little history to tell."
+          },
+          {
+            "type": "paragraph",
+            "text": "**When Westy hands off to a person.** A technician reads the note in **Needs attention** and checks power and connectivity with the person using the computer. If several computers lost contact together, check their shared connection. A new check-in lets Milepost clear the alert."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked no fix, and peer, gateway, restart and agent-update comparison against Milepost 137e1615 desk findings; ui_label verbatim; 953 bytes."
+      }
+    },
+    {
+      "id": "mp-alert-linux",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Linux alerts for load, swap, failed services or a restart",
+      "summary": "Read the latest Linux health report and see when a technician needs to check a service, review running work or arrange a restart.",
+      "keywords": [
+        "processor",
+        "memory",
+        "busy computer",
+        "reboot",
+        "health readings"
+      ],
+      "ui_labels": [
+        "Include these health readings"
+      ],
+      "related": [
+        "mp-work-alert",
+        "mp-needs-attention"
+      ],
+      "anchor": "mp-alert-linux",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 289,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-06",
+        "commit": "137e16158e2914ba9e1c2bb85037b53e6f19875d"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**What this alert means.** Linux reported high processor load, heavy use of swap space, services that failed, or a required restart. Swap is space on disk that Linux uses to hold data moved out of memory."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy checks.** When you ask Westy about a Linux computer, select **Include these health readings** to share its latest report. Westy can read processor load, swap space, the failed service count and restart status. The report time shows when Milepost received those readings."
+          },
+          {
+            "type": "paragraph",
+            "text": "**What Westy may fix.** Westy diagnoses only and does not change the computer. It can suggest the next check, such as reviewing running processes for high load or looking at service details for a failure."
+          },
+          {
+            "type": "paragraph",
+            "text": "**When Westy hands off to a person.** A technician takes over when readings are old, the load stays high, or a service needs attention. Check which service failed and what depends on it. If Linux calls for a restart, a person decides when work can be interrupted."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked no fix and the shared health readings (load, swap, failed services, restart) against Milepost 137e1615 native Westy code; ui_label verbatim; 940 bytes."
+      }
+    },
+    {
+      "id": "mp-unifi-sites",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Map UniFi sites to Milepost clients",
+      "summary": "Find the sites your UniFi account can see, assign each one to a client, and check which sites still need a client.",
+      "keywords": [
+        "Ubiquiti",
+        "Site Manager",
+        "assign",
+        "link",
+        "network",
+        "console",
+        "discover",
+        "account key"
+      ],
+      "ui_labels": [
+        "Map account sites",
+        "UniFi account sites",
+        "Account connection",
+        "API key",
+        "Verify and connect",
+        "Review site mappings",
+        "Needs a client",
+        "Milepost client",
+        "Choose a client",
+        "Save mapping",
+        "Manage mapping",
+        "Remove mapping",
+        "Refresh discovered sites",
+        "Mapped",
+        "Discovered sites",
+        "Mapped to clients",
+        "Need a client"
+      ],
+      "related": [
+        "mp-clients"
+      ],
+      "anchor": "mp-unifi-sites",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 291,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-07",
+        "commit": "739769feed61dd91da705ecb898d61ecf9ad5f4a"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator. Have a UniFi Site Manager API key that can list the sites you want to map. Each business needs a client record in Milepost. You choose the client for every site."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Clients & computers** and select a client. Choose **Network**, then **UniFi**. Choose **Map account sites** to open **UniFi account sites** for your MSP.",
+              "If **Account connection** shows **Not connected**, paste the key in **API key** and choose **Verify and connect**. Milepost shows **Account key verified. Review discovered sites and map each one to its Milepost client.**",
+              "Under **Review site mappings**, find a site marked **Needs a client**. In **Milepost client**, change **Choose a client** to the business name and choose **Save mapping**. Repeat for each site. Several sites can belong to the same client. Each site can belong to only one client.",
+              "To map a newly added site, choose **Refresh discovered sites**, then find the site and save its mapping.",
+              "To move a site to another client, open **Manage mapping** on that site, choose **Remove mapping**, and confirm. Select the new client and choose **Save mapping** again."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The site shows **Mapped** and the client's name. Compare **Discovered sites**, **Mapped to clients**, and **Need a client** to see how many sites still need a mapping. The device counts come from the last saved account report. For device details, set up the client's own Network connection using the guide “Connect a client's UniFi network for device inventory”."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If you see **UniFi denied Site Manager access**, use an account key that can list the intended sites. An empty list says **No sites were returned. Check key permissions and refresh discovery.** After checking the key, choose **Refresh discovered sites**. If you see **UniFi is not set up on this Milepost server yet**, ask 8 West IT to turn it on."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked steps, labels, messages and admin gate against unifi_account.php, unifi_account_view.php and unifi_account_map at 739769fe; many sites per client, one client per site confirmed."
+      }
+    },
+    {
+      "id": "mp-unifi-connection",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Connect a client's UniFi network for device inventory",
+      "summary": "Connect one client's UniFi site to see its gateways, switches, access points, and connected clients in Milepost.",
+      "keywords": [
+        "Ubiquiti",
+        "Network API key",
+        "console",
+        "Integration API",
+        "monitoring",
+        "refresh",
+        "access points"
+      ],
+      "ui_labels": [
+        "Add a UniFi connection",
+        "UniFi API settings",
+        "Connection name",
+        "UniFi console link or ID",
+        "API key",
+        "Verify and save key",
+        "Connection settings for",
+        "UniFi site",
+        "Customer location",
+        "Customer-wide",
+        "Save and start monitoring",
+        "Refresh inventory",
+        "Recent saved inventory",
+        "Open in UniFi",
+        "Pause monitoring",
+        "Verify replacement key",
+        "Remove connection"
+      ],
+      "related": [
+        "mp-clients"
+      ],
+      "anchor": "mp-unifi-connection",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 292,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-07",
+        "commit": "739769feed61dd91da705ecb898d61ecf9ad5f4a"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as a Milepost administrator. The client's console needs UniFi OS 5.0.3 or newer and a version of UniFi Network with the Integration API. Your UniFi account must own the console, or you can use an organization key with access to it."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Clients & computers**, select the client, and choose **Network**, then **UniFi**. Open **Add a UniFi connection**.",
+              "Open **UniFi API settings** and create a Network key for the client's site. Back in Milepost, enter a **Connection name**, fill in **UniFi console link or ID**, and paste the key in **API key**. Choose **Verify and save key**.",
+              "Milepost shows **Key verified and saved. Choose the UniFi site for this customer to start monitoring.** Under **Connection settings for** your connection, choose the client's **UniFi site**. For **Customer location**, pick a location or leave **Customer-wide** selected. Choose **Save and start monitoring**.",
+              "Milepost queues the first refresh. To request another while monitoring is on, choose **Refresh inventory**. The page says **Refresh queued. Reload this page in about a minute.**"
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** After a successful refresh, the connection shows **Recent saved inventory** with counts for **Network devices** and **Connected clients**. Milepost reads the inventory. Choose **Open in UniFi** to make network changes."
+          },
+          {
+            "type": "paragraph",
+            "text": "To manage the connection later, open its settings. **Pause monitoring** keeps the saved inventory. To replace the key, enter it in **Replacement API key** and choose **Verify replacement key**. Once verified, monitoring pauses until you confirm the site and choose **Save and start monitoring** again. **Remove connection** deletes the key and inventory saved in Milepost for that connection."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the page says **UniFi setup is awaiting server configuration**, ask 8 West IT to turn it on. If you see **No saved inventory yet**, check that you selected the client's site and started monitoring. The first successful refresh supplies the device counts."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked steps, labels, flash messages, pause/replace/remove behavior and admin gate against unifi_network.php and unifi_view.php at 739769fe; requirements match the page text."
+      }
+    },
+    {
+      "id": "mp-alert-emails",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Choose who gets alert emails",
+      "summary": "Set the email list for computers that need attention, or clear it to stop these emails for your MSP.",
+      "keywords": [
+        "recipients",
+        "notifications",
+        "who is emailed",
+        "email addresses",
+        "stop emails"
+      ],
+      "ui_labels": [
+        "MSP settings",
+        "Team and company",
+        "Alert emails",
+        "Email addresses",
+        "Save alert emails",
+        "Cancel changes",
+        "Reload current settings"
+      ],
+      "related": [
+        "mp-alert-rules"
+      ],
+      "anchor": "mp-alert-emails",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 293,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-07",
+        "commit": "739769feed61dd91da705ecb898d61ecf9ad5f4a"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator to choose who gets an email when a computer needs attention. This list applies to your MSP."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **MSP settings**. Under **Team and company**, choose **Alert emails**.",
+              "In **Email addresses**, enter up to 40 addresses. Separate them with commas or put each on a new line. To stop these emails, clear the box.",
+              "To discard your edits before saving, choose **Cancel changes**. When the list is ready, choose **Save alert emails**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Milepost shows **Alert emails saved. No test email was sent.** Saving an empty list stops these emails. Alerts still show in Milepost. Saving the list leaves alerts and schedules at their current settings."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** A save error can say **Settings could not be saved. Reload the current values and try again.** Choose **Reload current settings**, review the latest list, and enter your changes again. If Milepost flags an address, check its spelling and the separators. Ask 8 West IT if saving still fails."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked path, labels, 40-address limit, saved and error messages and admin gate against public and lib msp_settings.php at 739769fe; empty list stops emails as stated."
+      }
+    },
+    {
+      "id": "mp-company-branding",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Add your company logo",
+      "summary": "Preview and save the logo your team and clients see, or restore the default logo.",
+      "keywords": [
+        "branding",
+        "upload",
+        "image",
+        "client portal",
+        "default logo",
+        "restore"
+      ],
+      "ui_labels": [
+        "MSP settings",
+        "Company branding",
+        "Logo image",
+        "How it looks",
+        "Save company logo",
+        "Go back to the default logo",
+        "Use the default logo"
+      ],
+      "related": [],
+      "anchor": "mp-company-branding",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 294,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-07",
+        "commit": "739769feed61dd91da705ecb898d61ecf9ad5f4a"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator. Have a PNG, JPEG or WebP image up to 2 MB. A wide logo with a transparent background works best."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **MSP settings**. Under **Team and company**, choose **Company branding**.",
+              "Use **Logo image** to choose your file. Under **How it looks**, check the logo on the navy rail and on the light and dark client portal previews.",
+              "Choose **Save company logo** to use the image."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Milepost shows **Company logo saved.** Your team and clients see the new logo the next time a page loads. Coastmark manages its document logos separately."
+          },
+          {
+            "type": "paragraph",
+            "text": "To restore the original logo, choose **Go back to the default logo**, then confirm with **Use the default logo**. Milepost shows **Default branding restored.**"
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If **How it looks** says company branding isn't set up, ask 8 West IT to switch it on. If Milepost rejects the image, check its file type and size. It must also be between 64 × 32 and 2400 × 1200 pixels."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked path, labels, file types, 2 MB and pixel limits, save/reset messages and confirm button against branding.php and tenant_branding.php at 739769fe."
+      }
+    },
+    {
+      "id": "mp-snmp-setup",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Set up SNMP checks for a client's switches and firewalls",
+      "summary": "Save a device's SNMPv3 login, choose the client computer that will run the check, and test the connection to one device.",
+      "keywords": [
+        "SNMPv3",
+        "switch",
+        "firewall",
+        "router",
+        "private network",
+        "connection test",
+        "monitoring"
+      ],
+      "ui_labels": [
+        "How setup works",
+        "Add an SNMP login",
+        "Security options",
+        "Save SNMP login",
+        "Add a device or private network",
+        "Device IP or private network",
+        "Saved SNMP login",
+        "Computer that runs the check",
+        "Save device or network",
+        "Devices and networks to check",
+        "Change setup or test connection",
+        "Device IP address",
+        "Test connection",
+        "Connection test history"
+      ],
+      "related": [
+        "mp-clients"
+      ],
+      "anchor": "mp-snmp-setup",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 295,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-07",
+        "commit": "739769feed61dd91da705ecb898d61ecf9ad5f4a"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator. Have the device's private IPv4 address and a Windows computer at the client site that can run the check. The computer must be online for the test. Use the SNMPv3 login set up on the switch or firewall. SSH and vendor cloud passwords will not work here."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Clients & computers**, select the client, and choose **Network**, then **Setup**. This takes you to **How setup works**.",
+              "Open **Add an SNMP login**. Fill in **Name this login** and **SNMP username**. Enter the device's SNMP password in **SNMP password** and again in **Confirm password**.",
+              "Under **Security options**, match the device's settings. For **Protection**, choose **Password + encryption (recommended)** or **Password only**. For **Password method**, choose **SHA-256** or **SHA-1 (for older devices)**. Choose **Save SNMP login**.",
+              "Open **Add a device or private network**. Enter a **Name** and choose the **Site**. In **Device IP or private network**, enter one device's private address or a private network range in slash notation. Pick the **Saved SNMP login** and the **Computer that runs the check**. Choose **Save device or network**.",
+              "Under **Devices and networks to check**, open **Change setup or test connection** on the saved item. Enter one device's address within the saved range in **Device IP address**, then choose **Test connection**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** In **Connection test history**, **Waiting for computer** or **Checking now** means the test is still in progress. **Connected** means the login worked for that device. The test does not add it to inventory. The saved item shows **Not monitoring**. Each item stays off until monitoring is approved separately."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** For **Login rejected**, check the SNMPv3 username and password on the device. For **No response**, check that the selected computer can reach the device's address. After a successful test, ask 8 West IT to turn on ongoing checks for the devices you want monitored."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked steps, labels, test results and admin gate against snmp_client_presentation.php and snmp_client_secrets.php at 739769fe; no enable button invented, ongoing checks say ask 8 West IT."
       }
     },
     {
