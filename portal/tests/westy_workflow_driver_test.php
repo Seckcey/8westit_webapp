@@ -237,7 +237,16 @@ function driver_run(array $overrides=[]): array {
 }
 $result=driver_run();
 $guideCase = ['alert_rule'=>'mem','done'=>true];
-$pending = driver_run($guideCase);
+$catalogTurn = driver_run($guideCase);
+$envelope = json_decode($catalogTurn['wire'],true,32,JSON_THROW_ON_ERROR);
+$catalogVersion = help_catalog_index('staff')['version'];
+driver_check(westy_alert_guide_ids($envelope['untrusted_data']['fields']['help_guides'] ?? '') === ['mp-alert-memory-cpu']
+    && in_array('session=10 guides=mp-alert-memory-cpu catalog='.$catalogVersion,$catalogTurn['audit'],true),
+    'the vendored guide reaches the planner and its catalog version is audited');
+guide_fixture_catalog([]);
+$withoutGuide = driver_run($guideCase);
+driver_check(!in_array('assistant_diag_guides',$withoutGuide['trace'],true) && !str_contains($withoutGuide['wire'],'help_guides'),
+    'an empty staff catalog preserves the original turn and audit');
 $fixtureGuide = guide_fixture_article('mp-alert-memory-cpu','Synthetic staff reference.');
 guide_fixture_catalog([$fixtureGuide]);
 $guided = driver_run($guideCase);
@@ -258,8 +267,6 @@ foreach ([4000,3800] as $lastBytes) {
         'guide instructions and audit require a whole entry in the actual turn');
 }
 help_catalog_use_dir(__DIR__.'/../resources/help');
-if (help_catalog_index('staff')['version'] === '0.4.4') driver_check(!in_array('assistant_diag_guides',$pending['trace'],true)
-    && !str_contains($pending['wire'],'help_guides'), 'pending catalog preserves the original turn and audit');
 foreach (['wuauserv','BITS'] as $name) {
     $undo=driver_run(['alert_rule'=>'svc_running:'.$name,'alert_cleared'=>true,'attempt'=>['state'=>'undoing','rollback_state'=>'pending']]);
     driver_check(($undo['repair_calls']??0)===1 && $undo['provider_calls']===0 && $undo['dispatches']===[],

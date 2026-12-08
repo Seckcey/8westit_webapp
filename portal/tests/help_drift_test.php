@@ -99,12 +99,14 @@ if (isset($renamed['fix_restart_wsearch'])) {
     $renamed['fix_restart_wsearch_revised'] = $renamed['fix_restart_wsearch'];
     unset($renamed['fix_restart_wsearch']);
     if (!in_array('mp-alert-service-stopped: unknown fix fix_restart_wsearch',
-        help_fix_drift_errors(WESTY_ALERT_GUIDES,$staff,$renamed,false),true)) {
+        help_fix_drift_errors(WESTY_ALERT_GUIDES,$staff,$renamed,WESTY_ALERT_GUIDES_REQUIRE_ARTICLES),true)) {
         throw new RuntimeException('A renamed Windows Search recipe must identify its guide and its missing key');
     }
 }
 $errors = array_merge($errors,help_fix_drift_errors(WESTY_ALERT_GUIDES,$staff,$registry,WESTY_ALERT_GUIDES_REQUIRE_ARTICLES));
-foreach (help_fix_drift_pending(WESTY_ALERT_GUIDES,$staff) as $id) echo "Pending staff guide: $id\n";
+if (!WESTY_ALERT_GUIDES_REQUIRE_ARTICLES) {
+    foreach (help_fix_drift_pending(WESTY_ALERT_GUIDES,$staff) as $id) echo "Pending staff guide: $id\n";
+}
 $covered = array_merge(...array_values(array_column(WESTY_ALERT_GUIDES,'fixes')));
 foreach (array_diff_key($registry,$covered) as $key=>$_) echo "Notice: no alert guide lists $key\n";
 if ($errors !== []) {
