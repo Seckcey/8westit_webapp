@@ -24,7 +24,7 @@ function Test-RecipeBody([string]$body) {
     finally { $digest.Dispose() }
     if ($hex -ceq '3fdd63a22cd602faedfac974e5e502a05ecf5d3bdd3ef05af86e35d3e5f28ac7') { return $true }
     # Only the complete CompactOS fix can use its read-only native probes before the prestate and the single compact command.
-    if ($hex -ceq 'b46cc62114b9c1d47033003f5995b2c6edc99a12b510ade8e0f33cccd2f9e88e') { return $true }
+    if ($hex -ceq '220f1ac4f37064e7bafc7c1654ade0c236ea13fee45ed608d15ecd215954d106') { return $true }
     # Only this whole reviewed cleanup script may read the installer mutex and registry before its marker.
     if ($hex -ceq 'd16bfc9836051a9df03f99fd729737fb19dd2482dac6a183a46b39f4d5e466c0') { return $true }
     # This pin recognizes the exact memory script. Its process and service behavior is tested on Windows.

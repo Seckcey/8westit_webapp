@@ -32,6 +32,7 @@ foreach ($case in @(@($fix,'always'), @($undo,'never'))) {
 }
 Expect 'check has no process launch' ($check -notmatch 'Start-Process|compact\.exe')
 Expect 'a busy compact process is checked' ($fix -match "['""]compact(?:\.exe)?['""]")
+Expect 'fix starts the launch clock on its first line' (($fix -split "\n",2)[0] -ceq '$launchClock = [Diagnostics.Stopwatch]::StartNew()')
 Expect 'fix observes the 150-second wait' ($fix -match '\b150(?:000)?\b')
 foreach ($body in $bodies.Values) {
     Expect 'state reads are culture independent' ($body -notmatch '\.To(?:Lower|Upper)\(\)|\.(?:Caption|Description)\b|/CompactOS:query')
@@ -39,14 +40,63 @@ foreach ($body in $bodies.Values) {
 if ($errorsFound) { exit 1 }
 
 
+# Load only the catalog's read-only function definitions. No assessment or repair entry point runs here.
+function Test-CompactTempReader {
+    $tokens=$null; $parseErrors=$null
+    $tree=[Management.Automation.Language.Parser]::ParseInput($check,[ref]$tokens,[ref]$parseErrors)
+    foreach ($name in 'Add-TempReader','Test-Skip','Test-Profile','Get-Roots','Open-Root','Read-Children','Measure-Unit','Get-RemainingTempBytes') {
+        $definition=@($tree.EndBlock.Statements | Where-Object {
+            $_ -is [Management.Automation.Language.FunctionDefinitionAst] -and $_.Name -ceq $name
+        })
+        if ($definition.Count -ne 1) { throw "Missing or duplicate reader function $name." }
+        . ([scriptblock]::Create($definition[0].Extent.Text))
+    }
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    try {
+        $bytes=Get-RemainingTempBytes
+        Expect 'unmodified native temp reader returns a nonnegative integer within 40 seconds' (
+            $bytes -is [long] -and $bytes -ge 0 -and $clock.Elapsed.TotalSeconds -le 40)
+    } catch { Expect "unmodified native temp reader failed ($($_.FullyQualifiedErrorId)): $($_.Exception.Message)" $false }
+
+    . (Join-Path $PSScriptRoot 'fixtures/temp_fixture_times.ps1')
+    $fixture=[IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('mp-compact-reader-'+[guid]::NewGuid().ToString('N'))))
+    $aged=Join-Path $fixture.FullName 'aged.tmp'
+    $young=Join-Path $fixture.FullName 'young.tmp'
+    try {
+        [IO.File]::WriteAllBytes($aged,[byte[]]::new(173))
+        [IO.File]::WriteAllBytes($young,[byte[]]::new(29))
+        $old=[datetime]::UtcNow.AddDays(-10).ToFileTimeUtc()
+        [TempFixtureTimes]::Set($aged,$old,$old)
+        & {
+            # Supply only the fixture root. Opening, enumerating and measuring use the real reader.
+            function Get-Roots { [pscustomobject]@{Path=$fixture.FullName;Profile=$null} }
+            Expect 'native temp reader counts exactly the 173 aged bytes' ((Get-RemainingTempBytes) -ceq 173L)
+        }
+    } catch { Expect "aged temp fixture failed: $($_.Exception.Message)" $false }
+    finally {
+        [IO.File]::Delete($aged); [IO.File]::Delete($young); $fixture.Delete()
+    }
+}
+Test-CompactTempReader
+$readerFailures=$errorsFound
+
 # Stub inventory and native boundaries. The production classifiers, estimate arithmetic,
 # window checks, fixed output, ordering and command dispatch run unchanged.
+function Throw-FixtureCimError([Microsoft.Management.Infrastructure.NativeErrorCode]$code) {
+    # The public exception constructor does not take the provider's native status.
+    $exception=[Microsoft.Management.Infrastructure.CimException]::new('Synthetic CIM provider error.')
+    $exception.GetType().GetProperty('NativeErrorCode').SetValue($exception,$code)
+    throw $exception
+}
 function Get-CimInstance($ClassName,$Filter,$Namespace,$Property,$OperationTimeoutSec,$ErrorAction) {
     if ($f.fail -eq $ClassName) { throw 'Simulated CIM read failure.' }
     switch ($ClassName) {
         Win32_LogicalDisk { [pscustomobject]@{DeviceID='C:'; FileSystem=$f.fs; DriveType=$f.type; FreeSpace=$f.free; Size=$f.size} }
         Win32_OperatingSystem { [pscustomobject]@{ProductType=$f.product; Version=$f.version; BuildNumber=$f.build; WindowsDirectory=$f.windows; SystemDrive=$f.osDrive} }
-        UWF_Filter { if ($f.uwf) { [pscustomobject]@{CurrentEnabled=$true} } }
+        UWF_Filter {
+            if ($f.uwfError) { Throw-FixtureCimError $f.uwfError }
+            [pscustomobject]@{CurrentEnabled=[bool]$f.uwf}
+        }
         Win32_Processor { [pscustomobject]@{NumberOfLogicalProcessors=$f.logical; MaxClockSpeed=$f.mhz} }
         Win32_EncryptableVolume {
             if ($Filter -cne "DriveLetter='C:'") { throw 'Unscoped BitLocker query.' }
@@ -69,7 +119,8 @@ function Get-CimInstance($ClassName,$Filter,$Namespace,$Property,$OperationTimeo
 }
 function Get-CimClass($Namespace,$ClassName,$OperationTimeoutSec,$ErrorAction) {
     if ($ClassName -ne 'Win32_EncryptableVolume' -or $f.fail -eq 'class') { throw 'Simulated class reading failure.' }
-    if ($f.bitlocker) { [pscustomobject]@{CimClassName=$ClassName} }
+    if ($f.blError) { Throw-FixtureCimError $f.blError }
+    [pscustomobject]@{CimClassName=$ClassName}
 }
 function Invoke-CimMethod($Namespace,$ClassName,$MethodName,$Arguments,$InputObject,$OperationTimeoutSec,$ErrorAction) {
     switch ($MethodName) {
@@ -158,22 +209,35 @@ function Start-Process($FilePath,$ArgumentList,$WindowStyle,[switch]$PassThru) {
     $proc | Add-Member ScriptMethod WaitForExit { param($timeout); $waits.Add($timeout); !$f.stillRunning }
     $proc
 }
-function Convert-FixtureScript([string]$body) {
-    $body.Replace('[MilepostCompactFile]::Read($path)', '(Read-FixtureBacking $path)').
-        Replace('[MilepostRestartSessions]::Read()', '(Get-FixtureSessions)').
-        Replace('[MilepostCompactPower]::GetSystemPowerStatus([ref]$power)', '(Read-FixturePower ([ref]$power))').
-        Replace("[Threading.Mutex]::TryOpenExisting('Global\_MSIExecute', [ref]" + '$mutex)', '$f.mutex').
-        Replace('$env:SystemDrive', '$f.sysDrive').Replace('$env:SystemRoot', '$($f.sysRoot)').
-        Replace('[Environment]::Is64BitProcess', '$f.host64').
-        Replace('$directory.Attributes', '$f.rootAttributes').
-        Replace('$directory.EnumerateFileSystemInfos()', '(Get-FixtureEntries $directory)').
-        Replace('$timer.Elapsed.TotalSeconds', '$f.elapsed').
-        Replace('$dir = Open-Root $root $chain', '$dir = $root').
-        Replace('$cursor = Read-Children $dir', '$cursor = Get-FixtureCursor').
-        Replace('$unit = Measure-Unit $dir $entry', '$unit = Get-FixtureUnit')
+function Convert-FixtureScript([string]$key,[string]$body) {
+    $tokens=[ordered]@{
+        '$env:SystemDrive'='$f.sysDrive'
+        '$env:SystemRoot'='$($f.sysRoot)'
+        '[Environment]::Is64BitProcess'='$f.host64'
+        '$directory.Attributes'='$f.rootAttributes'
+        '$directory.EnumerateFileSystemInfos()'='(Get-FixtureEntries $directory)'
+        '$timer.Elapsed.TotalSeconds'='$f.elapsed'
+    }
+    if ($key -ne 'undo_compact_os') {
+        $tokens['[MilepostCompactFile]::Read($path)']='(Read-FixtureBacking $path)'
+        $tokens['$dir = Open-Root $root $chain']='$dir = $root'
+        $tokens['$cursor = Read-Children $dir']='$cursor = Get-FixtureCursor'
+        $tokens['$unit = Measure-Unit $dir $entry']='$unit = Get-FixtureUnit'
+    }
+    if ($key -eq 'fix_compact_os') {
+        $tokens['[MilepostRestartSessions]::Read()']='(Get-FixtureSessions)'
+        $tokens['[MilepostCompactPower]::GetSystemPowerStatus([ref]$power)']='(Read-FixturePower ([ref]$power))'
+        $tokens['[Threading.Mutex]::TryOpenExisting(''Global\_MSIExecute'', [ref]$mutex)']='$f.mutex'
+        $tokens['$launchClock.Elapsed.TotalSeconds']='$f.launchElapsed'
+    }
+    foreach ($token in $tokens.Keys) {
+        if (!$body.Contains($token)) { throw "Missing fixture token in $key ($token)" }
+        $body=$body.Replace($token,$tokens[$token])
+    }
+    return $body
 }
 $defaults = @{fs='NTFS';type=3;free=2GB;size=100GB;product=1;version='10.0.22631';build=22631;windows='C:\Windows';
-    osDrive='C:';sysDrive='C:';sysRoot='C:\Windows';host64=$true;logical=4;mhz=2400;bitlocker=$true;conversion=1;blResult=0;
+    osDrive='C:';sysDrive='C:';sysRoot='C:\Windows';host64=$true;logical=4;mhz=2400;launchElapsed=0;conversion=1;blResult=0;
     hour=22;ac=1;flag=128;percent=255;types=@(3);sid='S-1-5-18';bytes=8GB;rootAttributes=16;elapsed=0;exitCode=0}
 $cases = [Collections.Generic.List[object]]::new()
 function Case([string]$group,[string]$label,[hashtable]$fields,[string]$reason,[int]$metric) {
@@ -213,7 +277,12 @@ foreach ($status in 0..5) {
 foreach ($row in @(@{fail='class'},@{fail='conversion'},@{blResult=1},@{noVolume=$true},@{fail='Win32_EncryptableVolume'})) {
     Case 'S-BL' ($row.Values -join ',') $row bitlocker_busy 1
 }
-Case 'S-BL' 'class absent' @{bitlocker=$false} act 2
+foreach ($code in 'InvalidClass','InvalidNamespace') {
+    Case 'S-BL' "optional BitLocker provider $code" @{blError=$code} act 2
+    Case 'S-W10' "optional UWF provider $code" @{uwfError=$code} act 2
+}
+Case 'S-BL' 'provider access denied' @{blError='AccessDenied'} bitlocker_busy 1
+Case 'S-W10' 'UWF provider access denied' @{uwfError='AccessDenied'} unsupported 1
 Case 'S-UPG' 'upgrade directory' @{upgrade=$true} upgrade_pending 1
 Case 'S-UPG' 'unreadable upgrade directory' @{fail='upgrade'} upgrade_pending 1
 foreach ($reg in 'RebootPending','RebootRequired') { Case 'S-UPG' $reg @{reg=$reg} servicing_busy 2 }
@@ -226,6 +295,7 @@ Case 'S-COMPACT' 'all CompactOS-backed' @{backing='all'} already_compact 0
 Case 'S-COMPACT' 'already compact and plenty of space' @{backing='all';free=50GB} already_compact 0
 Case 'S-COMPACT' 'partly compact' @{backing='mixed'} state_unknown 1
 foreach ($type in 8,9,10,14,30,31,32) { Case 'S-BATT' "portable chassis $type, no battery" @{types=@(3,$type)} on_battery 2 }
+Case 'S-BATT' 'unknown chassis zero, no battery' @{types=@(0)} on_battery 2
 Case 'S-BATT' 'desktop no battery' @{} act 2
 Case 'S-BATT' 'battery read fails' @{fail='Win32_Battery'} on_battery 2
 Case 'S-BATT' 'discharging' @{battery=1;ac=1;flag=1;percent=91;charge=91} on_battery 2
@@ -250,6 +320,9 @@ foreach ($row in @(@{overEntries=$true},@{elapsed=60},@{fail='listing'},@{overfl
 Case 'Worth thresholds' 'one byte short' @{bytes=3579139410L} gain_too_small 1
 Case 'Worth thresholds' 'one GiB below 0.5 percent' @{bytes=3579139414L;size=(200GB+1)} gain_too_small 1
 Case 'Worth thresholds' 'equals both thresholds' @{bytes=3579139414L;size=200GB} act 2
+Case 'Launch budget' '120 seconds' @{launchElapsed=120} act 2
+Case 'Launch budget' '121 seconds' @{launchElapsed=121} unknown_estimate 2
+Case 'S-CULT' 'mixed Windows and NTFS casing' @{sysRoot='C:\WINDOWS';fs='ntfs'} act 2
 Case 'Process result' 'still running' @{stillRunning=$true} act 2
 Case 'Process result' 'nonzero' @{exitCode=3} act 2
 Case 'Process result' 'launch failure' @{fail='launch'} act 2
@@ -273,8 +346,8 @@ $uiCulture=[Threading.Thread]::CurrentThread.CurrentUICulture
 $comparisons=0
 try {
     foreach ($key in $bodies.Keys) {
-        $files[$key]=Join-Path $PSScriptRoot ('.compact-fixture-'+[guid]::NewGuid().ToString('N')+'.ps1')
-        [IO.File]::WriteAllText($files[$key],(Convert-FixtureScript $bodies[$key]))
+        $files[$key]=Join-Path ([IO.Path]::GetTempPath()) ('mp-compact-fixture-'+[guid]::NewGuid().ToString('N')+'.ps1')
+        [IO.File]::WriteAllText($files[$key],(Convert-FixtureScript $key $bodies[$key]))
     }
     $seen=@{}
     foreach ($case in $cases) {
@@ -316,8 +389,14 @@ try {
             # Undo recomputes its own estimate, independent of any fix prestate.
             $f=$defaults.Clone()
             $f.free=if ($case.Metric -eq 2) { [long][Math]::Floor(([decimal]$f.bytes*3)/10)+2GB } else { 2GB }
+            $f.process=$case.Fields.process
+            if ($case.Fields.fail -eq 'Win32_Process') { $f.fail='Win32_Process' }
+            $undoBusy=$f.process -in 'compact.exe','TiWorker.exe','dism.exe','DismHost.exe' -or $f.fail -eq 'Win32_Process'
             $undoResult=Run-Fixture 'undo_compact_os'
-            if ($case.Metric -eq 2) {
+            if ($case.Metric -eq 2 -and $undoBusy) {
+                $ok=$ok -and $undoResult.Exit -eq 1 -and !$undoResult.Starts.Count -and $undoResult.Lines.Count -eq 1 -and
+                    $undoResult.Lines[0] -ceq 'Undo cannot start while compression or Windows servicing is running or its status could not be checked.'
+            } elseif ($case.Metric -eq 2) {
                 $ok=$ok -and $undoResult.Exit -eq 0 -and $undoResult.Starts.Count -eq 1 -and
                     $undoResult.Starts[0] -ceq 'C:\Windows\System32\compact.exe /CompactOS:never Hidden True' -and ($undoResult.Waits -join ',') -eq '150000'
             } else { $ok=$ok -and $undoResult.Exit -eq 1 -and !$undoResult.Starts.Count }
@@ -327,9 +406,9 @@ try {
             if (!$ok) { Expect "$($case.Group) $($case.Label) $locale wanted $reason/$($case.Metric), start line $($result.AtLaunch), wait $($result.Waits), undo $($undoResult.Exit), got $output" $false }
         }
     }
-    foreach ($group in ($cases.Group | Select-Object -Unique)) { if (!$errorsFound) { Write-Output "PASS $group raw readings" } }
+    foreach ($group in ($cases.Group | Select-Object -Unique)) { if ($errorsFound -eq $readerFailures) { Write-Output "PASS $group raw readings" } }
     Expect 'all nineteen refusal reasons executed' ($seen.Count -eq 19)
-    Expect "S-CULT $comparisons comparisons of fix, check and undo against en-US" ($comparisons -eq $cases.Count*3 -and !$errorsFound)
+    Expect "S-CULT $comparisons comparisons of fix, check and undo against en-US" ($comparisons -eq $cases.Count*3 -and $errorsFound -eq $readerFailures)
 } finally {
     [Threading.Thread]::CurrentThread.CurrentCulture=$culture
     [Threading.Thread]::CurrentThread.CurrentUICulture=$uiCulture

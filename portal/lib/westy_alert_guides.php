@@ -13,7 +13,7 @@ const WESTY_ALERT_GUIDES = [
         'maint_clear_temp'=>'System temporary-file cleanup',
         'maint_recycle_cleanup_d'=>'Old Recycle Bin cleanup','maint_recycle_cleanup_e'=>'Old Recycle Bin cleanup',
         'maint_recycle_cleanup_f'=>'Old Recycle Bin cleanup','maint_recycle_cleanup_g'=>'Old Recycle Bin cleanup',
-        'maint_recycle_cleanup_h'=>'Old Recycle Bin cleanup','fix_component_cleanup_low_disk'=>'Component store cleanup','fix_compact_os'=>'CompactOS system compression']],
+        'maint_recycle_cleanup_h'=>'Old Recycle Bin cleanup','fix_component_cleanup_low_disk'=>'Component store cleanup']],
     'mp-alert-memory-cpu'=>['families'=>['mem','cpu','baseline:mem','baseline:cpu'],'fixes'=>[
         'maint_memory_helper_restart'=>'Windows helper memory recovery','maint_cpu_helper_restart'=>'Windows helper CPU recovery',
         'maint_memory_helper_baseline'=>'Windows helper memory recovery (unusual behaviour)',

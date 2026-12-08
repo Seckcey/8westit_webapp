@@ -161,10 +161,18 @@ foreach (WESTY_ALLOW_RECIPES as $key) {
     $expect(!$succeeds(fn()=>client_autonomy_recipe_allow($p, 1, $revision, $key, 'Test request')), "$key technician cannot allow");
     $GLOBALS['s1_fixture_user'] = ['id'=>1, 'role'=>'admin', 'tenant_id'=>1];
     $expect(!$succeeds(fn()=>client_autonomy_recipe_allow($p, 1, $revision, 'other', 'Test request')), 'unknown recipe refuses');
-    $expect($succeeds(fn()=>client_autonomy_recipe_allow($p, 1, $revision, $key, 'Reviewed test fix')) && $allowed(),
-        "$key administrator allows and the committed audit decision reads true");
-    $checkPlan(true,$key);
     if ($compact) {
+        $audit=$p->prepare("SELECT COUNT(*) FROM audit_log WHERE tenant_id=? AND action='client_recipe_allow'");
+        $audit->execute([1]);
+        $before=(int)$audit->fetchColumn();
+        $refused=false;
+        try { client_autonomy_recipe_allow($p,1,$revision,$key,'Administrator request'); }
+        catch (DomainException $e) { $refused=$e->getMessage()==='A technician approves each CompactOS run.'; }
+        $audit->execute([1]);
+        $expect($refused && !$allowed() && (int)$audit->fetchColumn()===$before,'CompactOS Allow refuses without writing a decision');
+        // Model a decision saved before D2. It cannot authorize a new job.
+        $record->execute([1,1,$detail(1,'allowed'),'user',null,'2020-01-04']);
+        $checkPlan(true,$key);
         foreach ([[],['execution'=>['kind'=>'schedule','subject_id'=>1]],['execution'=>['kind'=>'automation','subject_id'=>1]],
             ['execution'=>['kind'=>'automation','subject_id'=>1,'session_id'=>1]]] as $mintOptions) {
             $refused=false;
@@ -175,6 +183,9 @@ foreach (WESTY_ALLOW_RECIPES as $key) {
         $expect(!$allowed(),'a client can withdraw the saved CompactOS decision');
         continue;
     }
+    $expect($succeeds(fn()=>client_autonomy_recipe_allow($p, 1, $revision, $key, 'Reviewed test fix')) && $allowed(),
+        "$key administrator allows and the committed audit decision reads true");
+    $checkPlan(true,$key);
     $baseId = 210;
     foreach (['unmarked','manual without receipt','operator receipt','saved run','picked','unrelated'] as $offset=>$kind) {
         $id = $baseId + $offset;

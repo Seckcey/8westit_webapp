@@ -756,6 +756,9 @@ $lowAfterTemp = $afterTemp -lt 5368709120L -or ($size - $afterTemp) * 100L -gt $
 $due = $lowNow -and $lowAfterTemp
 PS;
     // Shared read-only measurements keep the scheduled check, repair and manual undo on the same byte scale.
+    $compactClock = <<<'PS'
+$launchClock = [Diagnostics.Stopwatch]::StartNew()
+PS;
     $compactDisk = <<<'PS'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -1245,7 +1248,7 @@ function Get-ActivityRefusal($facts) {
         if ($power.AC -ne 1) { return $reason }
         if (!$batteries.Count) {
             $types = @(Get-CimInstance Win32_SystemEnclosure -OperationTimeoutSec 5 -ErrorAction Stop | ForEach-Object { $_.ChassisTypes })
-            if (!$types.Count -or ($types | Where-Object { $_ -in 0,1,2,8,9,10,14,30,31,32 }) -or $power.Flag -ne 128) { return $reason }
+            if (!$types.Count -or @($types | Where-Object { $_ -in 0,1,2,8,9,10,14,30,31,32 }).Count -or $power.Flag -ne 128) { return $reason }
         } else {
             if ($power.Flag -in 128,255 -or $power.Percent -lt 50 -or $power.Percent -gt 100) { return $reason }
             foreach ($battery in $batteries) {
@@ -3094,21 +3097,22 @@ PS,
                 'circuit_failure_limit' => 1, 'circuit_window_min' => 1440,
                 'tenant_hourly_cap' => 1, 'eligible_seen_within_min' => 5,
             ],
-            'body' => $compactDisk . "\n" . $compactTemp . "\n" . $compactAssessment . "\n" . $compactActivity . "\n" . <<<'PS'
+            'body' => $compactClock . "\n" . $compactDisk . "\n" . $compactTemp . "\n" . $compactAssessment . "\n" . $compactActivity . "\n" . <<<'PS'
 $prestate.reason = Get-CompactAssessment $prestate $true
+if ($prestate.reason -eq 'act' -and $launchClock.Elapsed.TotalSeconds -gt 120) { $prestate.reason = 'unknown_estimate' }
 if ($prestate.reason -eq 'act') { $prestate.decision = 'act' }
 'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
 if ($prestate.decision -ne 'act') {
     $sentences = @{
-        'not_os_ntfs'='The system drive must be a fixed NTFS C: drive.'
-        'unsupported'='This Windows configuration does not support CompactOS.'
+        'not_os_ntfs'='The system drive is not a fixed NTFS C: drive, or it could not be checked.'
+        'unsupported'='This Windows configuration does not support CompactOS, or it could not be checked.'
         'already_compact'='Windows is already compact.'
         'state_unknown'='Windows could not confirm a consistent compression state.'
         'not_low'='Temporary cleanup or the current free space makes CompactOS unnecessary.'
         'too_little_free'='Windows needs at least 1 GiB free to start CompactOS.'
         'unknown_estimate'='The space estimate could not be completed.'
         'gain_too_small'='The estimated space saving is too small.'
-        'cpu_too_weak'='The processor does not meet the CompactOS requirement.'
+        'cpu_too_weak'='The processor does not meet the CompactOS requirement, or it could not be checked.'
         'server'='CompactOS is unavailable on a server.'
         'sql_server'='SQL Server is installed or its installation status could not be checked.'
         'exchange'='Exchange is installed on this computer.'
@@ -3144,6 +3148,13 @@ try {
     if ($disk.FreeSpace -lt $estimate + 2GB) { throw 'Insufficient space.' }
 } catch {
     'Undo needs a measured estimate plus 2 GiB free on the Windows system drive.'
+    exit 1
+}
+try {
+    $busy = Get-CimInstance Win32_Process -Filter "Name='compact.exe' OR Name='TiWorker.exe' OR Name='dism.exe' OR Name='DismHost.exe'" -Property Name -OperationTimeoutSec 5 -ErrorAction Stop
+    if ($busy) { throw 'Busy.' }
+} catch {
+    'Undo cannot start while compression or Windows servicing is running or its status could not be checked.'
     exit 1
 }
 try {

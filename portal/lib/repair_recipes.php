@@ -710,16 +710,17 @@ function westy_repair_reclaimed_bytes(array $prestateValues, string $valueKind, 
 }
 
 const WESTY_COMPACT_UNDO_NOTE = 'Undo: run "compact.exe /CompactOS:never" from an administrator prompt on this computer. It needs the reclaimed space back.';
+const WESTY_COMPACT_NO_CHANGE = 'This run changed nothing.';
 const WESTY_COMPACT_REFUSALS = [
-    'not_os_ntfs'=>'The system drive must be a fixed NTFS C: drive.',
-    'unsupported'=>'This Windows configuration does not support CompactOS.',
+    'not_os_ntfs'=>'The system drive is not a fixed NTFS C: drive, or it could not be checked.',
+    'unsupported'=>'This Windows configuration does not support CompactOS, or it could not be checked.',
     'already_compact'=>'Windows is already compact.',
     'state_unknown'=>'Windows could not confirm a consistent compression state.',
     'not_low'=>'Temporary cleanup or the current free space makes CompactOS unnecessary.',
     'too_little_free'=>'Windows needs at least 1 GiB free to start CompactOS.',
     'unknown_estimate'=>'The space estimate could not be completed.',
     'gain_too_small'=>'The estimated space saving is too small.',
-    'cpu_too_weak'=>'The processor does not meet the CompactOS requirement.',
+    'cpu_too_weak'=>'The processor does not meet the CompactOS requirement, or it could not be checked.',
     'server'=>'CompactOS is unavailable on a server.',
     'sql_server'=>'SQL Server is installed or its installation status could not be checked.',
     'exchange'=>'Exchange is installed on this computer.',
@@ -745,9 +746,15 @@ function westy_repair_compact_values(array $attempt): ?array
 
 function westy_repair_compact_failure_note(string $rule, array $attempt, string $status, mixed $exitCode): string
 {
-    if ($rule !== 'custom_compact_os_due:C:' || !in_array($status, ['done','error'], true) || !in_array($exitCode, [1,'1'], true)) return '';
+    if ($rule !== 'custom_compact_os_due:C:' || !in_array($status, ['done','error','expired'], true)) return '';
+    // A captured refusal precedes any launch, even if the agent loses the final exit code.
     $values = westy_repair_compact_values($attempt);
-    return ($values['decision'] ?? null) === 'none' ? ' '.WESTY_COMPACT_REFUSALS[$values['reason']] : '';
+    return ($values['decision'] ?? null) === 'none' ? ' CompactOS refused to start. '.WESTY_COMPACT_NO_CHANGE.' '.WESTY_COMPACT_REFUSALS[$values['reason']] : '';
+}
+
+function westy_repair_compact_gain_note(?int $gain): string
+{
+    return $gain===null ? 'Free-space gain could not be measured.' : 'C: gained about '.number_format($gain/1073741824,1,'.','').' GB.';
 }
 
 function westy_repair_compact_gain(array $prestateValues, mixed $afterFreeValue, string $valueKind): array

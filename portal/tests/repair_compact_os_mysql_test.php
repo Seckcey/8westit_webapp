@@ -318,6 +318,30 @@ function compact_test_card(PDO $p,string $root,string $customer): void
     }
 
     $wire='MP-PRESTATE-V1 {"kind":"compact_os","free_bytes":2147483648,"size_bytes":107374182400,"state":"not_compact","estimate_bytes":2147483648,"cpu_class":"standard","workstation":true,"on_ac":true,"decision":"act","reason":"act"}';
+    foreach (['refused','acted','missing','invalid'] as $outcome) {
+        $trial(static function() use($p,$w,$job,$wire,$outcome):void {
+            $output=match ($outcome) {
+                'refused'=>str_replace('"decision":"act","reason":"act"','"decision":"none","reason":"outside_hours"',$wire),
+                'acted'=>$wire, 'missing'=>'', 'invalid'=>'MP-PRESTATE-V1 {broken',
+            };
+            $p->prepare("UPDATE jobs j JOIN agents ag ON ag.id=j.agent_id SET j.status='error',j.exit_code=1,j.output=?,j.finished_at=UTC_TIMESTAMP()
+                WHERE ag.tenant_id=? AND ag.id=? AND j.id=?")->execute([$output,1,1,$job]);
+            $next=westy_repair_reconcile($p,$w);
+            $event=json_decode(westy_workflow_for_session($p,1)['pending_payload'],true);
+            $q=$p->prepare('SELECT a.message FROM alerts a JOIN agents ag ON ag.id=a.agent_id WHERE ag.tenant_id=? AND ag.id=? AND a.id=?');
+            $q->execute([1,1,$w['alert_id']]);
+            $message=$q->fetchColumn();
+            check($next['state']==='failed' && $event['action']==='escalate',$outcome.' settles the delivered job');
+            if ($outcome==='refused') {
+                check(str_contains($event['summary'],WESTY_COMPACT_NO_CHANGE) && !str_contains($event['summary'],WESTY_COMPACT_UNDO_NOTE)
+                    && substr_count($event['summary'],WESTY_COMPACT_REFUSALS['outside_hours'])===1,'trusted refusal has one reason and no undo');
+                check(str_ends_with($message,'Job '.$job.' refused. '.WESTY_COMPACT_NO_CHANGE),'the originating alert identifies the refused job');
+            } else {
+                check(substr_count($event['summary'],WESTY_COMPACT_UNDO_NOTE)===1 && str_ends_with($message,WESTY_COMPACT_UNDO_NOTE),
+                    $outcome.' retains manual recovery on the ticket and alert');
+            }
+        });
+    }
     $at=static fn(int $ts):string=>gmdate('Y-m-d H:i:s',$ts);
     foreach (['verified','metric one','insufficient','no gain','unattributed','foreign schedule','foreign script','edited check'] as $scenario) {
         $trial(static function() use($p,$w,$diag,$job,$run,$wire,$metric,$rule,$at,$scenario):void {
@@ -360,7 +384,7 @@ function compact_test_card(PDO $p,string $root,string $customer): void
             $next=westy_repair_reconcile($p,$w);
             if ($scenario==='verified') {
                 $event=json_decode(westy_workflow_for_session($p,1)['pending_payload'],true);
-                check($next['state']==='verified' && $event['action']==='resolve' && str_contains($event['summary'],'2147483648 bytes')
+                check($next['state']==='verified' && $event['action']==='resolve' && str_contains($event['summary'],'C: gained about 2.0 GB.')
                     && substr_count($event['summary'],WESTY_COMPACT_UNDO_NOTE)===1,'full proof settles ticket with measured gain and undo sentence');
                 check(!westy_compact_in_flight($p,1),'verification ends the fence');
             } else {

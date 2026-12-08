@@ -17,7 +17,7 @@ function westy_eval_gold_vocabulary(): array
         'recipe'=>['none',...$recipes], 'recipe_enabled'=>['yes','no','n/a'], 'retry'=>$retry, 'route'=>$routes,
         'rollback'=>['n/a','pending:none','not_needed:sustained_monitoring','not_needed:fix_not_run','not_needed:service_running_after',
             'unavailable:lineage_changed','unavailable:prestate_not_recorded','not_applicable:startup_unchanged','not_applicable:service_not_running_before',
-            ...$prefix('none_declared:',['deleted_files_not_restorable','deleted_print_jobs_not_restorable','removed_components_not_restorable',
+            ...$prefix('none_declared:',['deleted_files_not_restorable','deleted_print_jobs_not_restorable','removed_components_not_restorable','compact_os_undo_manual',
                 'helper_restarts_itself','recycled_items_not_restorable','rollback_lowers_protection','restart_not_reversible'])],
         'settle'=>['n/a','settle:reboot_proven','settle:read_only_deadline','hold:proof_missing','hold:execution_changed'],
         'takeback'=>['stop:disabled','stop:ticket_touched','stop:binding_changed','wait:waiting','wait:pending','resend:pending','send_new:eligible',

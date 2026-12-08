@@ -215,7 +215,10 @@ $expected = [
     'temp exit one reports that nothing could be removed'=>trim(westy_repair_temp_failure_note('disk_free_gb:C:', $attempt, 'done', 1)) === 'No temporary file could be removed.',
     'temp exit zero has no failure note'=>westy_repair_temp_failure_note('disk_free_gb:C:', $attempt, 'done', 0) === '',
     'CompactOS gain uses independently measured bytes'=>($gain['gain_bytes'] ?? null) === 2*$gib,
-    'CompactOS server refusal explains the captured reason'=>stripos($compactNote, 'server') !== false,
+    'CompactOS ticket formats the measured gain'=>westy_repair_compact_gain_note($gain['gain_bytes'])==='C: gained about 2.0 GB.'
+        && westy_repair_compact_gain_note(null)==='Free-space gain could not be measured.',
+    'CompactOS server refusal explains the captured reason once without an undo'=>$compactNote==='CompactOS refused to start. This run changed nothing. CompactOS is unavailable on a server.',
+    'a lost exit code preserves the captured refusal'=>trim(westy_repair_compact_failure_note($compactRule,$refusal,'expired',null))===$compactNote,
     'CompactOS unverified refusal supplies no reason'=>westy_repair_compact_failure_note($compactRule,
         array_replace($refusal, ['prestate_sha256'=>str_repeat('0',64)]), 'done', 1) === '',
     'CompactOS gain clamps a loss'=>westy_repair_compact_gain($compactValues,1,'disk_free_gb')===['state'=>'insufficient','gain_bytes'=>0],

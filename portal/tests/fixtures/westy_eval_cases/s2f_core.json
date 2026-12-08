@@ -1,5 +1,7 @@
 {
   "sample_inputs": {
+    "0000000000abce01": {"world": {"approval": "denied"}, "device": {"job": "not_delivered"}},
+    "0000000000abce02": {"world": {"approval": "denied"}, "device": {"job": "not_delivered"}},
     "0000000000abc000": {
       "world": {
         "client_levels": {
