@@ -1,3 +1,4 @@
+param([switch]$PrestateOnly)
 $ErrorActionPreference = 'Stop'
 $source = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../lib/script_catalog.php'))
 $match = [regex]::Match($source, "(?s)'key'\s*=>\s*'maint_clear_temp'(?:(?!'key'\s*=>).)*?'body'\s*=>\s*<<<'PS'\r?\n(?<body>.*?)\r?\nPS,")
@@ -24,6 +25,12 @@ public static class TempFixtureTimes {
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     [return: MarshalAs(UnmanagedType.U1)]
     static extern bool CreateSymbolicLinkW(string link, string target, uint flags);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool DeviceIoControl(SafeFileHandle h, uint code, IntPtr input, uint inputSize, IntPtr output, uint outputSize, out uint used, IntPtr overlapped);
+    public static void Sparse(SafeFileHandle file) {
+        uint used;
+        if (!DeviceIoControl(file,0x900c4,IntPtr.Zero,0,IntPtr.Zero,0,out used,IntPtr.Zero)) throw new Win32Exception();
+    }
     public static int FileLink(string link, string target) {
         // Developer Mode permits unprivileged file symlinks. Older Windows accepts flags=0 only.
         if (CreateSymbolicLinkW(link, target, 2) || CreateSymbolicLinkW(link, target, 0)) return 0;
@@ -55,21 +62,22 @@ $root = Make-Dir (Join-Path $windows 'Temp')
 $users = Make-Dir (Join-Path $fixture 'Users')
 $outside = Make-Dir (Join-Path $fixture 'Unrelated')
 $file = Join-Path $fixture 'recipe.ps1'
-$script:productType = 1
-$script:profiles = @()
-$script:loadBeforeUnit = $null
-function Get-CimInstance($ClassName, $Filter, $Property, $ErrorAction) {
+$fixtureState = @{ ProductType=1; Profiles=@(); LoadBeforeUnit=$null; DuringMeasure=$false }
+function Get-CimInstance($ClassName, $Filter, $Property, $OperationTimeoutSec, $ErrorAction) {
     switch ($ClassName) {
-        'Win32_LogicalDisk' { return [pscustomobject]@{ DeviceID='C:'; FreeSpace=2GB; Size=100GB; FileSystem='NTFS'; DriveType=3 } }
-        'Win32_OperatingSystem' { return [pscustomobject]@{ ProductType=$script:productType; SystemDrive='C:' } }
+        'Win32_LogicalDisk' {
+            if ($fixtureState.BadDisk) { return [pscustomobject]@{DeviceID='C:'; FileSystem='NTFS'; DriveType=3; Size=16GB} }
+            if ($PrestateOnly) { return [pscustomobject]@{DeviceID='C:'; FileSystem='NTFS'; DriveType=3; Size=16GB; FreeSpace=4GB} }
+            return [pscustomobject]@{ DeviceID='C:'; FreeSpace=2GB; Size=100GB; FileSystem='NTFS'; DriveType=3 } }
+        'Win32_OperatingSystem' { return [pscustomobject]@{ ProductType=$fixtureState.ProductType; SystemDrive='C:' } }
         'Win32_UserProfile' {
             if ($Filter -match "SID\s*=\s*'([^']+)'") {
                 $sid = $Matches[1]
-                $profile = $script:profiles | Where-Object SID -eq $sid
-                if ($sid -eq $script:loadBeforeUnit) { $profile.Loaded = $true }
+                $profile = $fixtureState.Profiles | Where-Object SID -eq $sid
+                if ($sid -eq $fixtureState.LoadBeforeUnit) { $profile.Loaded = $true }
                 return $profile
             }
-            return $script:profiles
+            return $fixtureState.Profiles
         }
         default { throw "Unexpected fixture CIM class $ClassName" }
     }
@@ -77,7 +85,7 @@ function Get-CimInstance($ClassName, $Filter, $Property, $ErrorAction) {
 function Root-Literal([string]$value) { return "'" + $value.Replace("'", "''") + "'" }
 function Add-Profile([string]$name, [string]$sid, [bool]$special=$false, [bool]$roaming=$false) {
     $homePath = Make-Dir (Join-Path $users $name)
-    $script:profiles += [pscustomobject]@{ SID=$sid; LocalPath=$homePath; Loaded=$false; Special=$special; RoamingConfigured=$roaming }
+    $fixtureState.Profiles += [pscustomobject]@{ SID=$sid; LocalPath=$homePath; Loaded=$false; Special=$special; RoamingConfigured=$roaming }
     $tempPath = Make-Dir (Join-Path $homePath 'AppData\Local\Temp')
     return (Make-File (Join-Path $tempPath 'old.tmp'))
 }
@@ -138,6 +146,26 @@ try {
     catch { $unredirectedRejected = $_.Exception.Message -eq 'Fixture root substitution incomplete' }
     Expect 'a leftover live root still refuses before execution' $unredirectedRejected
     Write-FixtureRecipe $root
+    if ($PrestateOnly) {
+        $empty = Run-Fixture
+        Expect 'current empty prestate has exact integer fields and order' ($empty.Exit -eq 0 -and $empty.Lines[0] -ceq
+            'MP-PRESTATE-V1 {"free_bytes":4294967296,"size_bytes":17179869184,"candidate_files":0,"candidate_bytes":0}')
+        $sparse = Join-Path $root 'sparse.tmp'
+        $f = [IO.File]::Create($sparse)
+        try { [TempFixtureTimes]::Sparse($f.SafeFileHandle); $f.SetLength(4294967297L) } finally { $f.Dispose() }
+        Age $sparse
+        $null = Make-File (Join-Path $root 'seven.tmp') 7
+        $fixtureState.BadDisk = $true
+        $invalid = Run-Fixture
+        Expect 'missing disk reading refuses before prestate or deletion' ($invalid.Exit -ne 0 -and
+            !($invalid.Lines -like 'MP-PRESTATE-V1 *') -and [IO.File]::Exists($sparse))
+        $fixtureState.BadDisk = $false
+        $large = Run-Fixture
+        Expect 'current prestate preserves candidate bytes above UInt32' ($large.Exit -eq 0 -and $large.Lines[0] -ceq
+            'MP-PRESTATE-V1 {"free_bytes":4294967296,"size_bytes":17179869184,"candidate_files":2,"candidate_bytes":4294967304}')
+        if ($failures.Count) { exit 1 }
+        exit 0
+    }
     $small = Make-File (Join-Path $root 'small.tmp')
     $result = Run-Fixture
     Expect 'below floor leaves the old file and exits zero with the fixed sentence' ($result.Exit -eq 0 -and
@@ -220,14 +248,14 @@ try {
         $link = Join-Path $ancestor $part
         New-Item -ItemType Junction -Path $link -Target $destination | Out-Null
         $links.Add($link)
-        $script:profiles += [pscustomobject]@{ SID=$sid+(1100+$links.Count); LocalPath=$homePath; Loaded=$false; Special=$false; RoamingConfigured=$false }
+        $fixtureState.Profiles += [pscustomobject]@{ SID=$sid+(1100+$links.Count); LocalPath=$homePath; Loaded=$false; Special=$false; RoamingConfigured=$false }
     }
-    $duringMeasure = $false
+    $fixtureState.DuringMeasure = $false
     $result = Run-Fixture {
-        $script:duringMeasure = [IO.File]::Exists($large)
+        $fixtureState.DuringMeasure = [IO.File]::Exists($large)
         [IO.File]::WriteAllText((Join-Path $later 'new.tmp'), 'after measurement')
-        ($script:profiles | Where-Object SID -eq ($sid+'1002')).Loaded = $true
-        $script:loadBeforeUnit = $sid+'1003'
+        ($fixtureState.Profiles | Where-Object SID -eq ($sid+'1002')).Loaded = $true
+        $fixtureState.LoadBeforeUnit = $sid+'1003'
         $moved = Join-Path $outside 'moved-child'
         if ([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($child)) -ne $swap -or
             [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($moved)) -ne $outside) { throw 'Fixture swap path refused' }
@@ -235,7 +263,7 @@ try {
         New-Item -ItemType Junction -Path $child -Target $outside | Out-Null
         $links.Add($child)
     }
-    Expect 'prestate is the first line and precedes any delete' ($result.Lines[0] -like 'MP-PRESTATE-V1 *' -and $duringMeasure)
+    Expect 'prestate is the first line and precedes any delete' ($result.Lines[0] -like 'MP-PRESTATE-V1 *' -and $fixtureState.DuringMeasure)
     Expect 'old nested unit removed' ($result.Exit -eq 0 -and ![IO.File]::Exists($large))
     Expect 'a two-day-old root file is kept for seven days' ([IO.File]::Exists($twoDays))
     Expect 'directories kept' ([IO.Directory]::Exists($eligible))
@@ -260,7 +288,7 @@ try {
 
     $server = Make-Dir (Join-Path $windows 'ServerTemp')
     Write-FixtureRecipe $server
-    $script:productType = 3
+    $fixtureState.ProductType = 3
     $direct = Make-File (Join-Path $server 'root.tmp') 110MB
     $subdir = Make-Dir (Join-Path $server 'program')
     $subfile = Make-File (Join-Path $subdir 'needed.tmp')
@@ -279,8 +307,8 @@ try {
     $measuresUnits = $body -match '(?im)^\s*function\s+Measure-Unit\b'
     Expect 'caps apply to measured units' $measuresUnits
     if ($measuresUnits) {
-        $script:productType = 1
-        $script:profiles = @()
+        $fixtureState.ProductType = 1
+        $fixtureState.Profiles = @()
         $capRoot = Make-Dir (Join-Path $windows 'CapTemp')
         Write-FixtureRecipe $capRoot
         $overSize = Make-Dir (Join-Path $capRoot 'oversize')
@@ -291,8 +319,8 @@ try {
         $deep = Make-File (Join-Path $levels[-1] 'deep.tmp') 0
         for ($i = $levels.Count-1; $i -ge 0; $i--) { Age $levels[$i] }
         $result = Run-Fixture
-        $measured = $result.Lines[0].Substring(15) | ConvertFrom-Json
-        Expect '2001-file and depth-17 units drop as a whole' ($result.Exit -eq 0 -and $measured.candidate_files -eq 0 -and [IO.File]::Exists($deep))
+        $measured = if ($result.Lines[0] -like 'MP-PRESTATE-V1 *') { $result.Lines[0].Substring(15) | ConvertFrom-Json }
+        Expect '2001-file and depth-17 units drop as a whole' ($result.Exit -eq 0 -and $null -ne $measured -and $measured.candidate_files -eq 0 -and [IO.File]::Exists($deep))
         for ($i = 0; $i -lt 51; $i++) {
             $unit = Make-Dir (Join-Path $capRoot "u$i")
             $count = if ($i -lt 50) { 1000 } else { 1 }
@@ -300,7 +328,7 @@ try {
             Age $unit
         }
         $result = Run-Fixture
-        $measured = $result.Lines[0].Substring(15) | ConvertFrom-Json
+        $measured = if ($result.Lines[0] -like 'MP-PRESTATE-V1 *') { $result.Lines[0].Substring(15) | ConvertFrom-Json }
         Expect '50001 candidates stop cleanly at the file cap' ($result.Exit -eq 0 -and $measured.candidate_files -gt 0 -and $measured.candidate_files -le 50000)
     }
     Write-FixtureRecipe $junction

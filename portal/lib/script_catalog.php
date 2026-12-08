@@ -813,7 +813,7 @@ PS;
             'key' => 'maint_clear_temp', 'category' => 'maintenance',
             'name' => 'Maintenance — Clear temp files',
             'language' => 'powershell', 'risk_level' => 'medium',
-            'description' => 'Deletes only ordinary files older than 24 hours directly inside C:\Windows\Temp. Refuses linked folders, skips links and subfolders, and leaves user profiles untouched. Reports reclaimed space.',
+            'description' => 'Deletes files older than seven days from Windows Temp and signed-out workstation users\' Temp, keeping whole folders if anything inside is recent or in use.',
             'self_heal' => [
                 'triggers' => [
                     ['rule_key' => 'disk_pct:C:', 'metric_key' => 'disk_pct', 'instance' => 'C:'],
@@ -825,55 +825,376 @@ PS;
                 'tenant_hourly_cap' => 10, 'eligible_seen_within_min' => 5,
             ],
             'body' => <<<'PS'
+$SystemRoot = 'C:\Windows'
+$WindowsTemp = 'C:\Windows\Temp'
+$UsersRoot = 'C:\Users'
+$ProfileTempTail = 'AppData\Local\Temp'
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$cutoff = (Get-Date).AddHours(-24)
-$root = 'C:\Windows\Temp'
-foreach ($parent in @('C:\', 'C:\Windows', $root)) {
-  $item = Get-Item -LiteralPath $parent -Force
-  if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-    throw 'System temp location is not an ordinary directory.'
-  }
+$clock = [Diagnostics.Stopwatch]::StartNew()
+
+function Get-FileApi {
+    if ('MilepostTemp.Nt' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace MilepostTemp {
+    public sealed class Entry {
+        public string Name, Parent;
+        public long Id, Created, Written, Changed, Size;
+        public int Attributes;
+        public bool Directory { get { return (Attributes & 16) != 0; } }
+        public bool Skip { get { return (Attributes & (0x400 | 0x1000 | 0x40000 | 0x400000 | 0x40)) != 0; } }
+        public bool Same(Entry e) {
+            return e != null && Id == e.Id && Created == e.Created && Written == e.Written &&
+                Changed == e.Changed && Size == e.Size && Attributes == e.Attributes;
+        }
+    }
+    public sealed class Budget {
+        public readonly Stopwatch Clock;
+        public Budget(Stopwatch clock) { Clock=clock; }
+        public readonly long Cutoff = DateTime.UtcNow.AddDays(-7).ToFileTimeUtc();
+        public int Scanned;
+        public void Check() {
+            if (Clock.Elapsed.TotalSeconds >= 240 || Scanned >= 200000) throw new InvalidOperationException("Scan limit.");
+        }
+    }
+    // PowerShell 5.1 needs public cursor methods. Disposing early frees the active native listing buffer.
+    public sealed class Cursor : IDisposable {
+        readonly IEnumerator<Entry> entries;
+        public Cursor(SafeFileHandle directory, Budget limit) { entries=Nt.Children(directory,limit,null).GetEnumerator(); }
+        public Entry Current { get { return entries.Current; } }
+        public bool MoveNext() { return entries.MoveNext(); }
+        public void Dispose() { entries.Dispose(); }
+    }
+    public static class Nt {
+        [StructLayout(LayoutKind.Sequential)]
+        struct UnicodeName { public ushort Length, Maximum; public IntPtr Buffer; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct ObjectAttributes { public int Length; public IntPtr Root, Name; public uint Flags; public IntPtr Security, Quality; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct IoStatus { public IntPtr Status, Information; }
+        [DllImport("ntdll.dll")]
+        static extern int NtCreateFile(out SafeFileHandle handle, uint access, ref ObjectAttributes attr, out IoStatus io,
+            IntPtr allocation, uint fileAttributes, uint share, uint disposition, uint options, IntPtr ea, uint eaLength);
+        [DllImport("ntdll.dll")]
+        static extern int NtQueryDirectoryFile(SafeFileHandle handle, IntPtr ev, IntPtr apc, IntPtr context,
+            out IoStatus io, IntPtr data, int length, int kind, byte single, IntPtr name, byte restart);
+        [DllImport("ntdll.dll")]
+        static extern int NtQueryInformationFile(SafeFileHandle handle, out IoStatus io, [Out] byte[] data, int length, int kind);
+        [DllImport("ntdll.dll")]
+        static extern int NtSetInformationFile(SafeFileHandle handle, out IoStatus io, byte[] data, int length, int kind);
+
+        sealed class Name : IDisposable {
+            readonly IntPtr chars;
+            public readonly IntPtr Pointer;
+            public Name(string value) {
+                ushort length = checked((ushort)(value.Length * 2));
+                chars = Marshal.StringToHGlobalUni(value);
+                Pointer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(UnicodeName)));
+                Marshal.StructureToPtr(new UnicodeName { Length=length, Maximum=length, Buffer=chars }, Pointer, false);
+            }
+            public void Dispose() { Marshal.FreeHGlobal(Pointer); Marshal.FreeHGlobal(chars); }
+        }
+        static bool Missing(int status) { return status == unchecked((int)0xc0000034) || status == unchecked((int)0xc000000f); }
+        // Only the drive root is absolute. Every other open is a single case-exact entry on its parent handle.
+        public static SafeFileHandle Open(SafeFileHandle parent, string name, int access, int share, bool directory, bool missingOK) {
+            if (parent == null ? !System.Text.RegularExpressions.Regex.IsMatch(name, @"^\\\?\?\\[A-Za-z]:\\\z") :
+                String.IsNullOrEmpty(name) || name == "." || name == ".." || name.IndexOfAny(new char[]{'\\','/',':','\0'}) >= 0)
+                throw new ArgumentException("Invalid name.");
+            using (Name n = new Name(name)) {
+                var attr = new ObjectAttributes { Length=Marshal.SizeOf(typeof(ObjectAttributes)), Name=n.Pointer,
+                    Root=parent == null ? IntPtr.Zero : parent.DangerousGetHandle() };
+                IoStatus io; SafeFileHandle h;
+                // SYNCHRONIZE, READ_ATTRIBUTES; OPEN only; OPEN_REPARSE_POINT, SYNCHRONOUS_IO_NONALERT.
+                int status = NtCreateFile(out h, (uint)(0x100080 | access), ref attr, out io, IntPtr.Zero, 0, (uint)share,
+                    1, (uint)(0x200020 | (directory ? 1 : 0x40)), IntPtr.Zero, 0);
+                GC.KeepAlive(parent);
+                if (status == 0) return h;
+                if (h != null) h.Dispose();
+                if (missingOK && Missing(status)) return null;
+                throw new InvalidOperationException("Open refused.");
+            }
+        }
+        static byte[] Info(SafeFileHandle h, int kind, int length) {
+            IoStatus io; byte[] data = new byte[length];
+            if (NtQueryInformationFile(h, out io, data, length, kind) != 0) throw new InvalidOperationException("Metadata unavailable.");
+            return data;
+        }
+        public static Entry Stat(SafeFileHandle h) {
+            byte[] basic = Info(h, 4, 40), size = Info(h, 5, 24);
+            return new Entry { Id=BitConverter.ToInt64(Info(h, 6, 8),0), Created=BitConverter.ToInt64(basic,0),
+                Written=BitConverter.ToInt64(basic,16), Changed=BitConverter.ToInt64(basic,24),
+                Size=BitConverter.ToInt64(size,8), Attributes=BitConverter.ToInt32(basic,32) };
+        }
+        // FILE_ID_BOTH_DIR_INFORMATION contains all measurement data, including metadata for held files.
+        // A name filter is used only on a freshly opened directory handle.
+        public static IEnumerable<Entry> Children(SafeFileHandle dir, Budget limit, string only) {
+            const int length = 65536;
+            IntPtr buf = Marshal.AllocHGlobal(length);
+            using (Name filter = String.IsNullOrEmpty(only) ? null : new Name(only)) {
+                try {
+                    byte first = 1;
+                    while (true) {
+                        limit.Check(); IoStatus io;
+                        int status = NtQueryDirectoryFile(dir, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out io, buf, length,
+                            37, 0, filter == null ? IntPtr.Zero : filter.Pointer, first);
+                        if (status == unchecked((int)0x80000006) || (filter != null && Missing(status))) break;
+                        if (status != 0) throw new InvalidOperationException("Listing unavailable.");
+                        first = 0;
+                        int used = checked((int)io.Information.ToInt64());
+                        for (int offset=0; ;) {
+                            if (offset < 0 || offset+104 > used || used > length) throw new InvalidOperationException("Invalid listing.");
+                            IntPtr row = IntPtr.Add(buf,offset);
+                            int bytes = Marshal.ReadInt32(row,60), next = Marshal.ReadInt32(row);
+                            if (bytes <= 0 || (bytes & 1) != 0 || bytes > used-offset-104) throw new InvalidOperationException("Invalid name.");
+                            string name = Marshal.PtrToStringUni(IntPtr.Add(row,104),bytes/2);
+                            if (name != "." && name != "..") {
+                                limit.Check(); limit.Scanned++;
+                                if (filter == null || name == only) yield return new Entry { Name=name,
+                                    Id=Marshal.ReadInt64(row,96), Created=Marshal.ReadInt64(row,8), Written=Marshal.ReadInt64(row,24),
+                                    Changed=Marshal.ReadInt64(row,32), Size=Marshal.ReadInt64(row,40), Attributes=Marshal.ReadInt32(row,56) };
+                            }
+                            if (next == 0) break;
+                            if (next < 104+bytes || next > used-offset) throw new InvalidOperationException("Invalid offset.");
+                            offset += next;
+                        }
+                    }
+                } finally { Marshal.FreeHGlobal(buf); }
+            }
+        }
+        public static void Disposition(SafeFileHandle h, bool remove) {
+            IoStatus io;
+            if (NtSetInformationFile(h,out io,new byte[]{(byte)(remove ? 1 : 0)},1,13) != 0)
+                throw new InvalidOperationException("Disposition refused.");
+        }
+    }
+
+    public sealed class Unit : IDisposable {
+        public readonly Dictionary<string,Entry> Entries = new Dictionary<string,Entry>(StringComparer.Ordinal);
+        public readonly Dictionary<string,SafeFileHandle> Folders = new Dictionary<string,SafeFileHandle>(StringComparer.Ordinal);
+        public int Files;
+        public long Bytes;
+        public void Visit(SafeFileHandle parent, string prefix, Entry e, int depth, Budget limit, bool keepFolders) {
+            limit.Check();
+            if (depth > 16 || e.Skip || e.Written <= 0 || e.Written >= limit.Cutoff)
+                throw new InvalidOperationException("Ineligible unit.");
+            string path = prefix.Length == 0 ? e.Name : prefix + "\\" + e.Name;
+            e.Parent=prefix; Entries.Add(path,e);
+            if (!e.Directory) {
+                if (e.Created <= 0 || e.Changed <= 0 || e.Created >= limit.Cutoff || e.Changed >= limit.Cutoff ||
+                    e.Size < 0 || ++Files > 2000 || e.Size > 21474836480L-Bytes) throw new InvalidOperationException("Ineligible file.");
+                Bytes += e.Size;
+                return;
+            }
+            SafeFileHandle dir=Nt.Open(parent,e.Name,1,keepFolders ? 1 : 7,true,false);
+            try {
+                if (!e.Same(Nt.Stat(dir))) throw new InvalidOperationException("Folder changed.");
+                if (keepFolders) Folders.Add(path,dir);
+                foreach (Entry child in Nt.Children(dir,limit,null)) Visit(dir,path,child,depth+1,limit,keepFolders);
+            } finally { if (!keepFolders || !Folders.ContainsKey(path)) dir.Dispose(); }
+        }
+        public bool Same(Unit other) {
+            if (Entries.Count != other.Entries.Count) return false;
+            foreach (var pair in Entries) {
+                Entry found;
+                if (!other.Entries.TryGetValue(pair.Key,out found) || !pair.Value.Same(found)) return false;
+            }
+            return true;
+        }
+        public void Dispose() { foreach (var d in Folders.Values) d.Dispose(); Folders.Clear(); }
+    }
 }
-$disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'" -ErrorAction Stop
-if ($null -eq $disk.FreeSpace -or $null -eq $disk.Size -or $disk.FreeSpace -lt 0 -or $disk.FreeSpace -gt $disk.Size -or $disk.Size -gt 9007199254740992L) {
-  throw 'System drive space is unavailable.'
+'@
 }
-[int64]$candidateFiles = 0
-[int64]$candidateBytes = 0
-Get-ChildItem -LiteralPath $root -Force -File | Where-Object {
-  $_.LastWriteTime -lt $cutoff -and -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
-} | ForEach-Object {
-  if ($null -eq $_.Length -or $_.Length -lt 0) { throw 'System temp file length is unavailable.' }
-  $candidateFiles += 1
-  $candidateBytes += [int64]$_.Length
+
+function Open-Entry($parent,[string]$name,[int]$access,[int]$share) {
+    [MilepostTemp.Nt]::Open($parent,$name,$access,$share,($access -eq 1),$false)
 }
-if ($candidateBytes -gt 9007199254740992L -or $candidateFiles -gt 9007199254740992L) { throw 'System temp totals exceed the supported range.' }
-$prestate = [ordered]@{
-  free_bytes = [int64]$disk.FreeSpace
-  size_bytes = [int64]$disk.Size
-  candidate_files = $candidateFiles
-  candidate_bytes = $candidateBytes
+function Read-Children($dirHandle) {
+    # Let the caller stop at a budget boundary without materialising a whole root.
+    [MilepostTemp.Cursor]::new($dirHandle,$budget)
 }
-'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
-$freed = 0L; $failed = 0
-# No recursion: nested folders and user-controlled directory links are never traversed.
-foreach ($file in Get-ChildItem -LiteralPath $root -Force -File) {
-  if ($file.LastWriteTime -ge $cutoff -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
-  try {
-    $current = Get-Item -LiteralPath $file.FullName -Force
-    if ($current.PSIsContainer -or ($current.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $current.LastWriteTime -ge $cutoff) { continue }
-    if (-not [String]::Equals($current.DirectoryName, $root, [StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected temp file location.' }
-    $len = $current.Length
-    Remove-Item -LiteralPath $current.FullName -Force -ErrorAction Stop
-    $freed += $len
-  } catch {
-    $failed++
-  }
+function Test-Skip($entry) { $entry.Skip }
+
+function Read-Disk {
+    $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'" -OperationTimeoutSec 8 -ErrorAction Stop
+    if ($disk.DeviceID -ne 'C:' -or $disk.FileSystem -ne 'NTFS' -or $disk.DriveType -ne 3 -or
+        $null -eq $disk.FreeSpace -or $disk.Size -le 0 -or $disk.FreeSpace -lt 0 -or
+        $disk.FreeSpace -gt $disk.Size -or $disk.Size -gt 9007199254740992L) { throw 'Invalid disk reading.' }
+    $disk
 }
-"System temp cleanup complete. Subfolders and user profiles were not changed."
-"Space reclaimed : {0:N1} MB" -f ($freed / 1MB)
-"Files skipped (in use/locked): $failed"
+function Test-Profile($p) {
+    $p.Special -eq $false -and $p.Loaded -eq $false -and $p.RoamingConfigured -eq $false -and
+        $p.SID -cmatch '\AS-1-(?:5-21|12-1)(?:-[0-9]{1,10}){4}\z' -and
+        $p.LocalPath -imatch ('\A' + [regex]::Escape($UsersRoot) + '\\[^\\/:]+\z') -and
+        [IO.Path]::GetFullPath($p.LocalPath) -ceq $p.LocalPath
+}
+function Get-Roots {
+    if ([IO.Path]::GetDirectoryName($WindowsTemp) -cne $SystemRoot) { throw 'Invalid Windows Temp root.' }
+    [pscustomobject]@{Path=$WindowsTemp; Profile=$null; Ids=@(); Halted=$false}
+    if ($os.ProductType -ne 1) { return }
+    try { $profiles = @(Get-CimInstance Win32_UserProfile -OperationTimeoutSec 8 -ErrorAction Stop) } catch { return }
+    foreach ($p in $profiles) {
+        if (Test-Profile $p) {
+            [pscustomobject]@{Path=[IO.Path]::Combine($p.LocalPath,$ProfileTempTail); Profile=$p; Ids=@(); Halted=$false}
+        }
+    }
+}
+function Confirm-SignedOut($root) {
+    if ($null -eq $root.Profile) { return }
+    $sid = $root.Profile.SID
+    try {
+        $current = @(Get-CimInstance Win32_UserProfile -Filter "SID='$sid'" -OperationTimeoutSec 8 -ErrorAction Stop)
+        if ($current.Count -ne 1 -or !(Test-Profile $current[0]) -or $current[0].SID -cne $sid -or
+            $current[0].LocalPath -cne $root.Profile.LocalPath) { throw 'Profile no longer eligible.' }
+    } catch { $root.Halted = $true; throw }
+}
+# Walk from the volume handle, including every ancestor of the profile Temp. Pin the chain during delete.
+function Open-Root($root,[bool]$deleting,$chain) {
+    $volume = [IO.Path]::GetPathRoot($root.Path)
+    $names = @('\??\' + $volume) + @($root.Path.Substring($volume.Length).Split('\'))
+    $ids = @()
+    $parent = $null
+    foreach ($name in $names) {
+        $share = if ($deleting) { 3 } else { 7 }
+        $handle = Open-Entry $parent $name 1 $share
+        $chain.Add($handle)
+        $info = [MilepostTemp.Nt]::Stat($handle)
+        if (!$info.Directory -or (Test-Skip $info) -or ($deleting -and $info.Id -ne $root.Ids[$ids.Count])) { throw 'Root changed.' }
+        $ids += $info.Id
+        $parent = $handle
+    }
+    if (!$deleting) { $root.Ids = $ids }
+    $parent
+}
+function Measure-Unit($rootHandle,$child,[bool]$keepFolders=$false) {
+    $unit = New-Object MilepostTemp.Unit
+    try { $unit.Visit($rootHandle,'',$child,1,$budget,$keepFolders); $unit }
+    catch { $unit.Dispose(); throw }
+}
+
+function Remove-Unit($root,$candidate) {
+    $chain = [Collections.Generic.List[IDisposable]]::new()
+    $handles = [Collections.Generic.List[object]]::new()
+    $opened = $null
+    $again = $null
+    $marked = 0
+    try {
+        Confirm-SignedOut $root
+        $parent = Open-Root $root $true $chain
+        $child = @([MilepostTemp.Nt]::Children($parent,$budget,$candidate.Name))
+        if ($child.Count -ne 1) { return }
+        $opened = Measure-Unit $parent $child[0] $true
+        if (!$candidate.Unit.Same($opened)) { return }
+        foreach ($entry in $opened.Entries.Values) {
+            if ($entry.Directory) { continue }
+            $budget.Check()
+            $dir = if ($entry.Parent) { $opened.Folders[$entry.Parent] } else { $parent }
+            $h = Open-Entry $dir $entry.Name 0x10000 0
+            $handles.Add([pscustomobject]@{Handle=$h; Parent=$dir; Entry=$entry})
+        }
+        # Repeat the complete listing with all files held. Ignore last access time only.
+        $second = Open-Root $root $true $chain
+        $child = @([MilepostTemp.Nt]::Children($second,$budget,$candidate.Name))
+        if ($child.Count -ne 1) { return }
+        $again = Measure-Unit $second $child[0]
+        if (!$opened.Same($again)) { return }
+        foreach ($file in $handles) {
+            $budget.Check()
+            if (!$file.Entry.Same([MilepostTemp.Nt]::Stat($file.Handle))) { return }
+        }
+        Confirm-SignedOut $root
+        foreach ($file in $handles) {
+            $budget.Check()
+            if ($marked -gt 0 -and $marked % 500 -eq 0) { Confirm-SignedOut $root }
+            # Standard disposition stays reversible until close. If any mark fails, clear them all.
+            [MilepostTemp.Nt]::Disposition($file.Handle,$true)
+            $marked++
+        }
+        $budget.Check()
+        $marked = 0
+        foreach ($file in $handles) {
+            $file.Handle.Dispose()
+            if ($budget.Clock.Elapsed.TotalSeconds -ge 240) { continue }
+            try {
+                $check = [MilepostTemp.Nt]::Open($file.Parent,$file.Entry.Name,0,7,$false,$true)
+                if ($null -eq $check) { $counts.Removed++ } else { $check.Dispose() }
+            } catch { }
+        }
+    } finally {
+        try {
+            for ($i=0; $i -lt $marked; $i++) { [MilepostTemp.Nt]::Disposition($handles[$i].Handle,$false) }
+        } finally {
+            foreach ($file in $handles) { $file.Handle.Dispose() }
+            if ($null -ne $again) { $again.Dispose() }
+            if ($null -ne $opened) { $opened.Dispose() }
+            foreach ($handle in $chain) { $handle.Dispose() }
+        }
+    }
+}
+
+try {
+    $os = Get-CimInstance Win32_OperatingSystem -Property ProductType,SystemDrive -OperationTimeoutSec 8 -ErrorAction Stop
+    if ($os.SystemDrive -ine 'C:' -or $os.ProductType -notin 1,2,3) { throw 'Unsupported system.' }
+    $disk = Read-Disk
+    Get-FileApi
+    $budget = [MilepostTemp.Budget]::new($clock)
+    $units = [Collections.Generic.List[object]]::new()
+    $bytes = 0L
+    $files = 0
+    :roots foreach ($root in (Get-Roots)) {
+        $chain = [Collections.Generic.List[IDisposable]]::new()
+        $cursor = $null
+        try {
+            $dir = Open-Root $root $false $chain
+            $cursor = Read-Children $dir
+            while ($budget.Clock.Elapsed.TotalSeconds -lt 210 -and $budget.Scanned -lt 200000 -and $cursor.MoveNext()) {
+                $entry = $cursor.Current
+                if ((Test-Skip $entry) -or ($os.ProductType -ne 1 -and $entry.Directory)) { continue }
+                try { $unit = Measure-Unit $dir $entry } catch { continue }
+                if (!$unit.Files) { continue }
+                if ($unit.Files -gt 50000-$files -or $unit.Bytes -gt 20GB-$bytes) { break roots }
+                $units.Add([pscustomobject]@{Root=$root; Name=$entry.Name; Unit=$unit})
+                $files += $unit.Files
+                $bytes += $unit.Bytes
+            }
+        } catch {
+            if ($budget.Clock.Elapsed.TotalSeconds -lt 210 -and $budget.Scanned -lt 200000 -and $null -eq $root.Profile) { throw }
+        } finally {
+            if ($null -ne $cursor) { $cursor.Dispose() }
+            foreach ($handle in $chain) { $handle.Dispose() }
+        }
+        if ($budget.Clock.Elapsed.TotalSeconds -ge 210 -or $budget.Scanned -ge 200000) { break }
+    }
+} catch {
+    'The system temporary folders could not be measured. Nothing was changed.'
+    exit 1
+}
+$prestate = [ordered]@{free_bytes=[long]$disk.FreeSpace; size_bytes=[long]$disk.Size; candidate_files=$files; candidate_bytes=$bytes}
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress)
+if ($bytes -lt 100MB) {
+    'Temporary files older than 7 days total less than 100 MB. Nothing was changed.'
+    exit 0
+}
+$counts = @{Removed=0}
+foreach ($candidate in $units) {
+    if ($budget.Clock.Elapsed.TotalSeconds -ge 210 -or $budget.Scanned -ge 200000) { break }
+    if ($candidate.Root.Halted) { continue }
+    try {
+        Remove-Unit $candidate.Root $candidate
+    } catch { continue }
+}
+if (!$counts.Removed) { 'No temporary file could be removed.'; exit 1 }
+'Temporary files removed: {0}.' -f $counts.Removed
+try {
+    $gain = [Math]::Max(0L,([long](Read-Disk).FreeSpace - [long]$disk.FreeSpace))
+    'Space reclaimed: {0} bytes.' -f $gain
+} catch { 'Space reclaimed could not be measured.' }
 exit 0
 PS,
         ],

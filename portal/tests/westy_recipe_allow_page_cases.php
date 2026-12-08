@@ -50,8 +50,15 @@ $expect(str_contains($page(71,['action'=>'recipe_allow']+$post),'Only a current 
 $expect(str_contains($page(1),'value="recipe_allow"'),'administrator has the allow control');
 $page(1,['action'=>'recipe_allow']+$post);
 $expect(westy_recipe_allowed($p,1,$key) && str_contains($page(71),'Allowed by Test &lt;Signer&gt; on '),'admin POST shows the escaped decision signer and date');
-$page(71,['action'=>'recipe_stop']+$post);
+$page(71,['action'=>'recipe_stop','reason'=>'']+$post);
+$expect(westy_client_policy_row($p,1)['row']['reason']==='Stopped by signed-in staff','empty Stop reason records the staff decision');
 $expect(!westy_recipe_allowed($p,1,$key) && str_contains($page(71),'Not allowed'),'technician Stop POST works with a stale revision');
 $p->prepare("INSERT INTO audit_log(tenant_id,user_id,actor_type,action,detail) VALUES(1,1,'user','client_recipe_allow',?)")
     ->execute([westy_recipe_allow_detail(1,$key,str_repeat('0',64),'allowed')]);
 $expect(str_contains($page(71),'Needs a new decision: this fix changed'),'a superseded pin asks for a new decision');
+$p->exec('RENAME TABLE client_autonomy_policies TO fixture_uninstalled_policies');
+try {
+    $html=$page(1);
+    $expect(str_contains($html,'Autonomy settings are not installed yet') && !str_contains($html,'Fixes that may run by themselves'),
+        'uninstalled settings show the installation notice without an empty recipe section');
+} finally { $p->exec('RENAME TABLE fixture_uninstalled_policies TO client_autonomy_policies'); }

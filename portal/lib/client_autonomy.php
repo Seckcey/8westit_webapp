@@ -345,7 +345,7 @@ function client_autonomy_recipe_stop(PDO $pdo, int $client, int $revision, strin
 {
     if (!in_array($catalogKey, WESTY_ALLOW_RECIPES, true) || !isset(MP_SCRIPT_CATALOG_PINS[$catalogKey])) throw new DomainException('Unknown fix.');
     client_autonomy_write($pdo, $client, false, static function (array $actor, array $old) use ($pdo, $client, $catalogKey, $reason): void {
-        client_autonomy_store($pdo, $old, $old, $actor, $reason);
+        client_autonomy_store($pdo, $old, $old, $actor, trim($reason) === '' ? 'Stopped by signed-in staff' : $reason);
         mp_audit_write($pdo, tenant_require(), (int)$actor['id'], null, 'client_recipe_allow',
             westy_recipe_allow_detail($client, $catalogKey, MP_SCRIPT_CATALOG_PINS[$catalogKey], 'stopped'), '', true);
         require_once __DIR__.'/repair_execution.php';

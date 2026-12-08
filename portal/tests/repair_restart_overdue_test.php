@@ -18,6 +18,7 @@ require $root.'/repair_recipes.php';
 require $root.'/self_healing.php';
 require $root.'/westy_queue_policy.php';
 require $root.'/westy_repair.php';
+require_once $root.'/automation_approval.php';
 
 function tenant_require():int { return 1; }
 function tenant_query(PDO $pdo,string $sql,array $args):PDOStatement { $q=$pdo->prepare($sql); $q->execute($args); return $q; }
@@ -46,7 +47,6 @@ function maintenance_active_for_agent(int $agent,int $now,int $through,string $f
 }
 function westy_queue_item_for_session(PDO $pdo,int $sid):array { return ['id'=>1]; }
 function westy_queue_policy_hash(PDO $pdo,array $item,string $fingerprint):string { return hash('sha256','fixture queue'); }
-function mp_locked_fingerprint(string $kind,array $a,array $s):string { return hash('sha256',$kind.$a['id'].$s['body']); }
 function rr_assert(bool $ok,string $label):void { if (!$ok) throw new RuntimeException($label); }
 
 $p=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
@@ -73,6 +73,8 @@ foreach (['cap'=>false,'staff'=>false,'columns'=>false,'patch'=>false,'stopped'=
     $inputs=$good; rr_assert($authorize(),'same automatic decision after restoring '.$gate);
 }
 $inputs=array_replace($good,['level'=>'propose','window'=>false]);
+rr_assert(preg_match('/^[0-9a-f]{64}$/D',mp_locked_fingerprint('automation',$automation,$script))===1,
+    'the staged approval library fingerprints the actual restart contract');
 $p->prepare("INSERT INTO westy_queue_approvals VALUES(1,1,1,'recipe',3,7,'approved',?,?,?,?,?,NULL)")
     ->execute([$script['body'],hash('sha256',$script['body']),mp_locked_fingerprint('automation',$automation,$script),
         westy_queue_policy_hash($p,[],'fixture'),gmdate('Y-m-d H:i:s',time()+600)]);

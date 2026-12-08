@@ -144,14 +144,18 @@ $pdo->prepare("INSERT INTO audit_log(tenant_id,user_id,actor_type,action,detail)
     ->execute([westy_recipe_allow_detail(1,'maint_clear_temp',MP_SCRIPT_CATALOG_PINS['maint_clear_temp'],'allowed')]);
 $pdo->prepare('INSERT INTO clients VALUES (12,1,?)')->execute([$customer]);
 $pdo->exec('UPDATE agents SET client_id=12 WHERE tenant_id=1 AND id=7');
-$dispatch('recipe_not_allowed=1');
-$check($jobsFor($mixed) === [] && $progress($mixed) === $due,
-    'A single unallowed client leaves the entire multi-client schedule due without partial dispatch');
-$pdo->exec('UPDATE agents SET client_id=1 WHERE tenant_id=1 AND id=7');
-$dispatch('fired=1');
 $job = static fn(int $id, string $language, string $body): array => [
     'agent_id' => $id, 'job_type' => $language, 'payload' => $body, 'status' => 'queued', 'created_by' => null,
 ];
+$dispatch('fired=1');
+$check($jobsFor($mixed) === [$job(1, 'powershell', $cleanup)] && $progress($mixed)['last_run_at'] !== null
+    && $progress($mixed)['run_count'] === 1, 'Mixed client permissions claim the schedule and mint only for the allowed device');
+$partial = $state($mixed);
+$dispatch('nothing due');
+$check($state($mixed) === $partial, 'Mixed client schedule is claimed only once');
+$pdo->exec('UPDATE agents SET client_id=1 WHERE tenant_id=1 AND id=7');
+$mixed = $schedule('powershell', null, $cleanup);
+$dispatch('fired=1');
 $check($jobsFor($mixed) === [$job(1, 'powershell', $cleanup), $job(7, 'powershell', $cleanup)],
     'Global dispatch queues the exact approved script only for current eligible tenant devices');
 $check($progress($mixed)['last_run_at'] >= gmdate('Y-m-d 00:00:00') && $progress($mixed)['run_count'] === 2,

@@ -624,17 +624,70 @@ function westy_repair_original_threshold_clear(array $recipe, mixed $value, mixe
     };
 }
 
+const WESTY_TEMP_CLEANUP_FLOOR_BYTES = 104857600;
+
+/** Use only the canonical four-field measurement saved on this attempt. */
+function westy_repair_temp_values(string $rule, array $attempt): ?array
+{
+    $json = $attempt['prestate_json'] ?? null;
+    $digest = $attempt['prestate_sha256'] ?? null;
+    if (!in_array($rule, ['disk_pct:C:', 'disk_free_gb:C:'], true) || ($attempt['prestate_state'] ?? null) !== 'captured'
+        || !is_string($json) || !is_string($digest)) return null;
+    $parsed = westy_repair_prestate_parse(westy_repair_recipe($rule), $rule, 'MP-PRESTATE-V1 '.$json);
+    return $parsed['state'] === 'captured' && $parsed['json'] === $json && hash_equals($parsed['sha256'], $digest)
+        ? $parsed['values'] : null;
+}
+
 function westy_temp_cleanup_tried(PDO $pdo, int $agentId, int $sinceTs): bool
 {
+    require_once __DIR__.'/automation_approval.php';
+    require_once __DIR__.'/script_catalog_pins.php';
+    $rows = tenant_query($pdo, "SELECT r.prestate_state,r.prestate_json,r.prestate_sha256,r.script_sha256,j.payload,a.rule_key
+        FROM westy_repair_attempts r JOIN westy_alert_workflows w ON w.id=r.workflow_id AND w.tenant_id=r.tenant_id
+        JOIN agents ag ON ag.id=w.agent_id AND ag.tenant_id=w.tenant_id AND ag.is_archived=0
+        JOIN clients c ON c.id=ag.client_id AND c.tenant_id=ag.tenant_id
+        JOIN automation_runs ar ON ar.id=r.automation_run_id AND ar.agent_id=ag.id AND ar.alert_id=w.alert_id
+        JOIN alerts a ON a.id=ar.alert_id AND a.agent_id=ag.id
+        JOIN jobs j ON j.id=ar.job_id AND j.agent_id=ag.id
+        JOIN repair_executions ex ON ex.job_id=j.id AND ex.agent_id=ag.id AND ex.tenant_id=r.tenant_id
+            AND ex.client_id=c.id AND ex.session_id=w.session_id AND ex.owner_kind='automation'
+            AND ex.script_sha256=r.script_sha256 AND ex.refused_at IS NULL
+        WHERE r.tenant_id=? AND ag.id=? AND a.rule_key IN ('disk_pct:C:','disk_free_gb:C:') AND r.prestate_state='captured'
+            AND j.job_type='powershell' AND j.status='done' AND j.exit_code IN (0,1)
+            AND ex.delivered_at>=? AND j.finished_at>=ex.delivered_at AND j.finished_at<=?",
+        [tenant_require(), $agentId, gmdate('Y-m-d H:i:s',$sinceTs), gmdate('Y-m-d H:i:s')]);
+    while ($row = $rows->fetch(PDO::FETCH_ASSOC)) {
+        if (is_string($row['payload']) && hash_equals(hash('sha256',$row['payload']), (string)$row['script_sha256'])
+            && hash_equals(MP_SCRIPT_CATALOG_PINS['maint_clear_temp'], mp_approval_body_hash($row['payload']))
+            && westy_repair_temp_values($row['rule_key'],$row) !== null) return true;
+    }
     return false;
 }
 
 function westy_repair_temp_failure_note(string $rule, array $attempt, string $status, mixed $exitCode): string
 {
-    return '';
+    if (!in_array($status, ['done','error'], true) || !in_array($exitCode, [1,'1'], true)) return '';
+    $values = westy_repair_temp_values($rule, $attempt);
+    return $values !== null && $values['candidate_bytes'] >= WESTY_TEMP_CLEANUP_FLOOR_BYTES
+        ? ' No temporary file could be removed.' : '';
 }
 
 function westy_repair_reclaimed_bytes(array $prestateValues, string $valueKind, mixed $afterValue): ?int
 {
-    return null;
+    $free = $prestateValues['free_bytes'] ?? null;
+    $size = $prestateValues['size_bytes'] ?? null;
+    if (!is_int($free) || !is_int($size) || $size <= 0 || $free < 0 || $free > $size
+        || !is_numeric($afterValue) || !is_finite((float)$afterValue) || $afterValue < 0) return null;
+    $gib = 1073741824;
+    if ($valueKind === 'disk_pct' && $afterValue <= 100) {
+        $after = $size * (100 - (float)$afterValue) / 100;
+        $resolution = $size / 100;
+    } elseif ($valueKind === 'disk_free_gb') {
+        $after = (float)$afterValue * $gib;
+        $resolution = $gib / 10;
+    } else return null;
+    if ($after > $size) return null;
+    $gain = $after - $free;
+    if ($gain <= 0) return 0;
+    return $gain < $resolution ? null : (int)round($gain);
 }

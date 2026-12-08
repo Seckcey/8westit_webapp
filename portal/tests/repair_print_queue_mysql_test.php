@@ -125,6 +125,12 @@ if (!$automatic) {
     check(count($pending)===1 && $pending[0]['status']==='pending' && $pending[0]['job_id']===null && $jobs()===1,
         'default C2 proposes one card and reserves no clear job');
     $card=$pending[0];
+    $material=mp_lock_row($p,'automations',2);
+    $script=mp_lock_row($p,'scripts',2);
+    check(empty($card['decided_by']) && strtotime($card['expires_at'].' UTC')>time()
+        && $card['approval_fingerprint']===mp_locked_fingerprint('automation',$material,$script)
+        && !westy_repair_exact_approval($p,1,$material,$script), 'matching pending print card is not a human approval');
+    check(empty(automation_dispatch_candidate(2,$alert,1)['ok']) && $jobs()===1,'Ask first refuses dispatch on the pending print card');
     check(str_contains($card['impact'],'every') && str_contains(strtolower($card['impact']),'cannot be undone')
         && str_contains(strtolower($card['impact']),'print again'),'the exact card explains permanent loss and reprinting');
     westy_queue_decide($p,$queue,1,'admin',(int)$card['id'],$card['script_sha256'],true);

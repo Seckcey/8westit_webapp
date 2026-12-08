@@ -23,6 +23,23 @@ $expect = static function (bool $ok, string $label) use (&$failures): void {
     echo ($ok ? 'PASS ' : 'FAIL ').$label."\n";
     if (!$ok) $failures++;
 };
+/** Observe the competing connection waiting on a row held by the real Stop transaction. */
+function recipe_waits_on(PDO $observer,int $waiter,int $owner,string $schema,string $table): bool
+{
+    $q=$observer->prepare('SELECT 1 FROM performance_schema.data_lock_waits w
+        JOIN performance_schema.threads waiter ON waiter.THREAD_ID=w.REQUESTING_THREAD_ID
+        JOIN performance_schema.threads owner ON owner.THREAD_ID=w.BLOCKING_THREAD_ID
+        JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID AND l.ENGINE=w.ENGINE
+        WHERE waiter.PROCESSLIST_ID=? AND owner.PROCESSLIST_ID=? AND l.OBJECT_SCHEMA=? AND l.OBJECT_NAME=?');
+    $until=microtime(true)+5;
+    do {
+        $q->execute([$waiter,$owner,$schema,$table]);
+        if ($q->fetchColumn()) return true;
+        usleep(20000);
+    } while (microtime(true)<$until);
+    return false;
+}
+
 $modes = ['sessionless','mixed','lone','copies','session','card','probes','legacy-probes','manual','operator','page'];
 if (!in_array($argv[1] ?? '', ['page','session','card'], true)) {
     mp_test_execute_sql_file($p,mp_test_migration('2026-10-02_westy_alert_queue.sql'));
@@ -197,18 +214,7 @@ PHP);
         $stopConnection=(int)$stopDb->query('SELECT CONNECTION_ID()')->fetchColumn();
         $stopDb->afterTenantLock=static function() use($p,$pipes,$connection,$stopConnection,$schema,$expect): void {
             fwrite($pipes[0],"mint\n"); fflush($pipes[0]);
-            $wait=$p->prepare('SELECT 1 FROM performance_schema.data_lock_waits w
-                JOIN performance_schema.threads waiter ON waiter.THREAD_ID=w.REQUESTING_THREAD_ID
-                JOIN performance_schema.threads owner ON owner.THREAD_ID=w.BLOCKING_THREAD_ID
-                JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID=w.REQUESTING_ENGINE_LOCK_ID AND l.ENGINE=w.ENGINE
-                WHERE waiter.PROCESSLIST_ID=? AND owner.PROCESSLIST_ID=? AND l.OBJECT_SCHEMA=? AND l.OBJECT_NAME=?');
-            $until=microtime(true)+5;
-            do {
-                $wait->execute([$connection,$stopConnection,$schema,'tenants']);
-                if ($wait->fetchColumn()) { $expect(true,'mint actually waits on the tenant row held by Stop'); return; }
-                usleep(20000);
-            } while (microtime(true)<$until);
-            $expect(false,'mint actually waits on the tenant row held by Stop');
+            $expect(recipe_waits_on($p,$connection,$stopConnection,$schema,'tenants'),'mint actually waits on the tenant row held by Stop');
         };
         client_autonomy_recipe_stop($stopDb,1,0,$key,'Stop during a concurrent mint');
     } finally { fclose($pipes[0]); }

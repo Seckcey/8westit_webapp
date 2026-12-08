@@ -159,6 +159,7 @@ layout_header('Autonomy',$user);
 <button class="btn-primary" type="submit">Save levels</button>
 <?php endif; ?>
 </form>
+<?php if ($recipeRows): ?>
 <section class="card"><h2>Fixes that may run by themselves</h2>
 <?php foreach ($recipeRows as $key=>[$name,$description,$state]): ?>
 <form method="post">
@@ -166,14 +167,15 @@ layout_header('Autonomy',$user);
 <input type="hidden" name="catalog_key" value="<?= e($key) ?>">
 <h3><?= e($name) ?></h3><p><?= e($description) ?></p><p><?= e($state) ?></p>
 <?php if($state==='Not allowed'): ?><p class="muted small"><?= e($limitLabels['allow']) ?>.</p><?php endif; ?>
-<label for="reason-<?= e($key) ?>">Reason for this decision</label>
-<input id="reason-<?= e($key) ?>" name="reason" maxlength="255" required>
+<label for="reason-<?= e($key) ?>">Reason (required to allow this fix)</label>
+<input id="reason-<?= e($key) ?>" name="reason" maxlength="255">
 <?php if($admin): ?><button type="submit" name="action" value="recipe_allow">Allow</button><?php endif; ?>
 <button type="submit" name="action" value="recipe_stop" data-confirm="Stop allowing this fix?"
  data-confirm-body="Runs of this fix that are waiting to start will be cancelled, including one you started yourself.">Stop allowing</button>
 </form>
 <?php endforeach; ?>
 </section>
+<?php endif; ?>
 <section class="card"><h2>Stop work for this client</h2>
 <p><?= ($row['stopped_at']??null)!==null?'Westy is stopped for this client.':'Westy can work within the levels above.' ?> Stop blocks new deliveries, including approved actions. A command already running may continue; its result is still recorded.</p>
 <form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>"><input type="hidden" name="revision" value="<?= e((string)$revision) ?>">

@@ -95,9 +95,8 @@ try {
             $agents = schedule_runnable_agents($pdo, $agents, $ctx['script']);
             if (!$agents) return ['ok' => false, 'reason' => 'skipped'];                                   // no targets → nothing fires
             require_once __DIR__ . '/../lib/westy_recipe_allow.php';
-            foreach ($agents as $agentId) {
-                if (westy_recipe_allow_skip($pdo, (int)$agentId, $ctx['script']['body'])) return ['ok'=>false, 'reason'=>'recipe_not_allowed'];
-            }
+            $agents = array_filter($agents, static fn(int $id): bool => !westy_recipe_allow_skip($pdo, $id, $ctx['script']['body']));
+            if (!$agents) return ['ok'=>false, 'reason'=>'recipe_not_allowed'];
             require_once __DIR__ . '/../lib/repair_execution.php';
             foreach ($agents as $key => $id) {
                 $hold = repair_execution_expired_hold($pdo, (int)$id);

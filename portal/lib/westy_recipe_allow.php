@@ -70,7 +70,8 @@ function westy_recipe_person_act(PDO $pdo, string $payload, array $opts): bool
     if (!is_array($marker) || count($marker) !== 3 || !array_key_exists('script_run_id', $marker)) return false;
     $uid = $marker['user_id'] ?? null;
     if (!is_int($uid) || $uid < 1 || !in_array($marker['entry'] ?? null, ['agent_queue_job','script_run_manual','script_run_row'], true)
-        || !is_array($execution) || (array_key_exists('kind', $execution) && $execution['kind'] !== 'operator')) return false;
+        || !is_array($execution) || ($execution !== [] && (count($execution) !== 2
+            || ($execution['kind'] ?? null) !== 'operator' || ($execution['subject_id'] ?? null) !== $uid))) return false;
     if (!function_exists('ai_staff_current') || ai_staff_current() !== null) return false;
     if ($marker['entry'] === 'script_run_row') {
         $id = $marker['script_run_id'] ?? null;
@@ -132,9 +133,12 @@ function westy_recipe_allow_cancel_queued(PDO $pdo, int $clientId, string $catal
         }
     }
     // A poll that won the individual job row before expiry keeps its pickup.
+    // Scope the write to this device's current client. Only the already locked client is a locking-read
+    // target; linked saved runs are excluded by the legacy builder even if their candidate row changes.
     $expire = tenant_prepare($pdo, script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired',output=?,finished_at=?
-        WHERE id=? AND agent_id=? AND status='queued' AND picked_at IS NULL /*script_run_legacy*/
-        AND EXISTS (SELECT 1 FROM clients WHERE tenant_id=? AND id=?)"));
+        WHERE id=? AND agent_id=? AND status='queued' AND picked_at IS NULL
+        AND EXISTS (SELECT 1 FROM clients c JOIN agents a ON a.tenant_id=c.tenant_id AND a.client_id=c.id
+            WHERE a.id=jobs.agent_id AND c.tenant_id=? AND a.client_id=? /*!80000 FOR SHARE OF c */) /*script_run_legacy*/"));
     $now = gmdate('Y-m-d H:i:s');
     $count = 0;
     foreach ($matches as [$jobId, $agentId]) {

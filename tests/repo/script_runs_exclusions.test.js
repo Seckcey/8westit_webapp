@@ -9,10 +9,10 @@ const read = file => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
 const allWriters = JSON.parse(read('portal/tests/script_run_writers.json'));
 const manifest = allWriters.filter(r => r.handling === 'exclude');
 
-test('reviewed exclusions cover all 32 jobs updates and the joined repair receipt update', () => {
-  assert.equal(manifest.length, 33);
-  assert.equal(new Set(manifest.map(r => r.file)).size, 14);
-  assert.equal(manifest.filter(r => /^update jobs\b/.test(r.sql)).length, 32);
+test('reviewed exclusions cover all 33 jobs updates and the joined repair receipt update', () => {
+  assert.equal(manifest.length, 34);
+  assert.equal(new Set(manifest.map(r => r.file)).size, 15);
+  assert.equal(manifest.filter(r => /^update jobs\b/.test(r.sql)).length, 33);
   assert.equal(manifest.filter(r => r.next_slice === 'delegate').length, 6);
   for (const row of manifest) {
     assert.equal(row.handling, 'exclude');

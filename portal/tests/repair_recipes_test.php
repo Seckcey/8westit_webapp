@@ -25,11 +25,12 @@ if (in_array('--temp-history', $argv, true)) {
             script_sha256 TEXT, prestate_state TEXT, prestate_json TEXT, prestate_sha256 TEXT);
         CREATE TABLE completed_run(payload TEXT, exit_code INTEGER, finished_at TEXT);
         CREATE VIEW jobs AS SELECT 9 AS id, 1 AS agent_id, 'powershell' AS job_type, 'done' AS status, * FROM completed_run");
-    $pin = mp_approval_body_hash($temp);
+    // Execution and attempt digests bind the delivered bytes; the allow pin normalizes newlines.
+    $wireHash = hash('sha256',$temp);
     $at = gmdate('Y-m-d H:i:s', time()-600);
     $history->prepare('INSERT INTO completed_run VALUES(?,0,?)')->execute([$temp,$at]);
-    $history->prepare("INSERT INTO repair_executions VALUES(7,1,1,1,9,'automation',1,?,?,NULL)")->execute([$pin,$at]);
-    $history->prepare("INSERT INTO westy_repair_attempts VALUES('temp-case',1,1,?,'captured',?,?)")->execute([$pin,$facts['json'],$facts['sha256']]);
+    $history->prepare("INSERT INTO repair_executions VALUES(7,1,1,1,9,'automation',1,?,?,NULL)")->execute([$wireHash,$at]);
+    $history->prepare("INSERT INTO westy_repair_attempts VALUES('temp-case',1,1,?,'captured',?,?)")->execute([$wireHash,$facts['json'],$facts['sha256']]);
     $since = time()-7*86400;
     $tried = static fn(int $agent, int $cutoff) => westy_temp_cleanup_tried($history, $agent, $cutoff);
     $checks = ['captured temp fixture is valid'=>$facts['state'] === 'captured',
@@ -46,9 +47,16 @@ if (in_array('--temp-history', $argv, true)) {
     $history->exec("UPDATE westy_repair_attempts SET prestate_state='captured',prestate_sha256='damaged'");
     $checks['temp tried rejects a damaged prestate digest'] = !$tried(1,$since);
     $history->prepare('UPDATE westy_repair_attempts SET prestate_sha256=?')->execute([$facts['sha256']]);
-    $history->exec("UPDATE completed_run SET payload='retired temp body'");
-    $checks['temp tried rejects a retired body'] = !$tried(1,$since);
-    $history->prepare('UPDATE completed_run SET payload=?')->execute([$temp]);
+    $setWire = static function(string $body) use($history): void {
+        $digest=hash('sha256',$body);
+        $history->prepare('UPDATE completed_run SET payload=?')->execute([$body]);
+        $history->prepare('UPDATE repair_executions SET script_sha256=?')->execute([$digest]);
+        $history->prepare('UPDATE westy_repair_attempts SET script_sha256=?')->execute([$digest]);
+    };
+    $setWire(file_get_contents(__DIR__.'/fixtures/maint_clear_temp_pre_disk.ps1'));
+    $checks['temp tried rejects a retired body with authentic receipt and attempt digests'] = !$tried(1,$since);
+    $setWire(str_replace("\n","\r\n",str_replace(["\r\n","\r"],"\n",$temp)));
+    $checks['temp tried accepts the reviewed bytes on a CRLF wire'] = $tried(1,$since);
     $history->exec('UPDATE repair_executions SET delivered_at=NULL');
     $checks['temp tried rejects a job never delivered'] = !$tried(1,$since);
     foreach ($checks as $label=>$ok) echo ($ok ? 'PASS ' : 'FAIL ').$label."\n";

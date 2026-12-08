@@ -31,6 +31,8 @@ function Test-RecipeBody([string]$body) {
     if ($hex -cin 'b80fefe0e27867f9c15459e9bb377781a04f0476268fe270538614a5dcb82319','03bfb9dac1e7a4d79cfd1420a54ef0564bf5e3deae0e9c58fb0ba4d062a21e91') { return $true }
     # CPU has its own complete-body pin, including the two samples and the disposable Search worker.
     if ($hex -ceq '14592d60b3b372ff5bc0ac9071987758363b719d40767aa987311e75a8af94d5') { return $true }
+    # Only this complete temp body may list and mark files by NT handle. The NTFS fixture exercises it.
+    if ($hex -ceq '90b1e3f078664571673b1c580dc8142a17b446619da1d38cf91b65b327fb52a2') { return $true }
     # These five complete scripts use handle-relative NTFS reads for the binary Recycle Bin
     # headers. Never admit interop or arbitrary file operations to the shared prefix rules.
     if ($hex -cin @(

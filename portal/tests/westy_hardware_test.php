@@ -455,11 +455,16 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schem
     hw_check(mp_cleanup_stopped($pdo,23)&&mp_cleanup_payload_stopped($pdo,23,$cleanup['body']),'Stop prevents known component cleanup at delivery boundary');
     hw_check(mp_cleanup_payload_stopped($pdo,23,str_replace("\n","\r\n",$canonicalCleanup))&&mp_cleanup_payload_stopped($pdo,23,str_replace("\n","\r",$canonicalCleanup)),'normal UI CRLF and lone-CR known cleanup remain stopped');
     hw_check(mp_cleanup_payload_stopped($pdo,23,$historicalWire),'historical LF catalog body also recognizes unchanged UI CRLF wire bytes');
-    $tempEntry=array_column(mp_builtin_script_catalog(),null,'key')['maint_clear_temp'];
-    $withoutProgress=str_replace("\$ProgressPreference = 'SilentlyContinue'\n",'',str_replace("\r\n","\n",$tempEntry['body']));
+    $preDisk=str_replace(["\r\n","\r"],"\n",file_get_contents(__DIR__.'/fixtures/maint_clear_temp_pre_disk.ps1'));
+    hw_check(hash('sha256',$preDisk)===MP_CLEANUP_PRE_DISK_TEMP_HASHES['lf'],'outgoing catalog bytes are frozen');
+    $withoutProgress=str_replace("\$ProgressPreference = 'SilentlyContinue'\n",'',$preDisk);
     $oldTemp=preg_replace("~^\\\$disk = Get-CimInstance.*?^'MP-PRESTATE-V1 [^\\n]*\\n~ms",'',$withoutProgress,1,$blocks);
     hw_check($blocks===1&&hash('sha256',$oldTemp)===MP_CLEANUP_PRE_S12_TEMP_HASHES['lf'],'recognizes the actual replaced temp script');
-    foreach(["\n","\r\n","\r"] as $ending){
+    foreach(['lf'=>"\n",'crlf'=>"\r\n",'cr'=>"\r"] as $kind=>$ending){
+        $previous=str_replace("\n",$ending,$preDisk);
+        hw_check(hash('sha256',$previous)===MP_CLEANUP_PRE_DISK_TEMP_HASHES[$kind]
+            && mp_cleanup_payload_stopped($pdo,23,$previous) && mp_cleanup_script_hash_stopped($pdo,23,hash('sha256',$previous)),
+            'Stop covers the frozen outgoing cleanup '.$kind);
         $wire=str_replace("\n",$ending,$oldTemp);
         hw_check(mp_cleanup_payload_stopped($pdo,23,$wire)&&mp_cleanup_script_hash_stopped($pdo,23,hash('sha256',$wire)),
             'Stop covers pre-S12 jobs even after the previous imported row was replaced');
@@ -561,6 +566,8 @@ tenant_scope(1,static function()use($pdo,$workflow,$source,$sender,$mysql,$schem
     $setHash = $pdo->prepare('UPDATE repair_executions SET script_sha256=? WHERE generation=6');
     $setBody->execute([$oldTemp]); $setHash->execute([hash('sha256',$oldTemp)]);
     hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'a delivered pre-S12 cleanup with its authentic digest cannot raise the finding');
+    $setBody->execute([$preDisk]); $setHash->execute([hash('sha256',$preDisk)]);
+    hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'a delivered outgoing cleanup cannot raise the current capacity finding');
     $setBody->execute([$temp]); $setHash->execute([hash('sha256',$temp)]);
     $pdo->exec("UPDATE automation_run_outcomes SET outcome_state='no_fresh_evidence'");
     hw_check(!mp_hw_session_conclusion($pdo,['id'=>34]),'missing repair verification is not proof of persistent capacity pressure');

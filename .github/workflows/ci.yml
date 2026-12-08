@@ -612,11 +612,11 @@ jobs:
           php portal/tests/network_map_db_test.php
           php portal/tests/network_inventory_db_test.php
           php portal/tests/linux_inventory_db_test.php
-      # The real Stop parent is root:eightwest-milepost. Extras also read config.php through cfg()
-      # and a root-owned admission, with no explicit settings array passed to a producer.
       - name: Hardware cleanup evidence on MySQL
         if: ${{ !cancelled() }}
         run: MP_HARDWARE_MYSQL=YES php portal/tests/westy_hardware_test.php
+      # The real Stop parent is root:eightwest-milepost. Extras also read config.php through cfg()
+      # and a root-owned admission, with no explicit settings array passed to a producer.
       - name: SNMP collector moves and ongoing health extras
         run: |
           sudo groupadd -f eightwest-milepost

@@ -55,6 +55,11 @@ if (in_array($mode,['manual','probes','legacy-probes'],true)) {
             $expect($denied(fn()=>mp_job_insert($db,4,71,'powershell',$body,
                 ['person_act'=>$marker,'execution'=>['kind'=>$kind]])), "marker on $kind cannot mint");
         }
+        foreach ([['session_id'=>1],['kind'=>'operator'],['kind'=>'operator','subject_id'=>1],
+            ['kind'=>'operator','subject_id'=>71,'session_id'=>1],null] as $execution) {
+            $expect($denied(fn()=>mp_job_insert($db,4,71,'powershell',$body,['person_act'=>$marker,'execution'=>$execution])),
+                'incomplete, mismatched or extended operator execution cannot supply a human act');
+        }
         $mint=static fn(array $who)=>mp_job_insert($db,4,71,'powershell',$body,['person_act'=>$who]);
         $expect($denied(fn()=>$mint(['user_id'=>1]+$marker)), 'another signed-in user cannot be named');
         $p->exec('UPDATE users SET is_active=0 WHERE tenant_id=1 AND id=71');
@@ -75,7 +80,7 @@ if (in_array($mode,['manual','probes','legacy-probes'],true)) {
         $p->exec('CREATE TABLE script_runs(id INT PRIMARY KEY,tenant_id INT,created_by INT,script_body TEXT)');
         $p->prepare('INSERT INTO script_runs VALUES(1,1,71,?),(2,1,1,?),(3,2,1,?),(4,1,1,?)')->execute([$body,'other',$body,$body]);
         $saved=static fn(int $id,int $user)=>westy_recipe_person_act($p,$body,[
-            'execution'=>['kind'=>'operator'], 'script_run_id'=>$id,
+            'execution'=>['kind'=>'operator','subject_id'=>$user], 'script_run_id'=>$id,
             'person_act'=>['entry'=>'script_run_row','user_id'=>$user,'script_run_id'=>$id]]);
         $expect(!$saved(1,71) && !$saved(2,1) && !$saved(3,1) && !$saved(4,71) && $saved(4,1),
             'saved-row marker binds an active administrator, tenant, row creator and frozen body');
@@ -166,7 +171,45 @@ if (in_array($mode,['sessionless','mixed','lone','copies'],true)) {
     $allow();
     $result=$dispatch();
     $expect(!empty($result['ok']) && (int)$result['job_id']>0,'medium standing really mints the LF+CRLF tenant copy with client allow');
-    $stop();
+    if (!empty($result['job_id'])) {
+        $job=(int)$result['job_id'];
+        $p->beginTransaction();
+        try { $expect(repair_execution_claim($p,$job,1),'the fenced job can be claimed before Stop'); }
+        finally { $p->rollBack(); }
+        $worker=$root.'/recipe-fenced-claim.php';
+        file_put_contents($worker,"<?php\nrequire_once ".var_export(__DIR__.'/westy_s1_fixture.php',true).";\n".<<<'PHP'
+require __DIR__.'/lib/westy_diag_driver.php';
+tenant_bind(1);
+$db=db();
+echo $db->query('SELECT CONNECTION_ID()')->fetchColumn(),"\n"; fflush(STDOUT);
+if (trim((string)fgets(STDIN))!=='claim') exit(2);
+$db->beginTransaction();
+try { $delivered=repair_execution_claim($db,(int)$argv[1],1); $db->commit(); echo $delivered?'delivered':'refused'; }
+finally { if ($db->inTransaction()) $db->rollBack(); }
+PHP);
+        $stopDb=new class($dsn.';dbname='.$schema,$config['db']['user'],$config['db']['pass'],$options) extends PDO {
+            public Closure $beforeStopCommit;
+            public function commit(): bool { ($this->beforeStopCommit)(); return parent::commit(); }
+        };
+        $stopId=(int)$stopDb->query('SELECT CONNECTION_ID()')->fetchColumn();
+        $child=proc_open([PHP_BINARY,$worker,(string)$job],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+        if (!is_resource($child)) throw new RuntimeException('Could not start the competing claim');
+        try {
+            $claimId=(int)fgets($pipes[1]);
+            $stopDb->beforeStopCommit=static function() use($pipes,$p,$claimId,$stopId,$schema,$expect): void {
+                fwrite($pipes[0],"claim\n"); fflush($pipes[0]);
+                $expect(recipe_waits_on($p,$claimId,$stopId,$schema,'jobs'),'fenced claim actually waits on the job locked by Stop');
+            };
+            $GLOBALS['s1_fixture_user']=['id'=>71,'tenant_id'=>1,'role'=>'tech'];
+            client_autonomy_recipe_stop($stopDb,1,0,$key,'Stop while the fenced claim is waiting');
+        } finally { fclose($pipes[0]); }
+        $answer=stream_get_contents($pipes[1]); fclose($pipes[1]);
+        $error=stream_get_contents($pipes[2]); fclose($pipes[2]);
+        $receipt=tenant_query($p,'SELECT j.status,r.delivered_at FROM repair_executions r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+            WHERE r.tenant_id=? AND r.agent_id=? AND r.job_id=?',[1,1,$job])->fetch(PDO::FETCH_ASSOC);
+        $expect(proc_close($child)===0 && $error==='' && $answer==='refused' && !westy_recipe_allowed($p,1,$key)
+            && $receipt && $receipt['status']==='expired' && $receipt['delivered_at']===null,'Stop committed and the racing claim never delivered its job');
+    } else { $stop(); }
     $historyAfterStop=$history();
     $expect(($dispatch()['reason']??'')==='recipe_not_allowed' && $history()===$historyAfterStop,
         'same medium-standing tenant copy skips before reserving a job, run, outcome, circuit failure or cooldown');
@@ -206,6 +249,12 @@ $expect(westy_repair_step($p,$session),'repair step offers the exact cleanup');
 $card=$p->query("SELECT * FROM westy_queue_approvals WHERE kind='recipe' ORDER BY id DESC LIMIT 1")->fetch();
 $expect(is_array($card) && $card['status']==='pending' && $card['script']===$body,'proposal produced one pending card with the reviewed bytes');
 if (!$card) return;
+$material=mp_lock_row($p,'automations',1);
+$script=mp_lock_row($p,'scripts',1);
+$expect(empty($card['decided_by']) && strtotime($card['expires_at'].' UTC')>time()
+    && $card['approval_fingerprint']===mp_locked_fingerprint('automation',$material,$script)
+    && !westy_repair_exact_approval($p,1,$material,$script),'matching pending cleanup card is not a human approval');
+$expect(empty($dispatch(1)['ok']) && (int)$history()[0]===0,'Ask first refuses dispatch on the pending cleanup card');
 westy_queue_decide($p,$queue,71,'tech',(int)$card['id'],$card['script_sha256'],true);
 westy_queue_approval_step($p,westy_queue_item_for_session($p,1));
 $job=(int)$p->query('SELECT job_id FROM westy_queue_approvals WHERE id='.(int)$card['id'])->fetchColumn();
