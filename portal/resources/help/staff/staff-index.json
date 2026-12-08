@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -1990,16 +1990,20 @@
         "msp_admin"
       ],
       "title": "High or unusual memory or processor use",
-      "summary": "See when a high reading points to a Windows helper and when a change from the computer's usual pattern calls for diagnosis only.",
+      "summary": "See what Westy checks and which Windows helper fix it may run when memory or processor use is high or unlike the computer's usual pattern.",
       "keywords": [
         "slow computer",
         "busy app",
         "background process",
         "Windows Search",
-        "usage history"
+        "baseline",
+        "anomalous",
+        "CPU"
       ],
       "ui_labels": [
-        "Performance"
+        "Performance",
+        "Windows helper memory recovery (unusual behaviour)",
+        "Windows helper CPU recovery (unusual behaviour)"
       ],
       "related": [
         "mp-westy-troubleshoot",
@@ -2011,15 +2015,15 @@
       "order": 281,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-06",
-        "commit": "137e16158e2914ba9e1c2bb85037b53e6f19875d"
+        "date": "2026-12-07",
+        "commit": "76bcc45e914350c3edb247130000dff3fb0f9eba"
       },
       "body": {
         "format": "blocks",
         "blocks": [
           {
             "type": "paragraph",
-            "text": "**What this alert means.** Memory or processor use crossed the limit set for this computer, or recent readings differ from what is usual for it. A busy app and a Windows background helper can both cause high use."
+            "text": "**What this alert means.** Memory or processor use crossed the limit set for this computer, or it stayed unlike this computer's own usual pattern. A busy app or a Windows background helper can cause either alert."
           },
           {
             "type": "paragraph",
@@ -2027,17 +2031,17 @@
           },
           {
             "type": "paragraph",
-            "text": "**What Westy may fix.** For high use, **Windows helper memory recovery** or **Windows helper CPU recovery** can restart Windows Search or end a known helper that Windows starts again. An alert about a change from the usual pattern alone is for diagnosis only."
+            "text": "**What Westy may fix.** If the team's settings allow it, Westy can restart Windows Search or end a known helper that Windows starts again. For a limit alert the fix is **Windows helper memory recovery** or **Windows helper CPU recovery**. For an unusual-pattern alert it is **Windows helper memory recovery (unusual behaviour)** or **Windows helper CPU recovery (unusual behaviour)**. Westy then waits for readings to return to normal."
           },
           {
             "type": "paragraph",
-            "text": "**When Westy hands off to a person.** If an ordinary app accounts for the load, a technician checks what the app was doing. If use stays high after a helper fix, compare the new readings with the ones that raised the alert."
+            "text": "**When Westy hands off to a person.** On a server, or if an ordinary app accounts for the load, a technician checks what was running. If use stays high or unusual after a helper fix, compare the new readings with the ones that raised the alert."
           }
         ]
       },
       "approval": {
         "approved_by": "fable-5.2",
-        "verdict": "Checked both helper fix labels, workstation-only helper behaviour and baseline diagnose-only route against Milepost 137e1615; ui_label verbatim; 902 bytes."
+        "verdict": "Checked four helper fix labels, workstation-only, settings gate, recovery wait and baseline route against Milepost 76bcc45e; ui_labels verbatim; 1,091 bytes plain, 1,127 with bold."
       }
     },
     {
@@ -2614,8 +2618,8 @@
         "Verify and save key",
         "Connection settings for",
         "UniFi site",
-        "Customer location",
-        "Customer-wide",
+        "Client location",
+        "Client-wide",
         "Save and start monitoring",
         "Refresh inventory",
         "Recent saved inventory",
@@ -2634,7 +2638,7 @@
       "legacy_guide": false,
       "last_verified": {
         "date": "2026-12-07",
-        "commit": "739769feed61dd91da705ecb898d61ecf9ad5f4a"
+        "commit": "c206c6a62d8ba9578194f690586392d3dc56acf5"
       },
       "body": {
         "format": "blocks",
@@ -2648,7 +2652,7 @@
             "items": [
               "Open **Clients & computers**, select the client, and choose **Network**, then **UniFi**. Open **Add a UniFi connection**.",
               "Open **UniFi API settings** and create a Network key for the client's site. Back in Milepost, enter a **Connection name**, fill in **UniFi console link or ID**, and paste the key in **API key**. Choose **Verify and save key**.",
-              "Milepost shows **Key verified and saved. Choose the UniFi site for this customer to start monitoring.** Under **Connection settings for** your connection, choose the client's **UniFi site**. For **Customer location**, pick a location or leave **Customer-wide** selected. Choose **Save and start monitoring**.",
+              "Milepost shows **Key verified and saved. Choose the UniFi site for this client to start monitoring.** Under **Connection settings for** your connection, choose the client's **UniFi site**. For **Client location**, pick a location or leave **Client-wide** selected. Choose **Save and start monitoring**.",
               "Milepost queues the first refresh. To request another while monitoring is on, choose **Refresh inventory**. The page says **Refresh queued. Reload this page in about a minute.**"
             ]
           },
@@ -2668,7 +2672,7 @@
       },
       "approval": {
         "approved_by": "fable-5.2",
-        "verdict": "Checked steps, labels, flash messages, pause/replace/remove behavior and admin gate against unifi_network.php and unifi_view.php at 739769fe; requirements match the page text."
+        "verdict": "Rechecked at 8a32e816: Client location, Client-wide and the key-verified message match unifi_view.php and unifi_network.php; rest unchanged from the approved text; admin gate holds."
       }
     },
     {
@@ -2881,6 +2885,491 @@
       "approval": {
         "approved_by": "fable-5.2",
         "verdict": "Checked steps, labels, test results and admin gate against snmp_client_presentation.php and snmp_client_secrets.php at 739769fe; no enable button invented, ongoing checks say ask 8 West IT."
+      }
+    },
+    {
+      "id": "mp-agent-update-hold",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Hold or resume Milepost agent updates on one computer",
+      "summary": "Keep one computer on its current Milepost agent version until an administrator lets updates through again.",
+      "keywords": [
+        "monitoring software",
+        "version",
+        "pause",
+        "upgrade",
+        "freeze",
+        "stop updating"
+      ],
+      "ui_labels": [
+        "Advanced computer details",
+        "Monitoring software version",
+        "Agent updates",
+        "Updates allowed",
+        "Updates held",
+        "Reason (optional)",
+        "Hold updates",
+        "Resume updates"
+      ],
+      "related": [
+        "mp-computer-page"
+      ],
+      "anchor": "mp-agent-update-hold",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 296,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-07",
+        "commit": "c206c6a62d8ba9578194f690586392d3dc56acf5"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator to pause updates to the Milepost monitoring software on one computer. Technicians can read the status. For Windows updates, see “Start, pause, or roll back a staged Windows update plan”."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **All computers** and choose the computer. On Windows, choose **Details** if the page has tabs. Expand **Advanced computer details** and find **Monitoring software version**. On a Mac or Linux computer, open **Details** and find **Agent updates**.",
+              "When the status is **Updates allowed**, you can enter a note in **Reason (optional)**. Use one line of up to 255 characters. Choose **Hold updates**. Milepost says **Updates are held until an administrator resumes them. An upgrade already executing may finish.**",
+              "When you are ready to allow updates again, return to the same place. Under **Updates held**, choose **Resume updates**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** While the hold is in place, the computer shows **Updates held** with any reason you entered below it. Windows may also show **updates paused** beside the version. After you resume, the status is **Updates allowed** and the page says **Updates resumed. This computer follows the current published release policy when it checks in.**"
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** Reload the computer's page and check its current status if you see **Update policy changed. Reload the device before trying again.** Ask an active administrator to make the change if you see **Only an active administrator can change update policy.**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Ask 8 West IT to check the server if you see **Update policy unavailable — updates paused. Ask an administrator to verify the update-policy migration.** They can also check when updates can resume if the page says **Agent updates are paused globally.**"
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked the path on agent.php and native_workspace.php, the admin-only form, the 255-character one-line reason, both flashes and all four failure messages against update_policy code at 8a32e816."
+      }
+    },
+    {
+      "id": "mp-monitoring-settings",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Choose monitoring settings for one client",
+      "summary": "Pick the Windows services to watch, set warning and critical levels, and choose antivirus status checks for one client.",
+      "keywords": [
+        "Windows services",
+        "service watch",
+        "thresholds",
+        "CPU",
+        "memory",
+        "disk",
+        "antivirus status",
+        "coverage"
+      ],
+      "ui_labels": [
+        "Monitoring settings",
+        "Important Windows services",
+        "Service list",
+        "Use inherited settings",
+        "Service names, one per line",
+        "Alert thresholds",
+        "Windows antivirus status monitoring",
+        "Check every 15 minutes",
+        "Off for this client",
+        "Save monitoring",
+        "Computer coverage",
+        "Effective services"
+      ],
+      "related": [
+        "mp-alert-rules",
+        "mp-policies",
+        "mp-clients"
+      ],
+      "anchor": "mp-monitoring-settings",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 297,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-07",
+        "commit": "c206c6a62d8ba9578194f690586392d3dc56acf5"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator. These settings apply to one client. A site, group or computer policy can override them."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Clients & computers**, select the client, and choose **Monitoring settings**.",
+              "Under **Important Windows services**, set **Service list** to **Use inherited settings** or **Use the list below (an empty list watches none)**. For your own list, enter up to 32 Windows service names in **Service names, one per line**. For example, enter `Spooler` to watch the print service.",
+              "Under **Alert thresholds**, find **CPU usage (%)**, **Memory usage (%)**, **Disk usage (%)**, or **Free disk space (GB)**. Leave both boxes in a row empty to inherit its values. Fill in both **Warning** and **Critical** to turn on that rule. CPU and memory must stay above the level for 10 minutes. Disk rules apply on the next reading.",
+              "For **Windows antivirus status monitoring**, choose **Use inherited settings**, **Check every 15 minutes**, or **Off for this client**. This only checks the status of protection already on the computer. Choose **Save monitoring**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Look for **Monitoring settings saved for this client.** The message ends with **Fresh computer reports confirm coverage below.** In **Computer coverage**, each computer's **Last check-in**, **Inventory**, and **Last alert evaluation** show **Recent**, **Late**, or **Not received**. Read **Effective services** to see which services the computer's policy calls for."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If a reading says **provide both thresholds, with critical more severe than warning**, fill in both boxes. Make the critical value higher for usage and lower for free disk space. Shorten the service list if you see **Watch at most 32 services.** Reload and check the latest values if you see **Monitoring changed in another window. Reload this page before saving.**"
+          },
+          {
+            "type": "paragraph",
+            "text": "If saving is disabled, the page says **This policy is disabled. Review it in Policies before enabling it.** Open **Policies** to review the rule. Use that same page if you see **This monitoring policy needs review in Policies before editing.** Ask 8 West IT if you still need help saving the settings."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked the admin-only tab, service list options, 32-name cap, threshold rows and 10-minute rule, antivirus choices, save flash, coverage table and five error messages against the code at 8a32e816."
+      }
+    },
+    {
+      "id": "mp-audit-trail",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Find who did what in the Audit trail",
+      "summary": "Filter the record of what people, AI staff, and the system did in Milepost, and export it.",
+      "keywords": [
+        "audit log",
+        "history",
+        "activity",
+        "changes",
+        "export",
+        "CSV",
+        "who changed"
+      ],
+      "ui_labels": [
+        "Audit trail",
+        "Export CSV",
+        "Actor kind",
+        "All actors",
+        "On behalf of",
+        "Person",
+        "Any computer",
+        "Filter",
+        "Clear",
+        "Recorded as",
+        "Recorded detail",
+        "IP address",
+        "No events match.",
+        "Older",
+        "Newer"
+      ],
+      "related": [],
+      "anchor": "mp-audit-trail",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 298,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-07",
+        "commit": "c206c6a62d8ba9578194f690586392d3dc56acf5"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator to find an action, see who took it, or download the matching events."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **MSP Admin**, then **Audit trail**. Choose **24 hours**, **7 days**, **30 days**, or **90 days**.",
+              "For **Actor kind**, keep **All actors** or choose **People**, **AI staff**, or **System**. Use **Person** to look for someone who took an action. Use **On behalf of** to look for actions taken for someone.",
+              "Under **Computer**, keep **Any computer** or pick one. Use **What** to choose an action, then choose **Filter**. Choose **Clear** to remove these filters and keep the time range.",
+              "Read **When**, **Who**, **What**, and **Computer** across a row. Open **Details** under **What** to see **Time (UTC)**, **Recorded as**, **Recorded detail**, and **IP address**.",
+              "Use **Older** or **Newer** to move through the results, up to 500 events per page. Choose **Export CSV** to download up to 10,000 matching events using the same filters."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** The newest events appear first. The list uses your time zone and each row keeps its UTC time in **Details**. The trail is read-only. Filtering the list leaves every event in the log."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** An empty list says **No events match.** Either nothing met your filters or Milepost could not read the log. Choose **Clear**, then try a longer time range. Ask 8 West IT if an event you expect is still missing."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked the admin gate, time ranges, all five filters, Clear keeping the range, the Details fields, 500 per page, the 10,000-row export with the same filters and the empty state at 8a32e816."
+      }
+    },
+    {
+      "id": "mp-network-scan",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "See devices found by a network scan, scan again, or wake a device",
+      "summary": "Open the list of devices a client's computer found on its local network, ask for a fresh scan, or wake a sleeping device.",
+      "keywords": [
+        "LAN",
+        "discovery",
+        "IP address",
+        "MAC address",
+        "printers",
+        "unknown",
+        "Wake-on-LAN",
+        "gateway"
+      ],
+      "ui_labels": [
+        "Open network",
+        "Client networks",
+        "Found by scan",
+        "Scan now",
+        "Wake",
+        "Open ports",
+        "Nothing found yet",
+        "Network scanning is turned off",
+        "No online computer on this network to run a scan"
+      ],
+      "related": [
+        "mp-computer-page",
+        "mp-clients"
+      ],
+      "anchor": "mp-network-scan",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 299,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-07",
+        "commit": "c206c6a62d8ba9578194f690586392d3dc56acf5"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as a technician or administrator to see what a client's computer found on its local network. To request a fresh scan or send a wake packet, you need an online computer running Milepost on that network."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Technician tools**, then **Network**. Choose the business under **Client** and select **Open network**, or pick its name under **Client networks**. Administrators can also open the client's **Network** tab and choose **Found by scan**.",
+              "Find the network and read a device's **Status**, **IP address**, **MAC address**, **Name**, **Type**, **Open ports**, and **Last seen**. The **Milepost** tag marks a managed device. **Gateway** marks the router the network uses to reach the internet.",
+              "Choose **Scan now** beside the network to request a fresh scan. Milepost says **Scan queued — results appear here within a couple of minutes.**",
+              "To wake a device, find a row that did not respond in the last scan. **Wake** appears when Milepost knows its MAC address and a computer on that network is online to send the packet. Choose **Wake**. The message starts with **Wake packet queued for** and gives the device's IP address and the computer sending the packet."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** When the scan reports back, check **Status** and **Last seen** for the device. After a wake request, point to the device's status dot in a fresh scan. **Responding** means the device answered."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the page shows **Network scanning is turned off**, ask 8 West IT to turn it on. If it shows **Nothing found yet**, wait for a computer on that network to check in and finish its first scan. Further scans run on a schedule."
+          },
+          {
+            "type": "paragraph",
+            "text": "Bring a Milepost computer on that network online if you see **No online computer on this network to run a scan**. The same fix applies if a scan request returns **No live agent on that network — a scan needs an online sender.** Check the device's **MAC address** after the next scan if you see **Cannot wake that node — its MAC address is unknown.**"
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked that network.php is open to technicians and admins, the admin-only Network tab, columns and tags, Scan now and Wake conditions, both flashes and five failure states at 8a32e816."
+      }
+    },
+    {
+      "id": "mp-device-scan",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Turn on Device scan for a client's networks",
+      "summary": "Choose the networks one client computer may scan for switches, routers and printers, give typed permission, and check the result.",
+      "keywords": [
+        "SNMPv3",
+        "switches",
+        "routers",
+        "printers",
+        "discover",
+        "inventory",
+        "VLAN",
+        "SCAN"
+      ],
+      "ui_labels": [
+        "Device scan",
+        "Networks to scan",
+        "Computer that scans",
+        "Networks from UniFi",
+        "Other networks",
+        "Check these networks",
+        "Give permission",
+        "Why Milepost can scan it",
+        "Add a new SNMPv3 login (authPriv)",
+        "Login name",
+        "Permission",
+        "Turn on device scan",
+        "Save and give permission again",
+        "Stop device scan",
+        "Devices found",
+        "All devices",
+        "Seen by"
+      ],
+      "related": [
+        "mp-snmp-setup",
+        "mp-unifi-connection"
+      ],
+      "anchor": "mp-device-scan",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 300,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-07",
+        "commit": "c206c6a62d8ba9578194f690586392d3dc56acf5"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator. Use one of the client's online Windows computers on a private network, with Milepost agent 1.26.24 or newer and support for scanning. Have an SNMPv3 login with authentication and encryption (authPriv) set up on the devices you want to find."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Clients & computers**, select the client, and choose **Network**, then **Device scan**.",
+              "Under **Networks to scan**, choose the **Computer that scans**. Select networks under **Networks from UniFi** or enter ranges in **Other networks**, one per line. You can use both lists. Each range must be private and /22 or smaller, with up to six networks and 4,096 addresses in all.",
+              "Choose **Check these networks** to preview your choices. Under **Give permission**, read **Why Milepost can scan it** beside each network. Check that every network belongs to this client. The preview saves nothing.",
+              "Choose a saved **SNMPv3 login** or select **Add a new SNMPv3 login (authPriv)**. For a new login, give it a **Login name**, enter the device's **SNMP username**, and match **Authentication** to the device. Enter the password in **Password** and **Confirm password**. New logins use the same password for authentication and encryption.",
+              "In **Permission**, type `SCAN` followed by every network in the order shown. If the phrase shows `ROUTED` after a network added by hand, include that word there. Choose **Turn on device scan**. To change the list later, check it again, type the new phrase and choose **Save and give permission again**."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** Look for **Device scan is on for** followed by the number of networks you selected. The message ends with **The first scan starts the next time the computer checks in.** The computer scans one network at a time, each at most once an hour. Check **Status**, **Last scan**, and **Devices found**. In **All devices**, look for **SNMP** in the **Seen by** column."
+          },
+          {
+            "type": "paragraph",
+            "text": "To stop scanning every network for this client, choose **Stop device scan** and confirm. This also stops a scan in progress. Devices already found stay in the list."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** A message starting with **To confirm, type** gives the exact phrase to enter. Check the network order and each `ROUTED`. Choose **Check these networks** again if you see **The networks changed while you were typing. Check them again.** Choose the saved login or give the new one a different name if you see **An SNMPv3 login with that name already exists for this client.**"
+          },
+          {
+            "type": "paragraph",
+            "text": "If a scan is on but a network is waiting, read **Why it is not scanning everything right now**. Ask 8 West IT for help if you see **Device scan is not set up on this server yet.**"
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked the admin gate, agent 1.26.24, the /22, six-network and 4,096-address limits, the check and permission steps, SCAN and ROUTED phrase, flashes, stop behavior and Seen by at 8a32e816."
+      }
+    },
+    {
+      "id": "mp-network-map",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Rename devices, fix links, and save the layout on a client's network map",
+      "summary": "Correct the automatic map of a client's network: rename or hide a device, confirm or reject a link, add one, and keep your layout.",
+      "keywords": [
+        "topology",
+        "diagram",
+        "inferred",
+        "manual link",
+        "hide",
+        "lock",
+        "mark reviewed"
+      ],
+      "ui_labels": [
+        "Monitored devices",
+        "Network map",
+        "Adjust",
+        "Name on the map",
+        "Save name",
+        "Device type",
+        "Save type",
+        "Hide from the map",
+        "Confirm link",
+        "Reject link",
+        "Undo confirmation",
+        "Add link",
+        "Remove link",
+        "Mark map reviewed",
+        "Lock layout",
+        "Save layout",
+        "Reset positions",
+        "Hidden and rejected",
+        "Show again"
+      ],
+      "related": [
+        "mp-unifi-connection",
+        "mp-snmp-setup"
+      ],
+      "anchor": "mp-network-map",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 301,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-07",
+        "commit": "c206c6a62d8ba9578194f690586392d3dc56acf5"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** Sign in as an administrator to correct a client's network map. The editing controls appear once Milepost has built the map and it shows devices."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open **Clients & computers**, select the client, and open **Network**. Choose **Monitored devices** and find the **Network map** card.",
+              "Under **Devices**, open **Adjust** for a device. Enter a **Name on the map** and choose **Save name**. To correct its type, choose a **Device type** and **Save type**. Choose **Hide from the map** to hide the device.",
+              "Under **Links**, review an inferred link. Choose **Confirm link** if it connects the right devices or **Reject link** if it is wrong. Use **Undo confirmation** to return a confirmed link to inferred. Use **Remove link** to remove a link added by hand.",
+              "When at least two devices are present, open the section that starts with **Add a link**. Choose different devices in **From** and **To**, enter a **Note** if you want, and choose **Add link**.",
+              "Drag a device on the map, or select it and use the arrow keys. Choose **Save layout**. Use **Lock layout** to keep the devices in place as new ones appear below. When positions have been saved, **Reset positions** restores the automatic layout.",
+              "After checking the new devices, choose **Mark map reviewed** to clear the current new marks across the map. Under **Hidden and rejected**, use **Show again** for a hidden device or **Undo rejection** for a rejected link."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** A rename shows **Name saved. The map keeps it through every refresh.** A confirmed link shows **Link confirmed. It now shows as a manual link.** Saving the layout reloads the map with your positions. Manual and inferred links are for the map only. Milepost never uses them for alerts or actions."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** Reload and check the current map before retrying an edit if you see **The map changed while you were looking at it. Reload and try again.** Give the first map a few minutes to build if it says **This map is not available yet. Reload and try again.**"
+          },
+          {
+            "type": "paragraph",
+            "text": "Check **From** and **To** if the form says **Choose two different devices.** Look under **Links** for the existing connection if it says **These two devices already have a manual link.** Ask 8 West IT if the map is still unavailable or an edit keeps failing."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Checked the admin gate, card location, Adjust forms, link buttons per link class, the add-link section, layout controls, Hidden and rejected, quoted messages and the four refusals at 8a32e816."
       }
     },
     {
