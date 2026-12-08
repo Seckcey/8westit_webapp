@@ -53,8 +53,8 @@ test('recycle bodies and pins are untouched', () => {
 });
 test('stale temp cleanup claims are gone', () => {
   for (const file of ['portal/lib/westy_repair.php', 'portal/lib/westy_capability_policy.php',
-    'docs/SELF_HEALING_V2_SLICE1.md', 'docs/westy-capability-policy.md']) {
-    assert.ok(!/Old recursive\/profile cleanup cannot|WindowsTemp-only|older than 24 hours directly inside|remains the bounded Windows system-temp preview/i.test(read(file)), file);
+    'docs/WESTY_HARDWARE_OUTCOMES.md', 'docs/SELF_HEALING_V2_SLICE1.md', 'docs/westy-capability-policy.md']) {
+    assert.ok(!/Old recursive\/profile cleanup cannot|Windows ?Temp-only|older than 24 hours directly inside|remains the bounded Windows system-temp preview/i.test(read(file)), file);
   }
 });
 

@@ -28,6 +28,15 @@ function definition(file, name) {
   return match[0];
 }
 
+test('the allow index migration is online and the locking reader does not force an index', () => {
+  const file = path.join(REPO_ROOT, 'portal/db/migrations/westy_2026-12-09_recipe_allow_audit_index.sql');
+  const sql = fs.readFileSync(file, 'utf8').replace(/^\s*--[^\n]*/gm, '').trim().replace(/\s+/g, ' ');
+  assert.equal(sql, 'ALTER TABLE audit_log ADD INDEX idx_audit_tenant_action_id (tenant_id, action, id), ALGORITHM=INPLACE, LOCK=NONE;');
+  const reader = definition('westy_recipe_allow', 'westy_recipe_allow_decision');
+  assert.match(reader, /FOR SHARE/);
+  assert.doesNotMatch(reader, /(?:FORCE|USE|IGNORE)\s+INDEX/i);
+});
+
 test('client_recipe_allow has exactly one writer file', () => {
   const action = /['"]client_recipe_allow['"]/;
   assert.deepEqual(owners(action), ['lib/audit_trail.php', 'lib/client_autonomy.php', 'lib/westy_recipe_allow.php']);

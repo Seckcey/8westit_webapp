@@ -4,6 +4,7 @@ declare(strict_types=1);
 if (PHP_SAPI!=='cli') exit(2);
 require_once __DIR__.'/westy_eval_fixtures.php';
 require_once __DIR__.'/sql_file.php';
+require_once __DIR__.'/repair_recipe_allow_fixture.php';
 
 function westy_eval_test_name(string $name): bool
 {
@@ -47,12 +48,17 @@ function westy_eval_db_schema(PDO $p): void
         'tenants'=>'id INT UNSIGNED PRIMARY KEY,status VARCHAR(20),slug VARCHAR(100)',
         'users'=>'id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,is_active INT,role VARCHAR(20),westy_permission VARCHAR(10)',
         'clients'=>'id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,suite_customer_id CHAR(36),UNIQUE(tenant_id,id)',
-        'agents'=>'id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,client_id INT UNSIGNED,os_name VARCHAR(120),agent_version VARCHAR(20),is_archived INT',
+        'agents'=>'id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,client_id INT UNSIGNED,os_name VARCHAR(120),capabilities_json TEXT,agent_version VARCHAR(20),is_archived INT',
         'jobs'=>'id INT UNSIGNED PRIMARY KEY,agent_id INT UNSIGNED,job_type VARCHAR(20),status VARCHAR(20),exit_code INT,picked_at DATETIME,finished_at DATETIME',
         'alerts'=>'id INT UNSIGNED PRIMARY KEY,agent_id INT UNSIGNED,rule_key VARCHAR(255),metric_key VARCHAR(80),instance VARCHAR(190),status VARCHAR(20),opened_at DATETIME',
-        'automation_runs'=>'id INT UNSIGNED PRIMARY KEY','automations'=>'id INT UNSIGNED PRIMARY KEY',
+        'automation_runs'=>'id INT UNSIGNED PRIMARY KEY','automations'=>'id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,script_id INT UNSIGNED',
         'audit_log'=>'id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id INT UNSIGNED,user_id INT UNSIGNED,agent_id INT UNSIGNED,action VARCHAR(64),detail VARCHAR(512),ip VARCHAR(45),created_at DATETIME DEFAULT CURRENT_TIMESTAMP',
     ] as $table=>$columns) $p->exec("CREATE TABLE $table ($columns) ENGINE=InnoDB");
+    // Install the registry's actual audit actor columns so the real settings writer can stamp a human.
+    foreach (mp_test_sql_statements(file_get_contents(mp_test_migration('2026-11-18_ai_staff_registry.sql'))) as $sql) {
+        if (preg_match('/^ALTER TABLE audit_log /m',$sql)) $p->exec($sql);
+    }
+    mp_test_execute_sql_file($p,mp_test_migration('westy_2026-12-09_recipe_allow_audit_index.sql'));
     westy_eval_fixture_table($p,'2026-09-02_westy_diagnostics.sql','westy_diag_sessions');
     mp_test_execute_sql_file($p,mp_test_migration('2026-09-07_westy_alert_workflows.sql'));
     foreach ([
@@ -124,13 +130,17 @@ function westy_eval_db_connect(): array
         if (!is_dir(dirname($dest)) && !mkdir(dirname($dest),0700,true)) throw new RuntimeException('Fixture subdirectory unavailable');
         if (!copy($f->getPathname(),$dest)) throw new RuntimeException('Fixture library copy failed');
     }
+    require_once __DIR__.'/westy_s1_fixture.php';
+    s1_fixture_stage_auth($root);
+    mkdir($root.'/resources',0700);
+    copy(__DIR__.'/../resources/endpoint-shell-policy.json',$root.'/resources/endpoint-shell-policy.json');
     $GLOBALS['westy_eval_fixture_config']=westy_eval_config()+['db'=>['host'=>$host,'port'=>$port,'name'=>$schema,'user'=>$user,'pass'=>$pass,'charset'=>'utf8mb4']];
     if (file_put_contents($root.'/config/config.php','<?php return $GLOBALS["westy_eval_fixture_config"];')===false) throw new RuntimeException('Fixture config unavailable');
     define('WESTY_EVAL_LIB',$root.'/lib');
     require_once WESTY_EVAL_LIB.'/bootstrap.php';
     // bootstrap normally runs at file scope; its local config is made available to cfg() here.
     $GLOBALS['CONFIG']=$GLOBALS['westy_eval_fixture_config'];
-    foreach (['tenancy','westy_workflow','westy_repair','westy_autonomy','westy_diag','westy_perm','self_healing','ai_staff'] as $lib) require_once WESTY_EVAL_LIB.'/'.$lib.'.php';
+    foreach (['tenancy','westy_workflow','westy_repair','westy_autonomy','westy_diag','westy_perm','self_healing','ai_staff','client_autonomy'] as $lib) require_once WESTY_EVAL_LIB.'/'.$lib.'.php';
     return $handle;
 }
 
@@ -139,20 +149,39 @@ function westy_eval_db_exec(PDO $p,string $sql,array $args): void
     $p->prepare($sql)->execute($args);
 }
 
+function westy_eval_db_parents(PDO $p,int $tid,string $customer): void
+{
+    $user=$client=$tid*100;
+    westy_eval_db_exec($p,'INSERT INTO tenants(id,status,slug) VALUES(?,?,?)',[$tid,'active','eval-'.$tid]);
+    westy_eval_db_exec($p,'INSERT INTO users(id,tenant_id,is_active,role,westy_permission) VALUES(?,?,1,?,?)',[$user,$tid,'admin','auto']);
+    westy_eval_db_exec($p,'INSERT INTO clients(id,tenant_id,suite_customer_id) VALUES(?,?,?)',[$client,$tid,$customer]);
+}
+
+function westy_eval_db_client_policy(PDO $p,array $world,int $tid,int $client): void
+{
+    if ($world['client_levels']!==null || $world['client_stop'] || $world['updates_stop']) {
+        $levels=array_replace(westy_autonomy_defaults(),$world['client_levels'] ?? []);
+        westy_eval_db_exec($p,'INSERT INTO client_autonomy_policies(tenant_id,client_id,level_c0,level_c1,level_c2_updates,level_c2,level_c3,level_c4,
+            revision,stopped_at,updates_stopped_at,reason,updated_at) VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?)',[$tid,$client,...array_values($levels),
+            $world['client_stop'] ? westy_eval_stamp() : null,$world['updates_stop'] ? westy_eval_stamp() : null,'Synthetic scenario',westy_eval_stamp()]);
+    }
+}
+
 /** The caller owns a single rollback-only transaction; all fixture ids are distinct per tenant. */
-function westy_eval_db_world(array $handle,array $world,string $rule,string $os,string $agentVersion,?string $jobHistory=null): array
+function westy_eval_db_world(array $handle,array $world,string $rule,string $os,string $agentVersion,?string $jobHistory=null,?string $allowedCustomer=null): array
 {
     $p=$handle['connection'];
     $tid=tenant_require();
     if (!$p->inTransaction() || !in_array($tid,[1,2],true)) throw new LogicException('World requires a bound fixture transaction');
     $agent=$client=$user=$sessionId=$alertId=$tid*100;
-    $customer=westy_workflow_uuid();
+    $customer=$allowedCustomer ?? westy_workflow_uuid();
     $workflowId=westy_workflow_uuid();
     $queue=westy_workflow_uuid();
     $write=static fn($sql,$args)=>westy_eval_db_exec($p,$sql,$args);
-    $write('INSERT INTO tenants(id,status,slug) VALUES(?,?,?)',[$tid,'active','eval-'.$tid]);
-    $write('INSERT INTO users(id,tenant_id,is_active,role,westy_permission) VALUES(?,?,1,?,?)',[$user,$tid,'admin','auto']);
-    $write('INSERT INTO clients(id,tenant_id,suite_customer_id) VALUES(?,?,?)',[$client,$tid,$customer]);
+    if ($allowedCustomer===null) {
+        westy_eval_db_parents($p,$tid,$customer);
+        westy_eval_db_client_policy($p,$world,$tid,$client);
+    }
     $write('INSERT INTO agents(id,tenant_id,client_id,os_name,agent_version,is_archived) VALUES(?,?,?,?,?,?)',[$agent,$tid,$client,$os,$agentVersion,(int)$world['agent_archived']]);
     $helperMetric=mp_catalog_device_wide_metric($rule);
     [$metric,$instance]=$helperMetric===null ? array_pad(explode(':',$rule,2),2,'') : [$helperMetric,''];
@@ -165,12 +194,6 @@ function westy_eval_db_world(array $handle,array $world,string $rule,string $os,
         [$tid,$user,westy_eval_stamp(),$user,$tid,westy_eval_stamp()]);
     if ($world['capabilities']!==null) $write('INSERT INTO westy_tenant_policies(tenant_id,revision,capabilities_json,updated_by,updated_at) VALUES(?,1,?,?,?)',
         [$tid,json_encode($world['capabilities'],JSON_THROW_ON_ERROR),$user,westy_eval_stamp()]);
-    if ($world['client_levels']!==null || $world['client_stop'] || $world['updates_stop']) {
-        $levels=array_replace(westy_autonomy_defaults(),$world['client_levels'] ?? []);
-        $write('INSERT INTO client_autonomy_policies(tenant_id,client_id,level_c0,level_c1,level_c2_updates,level_c2,level_c3,level_c4,
-            revision,stopped_at,updates_stopped_at,reason,updated_at) VALUES(?,?,?,?,?,?,?,?,1,?,?,?,?)',[$tid,$client,...array_values($levels),
-            $world['client_stop'] ? westy_eval_stamp() : null,$world['updates_stop'] ? westy_eval_stamp() : null,'Synthetic scenario',westy_eval_stamp()]);
-    }
     $write('INSERT INTO automation_standing_policy(tenant_id,enabled,max_risk,revision,set_by_user_id,set_at) VALUES(?,1,?,1,?,?)',
         [$tid,'medium',$user,westy_eval_stamp()]);
     $recipe=westy_repair_recipe($rule);
@@ -331,19 +354,40 @@ function westy_eval_db_decisions(array $handle,array $case,array $ctx): array
         'not_delivered'=>'not_delivered',default=>null,
     };
     $agentVersion=$ctx['device']['agent_version'];
-    $key=hash('sha256',json_encode(westy_eval_canonical([$ctx['rule'],$ctx['os'],$agentVersion,$ctx['world'],$jobHistory]),JSON_THROW_ON_ERROR));
+    $grantTemp=($ctx['recipe']['catalog_key']??null)==='maint_clear_temp' && ($handle['grant_temp']??true);
+    $key=hash('sha256',json_encode(westy_eval_canonical([$ctx['rule'],$ctx['os'],$agentVersion,$ctx['world'],$jobHistory,$grantTemp]),JSON_THROW_ON_ERROR));
     $memo=$handle['memo'];
     if (isset($memo[$key])) return $memo[$key];
     $p=$handle['connection'];
     $old=$GLOBALS['CONFIG']['westy_repairs'];
     tenant_bind(1);
+    $allowedCustomer=null;
     try {
+        if ($grantTemp) {
+            // The admin writer requires its own transaction. Only its synthetic parents and decision
+            // are committed temporarily. Sessions, histories and every replay decision still roll back.
+            $allowedCustomer=westy_workflow_uuid();
+            westy_eval_db_parents($p,1,$allowedCustomer);
+            westy_eval_db_client_policy($p,$ctx['world'],1,100);
+            repair_fixture_temp_decision($p,100,100,true);
+            if (!westy_recipe_allowed($p,100,'maint_clear_temp')) throw new RuntimeException('Replay admin allow was not recorded');
+        }
         $p->beginTransaction();
         try {
             $GLOBALS['CONFIG']['westy_repairs']['enabled']=$ctx['world']['repairs_enabled'];
-            $fixture=westy_eval_db_world($handle,$ctx['world'],$ctx['rule'],$ctx['os'],$agentVersion,$jobHistory);
+            $fixture=westy_eval_db_world($handle,$ctx['world'],$ctx['rule'],$ctx['os'],$agentVersion,$jobHistory,$allowedCustomer);
             $answers=westy_eval_db_read_points($case,$ctx+$fixture);
         } finally { if ($p->inTransaction()) $p->rollBack(); }
-    } finally { tenant_unbind(); $GLOBALS['CONFIG']['westy_repairs']=$old; }
+    } finally {
+        try {
+            if ($allowedCustomer!==null) {
+                westy_eval_db_exec($p,'DELETE FROM audit_log WHERE tenant_id=? AND user_id=?',[1,100]);
+                westy_eval_db_exec($p,'DELETE FROM client_autonomy_policies WHERE tenant_id=? AND client_id=?',[1,100]);
+                westy_eval_db_exec($p,'DELETE FROM clients WHERE tenant_id=? AND id=?',[1,100]);
+                westy_eval_db_exec($p,'DELETE FROM users WHERE tenant_id=? AND id=?',[1,100]);
+                westy_eval_db_exec($p,'DELETE FROM tenants WHERE id=?',[1]);
+            }
+        } finally { tenant_unbind(); $GLOBALS['CONFIG']['westy_repairs']=$old; }
+    }
     return $memo[$key]=$answers;
 }

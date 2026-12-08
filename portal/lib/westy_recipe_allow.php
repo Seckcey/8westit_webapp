@@ -118,8 +118,7 @@ function westy_recipe_allow_cancel_queued(PDO $pdo, int $clientId, string $catal
     if (!$pdo->inTransaction()) throw new LogicException('Recipe cancellation requires the Stop transaction.');
     if (!in_array($catalogKey, WESTY_ALLOW_RECIPES, true) || !isset(MP_SCRIPT_CATALOG_PINS[$catalogKey])) throw new DomainException('Unknown fix.');
     $tenant = tenant_require();
-    // Stop already owns the tenant and client locks. A consistent read of device membership
-    // avoids taking an agent lock in the reverse order. Receipt and saved-run links are immutable.
+    // Stop owns the tenant and client locks. This initial candidate list is a consistent read.
     $operator = repair_execution_required($pdo) ? " AND NOT EXISTS (SELECT 1 FROM repair_executions r
         WHERE r.tenant_id=c.tenant_id AND r.agent_id=j.agent_id AND r.job_id=j.id AND r.owner_kind='operator')" : '';
     $jobs = tenant_query($pdo, script_runs_legacy_sql($pdo, "SELECT j.id,j.agent_id,j.payload FROM clients c
@@ -133,8 +132,8 @@ function westy_recipe_allow_cancel_queued(PDO $pdo, int $clientId, string $catal
         }
     }
     // A poll that won the individual job row before expiry keeps its pickup.
-    // Scope the write to this device's current client. Only the already locked client is a locking-read
-    // target; linked saved runs are excluded by the legacy builder even if their candidate row changes.
+    // The UPDATE rechecks current client membership. At REPEATABLE READ its subquery may also
+    // hold shared locks on matching agents until Stop commits. Saved-run links remain excluded.
     $expire = tenant_prepare($pdo, script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired',output=?,finished_at=?
         WHERE id=? AND agent_id=? AND status='queued' AND picked_at IS NULL
         AND EXISTS (SELECT 1 FROM clients c JOIN agents a ON a.tenant_id=c.tenant_id AND a.client_id=c.id

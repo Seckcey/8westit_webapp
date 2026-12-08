@@ -12,10 +12,9 @@ mkdir($root.'/resources',0700);copy(__DIR__.'/../resources/endpoint-shell-policy
 foreach (glob(__DIR__.'/../lib/*.php') as $file) copy($file,$root.'/lib/'.basename($file));
 // Synthetic sign-in/CSRF boundary; the real sponsor POST, user locks, audit and writes run unchanged.
 require_once __DIR__.'/westy_s1_fixture.php';
+require_once __DIR__.'/repair_recipe_allow_fixture.php';
 require_once __DIR__.'/westy_s3_fixture.php';
-$auth=file_get_contents($root.'/lib/auth.php');
-$auth=str_replace(['function current_user(', 'function csrf_check('],['function s1_unused_current_user(', 'function s1_unused_csrf_check('],$auth);
-file_put_contents($root.'/lib/auth.php',$auth);
+s1_fixture_stage_auth($root);
 if(!defined('WESTY_QUEUE_TEST_BOOTSTRAP')){
     // This suite exercises the historical pre-capability pilot. S1 stop storage is
     // present, while capability availability remains the original synthetic absence.
@@ -147,7 +146,8 @@ $ddl=[
 "CREATE TABLE policy_assignments (id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,policy_id INT,scope_type VARCHAR(20),scope_id INT NULL,priority INT,is_enabled INT)",
 "CREATE TABLE westy_diag_sessions (id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED,user_id INT UNSIGNED,agent_id INT UNSIGNED,status VARCHAR(20),workflow_key CHAR(36),problem TEXT,report TEXT,permission_snapshot VARCHAR(10),created_at DATETIME DEFAULT CURRENT_TIMESTAMP,closed_at DATETIME NULL)",
 "CREATE TABLE westy_diag_probes (id INT UNSIGNED PRIMARY KEY,session_id INT UNSIGNED,script TEXT,script_sha256 CHAR(64),decision VARCHAR(20),job_id INT NULL)",
-"CREATE TABLE audit_log (id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED,user_id INT NULL,agent_id INT NULL,action VARCHAR(80),detail TEXT,ip VARCHAR(64),created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
+"CREATE TABLE audit_log (id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED,user_id INT NULL,agent_id INT NULL,action VARCHAR(64),detail TEXT,ip VARCHAR(64),created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    KEY idx_audit_created(created_at),KEY idx_audit_agent_created(agent_id,created_at),KEY idx_audit_tenant_created(tenant_id,created_at))",
 ];
 foreach($ddl as $sql) $p->exec($sql.' ENGINE=InnoDB');
 // Execute the real alert schema so recovery tests cannot invent a comparator/evidence column.
@@ -223,6 +223,11 @@ function approve(string $kind,int $id): void {
     $p->prepare("INSERT INTO automation_approval_decisions (tenant_id,subject_type,subject_id,fingerprint,decision) VALUES (1,?,?,?,'approved')")->execute([$kind,$id,$fp]); $p->commit();
 }
 s3_fixture_install($p);
+mp_test_execute_sql_file($p,mp_test_migration('westy_2026-12-09_recipe_allow_audit_index.sql'));
+// Unfenced internal-pilot readers need the pilot identity even in suites that stop at the bootstrap return.
+file_put_contents($root.'/resources/repair_reconciliation_20260917.json',json_encode([
+    'version'=>1,'tenant_id'=>1,'agent_id'=>1,'client_id'=>1,'customer_id'=>$customer,'hostname'=>'SYNTHETIC','jobs'=>[],
+],JSON_THROW_ON_ERROR));
 $standingOnly=in_array('--standing',$argv,true);
 if ($standingOnly || in_array('--standing-off',$argv,true) || in_array('--standing-empty',$argv,true)) {
     mp_test_execute_sql_file($p,mp_test_migration('2026-11-20_standing_script_approval.sql'));
@@ -296,6 +301,15 @@ $remote='working';
 $p->exec("UPDATE westy_alert_workflows SET remote_state='working',pending_payload=NULL");
 $script=script_get(1); $schedule=$p->query('SELECT * FROM script_schedules WHERE id=1')->fetch();
 $ctx=['kind'=>'schedule','subject_id'=>1,'fingerprint'=>mp_locked_fingerprint('schedule',$schedule,$script)];
+if ($standingOnly) {
+    $before=(int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn();
+    $reason=null;
+    try { mp_job_insert($p,1,null,'powershell',$script['body'],['execution'=>$ctx]); }
+    catch (RuntimeException $error) { $reason=$error->getMessage(); }
+    check($reason==='Execution authority changed before queueing' && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$before,
+        'standing script and automation approval alone cannot authorize a scheduled spooler repair');
+    approve('schedule',1);
+}
 $id=mp_job_insert($p,1,null,'powershell',$script['body'],['execution'=>$ctx]);
 $p->prepare("INSERT INTO automation_approval_decisions (tenant_id,subject_type,subject_id,fingerprint,decision) VALUES (1,'script',1,?,'rejected')")->execute([automation_approval_script_fingerprint($script)]);
 $p->beginTransaction(); check(!repair_execution_claim($p,$id,1),'revoked script approval stops scheduled delivery'); $p->commit();

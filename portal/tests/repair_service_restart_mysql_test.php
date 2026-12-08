@@ -90,6 +90,7 @@ $authority=static function() use ($p,$aid,$session):bool {
         return westy_repair_authority($p,(int)$session()['id'],$a,mp_lock_row($p,'scripts',(int)$a['script_id']));
     });
 };
+if ($scenario==='disk') repair_fixture_allow_temp_dispatch($p,$aid,$alert,1);
 check($jobs()===0 && !$cards() && $attempt()===null && $authority(),'open exact rule with approved material has authority '.$rule);
 $p->exec("UPDATE alerts SET status='resolved',resolved_at=UTC_TIMESTAMP() WHERE id=1");
 $closed=automation_dispatch_candidate($aid,$alert,1);

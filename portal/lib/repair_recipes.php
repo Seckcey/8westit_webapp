@@ -638,6 +638,7 @@ function westy_repair_temp_values(string $rule, array $attempt): ?array
         ? $parsed['values'] : null;
 }
 
+// Only a run from this Westy workflow session counts here. Revisit manual and scheduled runs for recipe 2.
 function westy_temp_cleanup_tried(PDO $pdo, int $agentId, int $sinceTs): bool
 {
     require_once __DIR__.'/automation_approval.php';

@@ -856,11 +856,13 @@ namespace MilepostTemp {
     }
     public sealed class Budget {
         public readonly Stopwatch Clock;
-        public Budget(Stopwatch clock) { Clock=clock; }
+        readonly int deadlineSeconds;
+        public Budget(Stopwatch clock, int deadlineSeconds) { Clock=clock; this.deadlineSeconds=deadlineSeconds; }
+        public bool Exhausted { get { return Clock.Elapsed.TotalSeconds >= deadlineSeconds || Scanned >= 200000; } }
         public readonly long Cutoff = DateTime.UtcNow.AddDays(-7).ToFileTimeUtc();
         public int Scanned;
         public void Check() {
-            if (Clock.Elapsed.TotalSeconds >= 240 || Scanned >= 200000) throw new InvalidOperationException("Scan limit.");
+            if (Exhausted) throw new InvalidOperationException("Scan limit.");
         }
     }
     // PowerShell 5.1 needs public cursor methods. Disposing early frees the active native listing buffer.
@@ -903,7 +905,7 @@ namespace MilepostTemp {
         static bool Missing(int status) { return status == unchecked((int)0xc0000034) || status == unchecked((int)0xc000000f); }
         // Only the drive root is absolute. Every other open is a single case-exact entry on its parent handle.
         public static SafeFileHandle Open(SafeFileHandle parent, string name, int access, int share, bool directory, bool missingOK) {
-            if (parent == null ? !System.Text.RegularExpressions.Regex.IsMatch(name, @"^\\\?\?\\[A-Za-z]:\\\z") :
+            if (parent == null ? !System.Text.RegularExpressions.Regex.IsMatch(name, @"^\\DosDevices\\[A-Za-z]:\\\z") :
                 String.IsNullOrEmpty(name) || name == "." || name == ".." || name.IndexOfAny(new char[]{'\\','/',':','\0'}) >= 0)
                 throw new ArgumentException("Invalid name.");
             using (Name n = new Name(name)) {
@@ -1057,7 +1059,7 @@ function Confirm-SignedOut($root) {
 # Walk from the volume handle, including every ancestor of the profile Temp. Pin the chain during delete.
 function Open-Root($root,[bool]$deleting,$chain) {
     $volume = [IO.Path]::GetPathRoot($root.Path)
-    $names = @('\??\' + $volume) + @($root.Path.Substring($volume.Length).Split('\'))
+    $names = @('\DosDevices\' + $volume) + @($root.Path.Substring($volume.Length).Split('\'))
     $ids = @()
     $parent = $null
     foreach ($name in $names) {
@@ -1143,7 +1145,7 @@ try {
     if ($os.SystemDrive -ine 'C:' -or $os.ProductType -notin 1,2,3) { throw 'Unsupported system.' }
     $disk = Read-Disk
     Get-FileApi
-    $budget = [MilepostTemp.Budget]::new($clock)
+    $budget = [MilepostTemp.Budget]::new($clock,100)
     $units = [Collections.Generic.List[object]]::new()
     $bytes = 0L
     $files = 0
@@ -1153,7 +1155,7 @@ try {
         try {
             $dir = Open-Root $root $false $chain
             $cursor = Read-Children $dir
-            while ($budget.Clock.Elapsed.TotalSeconds -lt 210 -and $budget.Scanned -lt 200000 -and $cursor.MoveNext()) {
+            while (!$budget.Exhausted -and $cursor.MoveNext()) {
                 $entry = $cursor.Current
                 if ((Test-Skip $entry) -or ($os.ProductType -ne 1 -and $entry.Directory)) { continue }
                 try { $unit = Measure-Unit $dir $entry } catch { continue }
@@ -1164,12 +1166,12 @@ try {
                 $bytes += $unit.Bytes
             }
         } catch {
-            if ($budget.Clock.Elapsed.TotalSeconds -lt 210 -and $budget.Scanned -lt 200000 -and $null -eq $root.Profile) { throw }
+            if (!$budget.Exhausted -and $null -eq $root.Profile) { throw }
         } finally {
             if ($null -ne $cursor) { $cursor.Dispose() }
             foreach ($handle in $chain) { $handle.Dispose() }
         }
-        if ($budget.Clock.Elapsed.TotalSeconds -ge 210 -or $budget.Scanned -ge 200000) { break }
+        if ($budget.Exhausted) { break }
     }
 } catch {
     'The system temporary folders could not be measured. Nothing was changed.'
@@ -1181,9 +1183,10 @@ if ($bytes -lt 100MB) {
     'Temporary files older than 7 days total less than 100 MB. Nothing was changed.'
     exit 0
 }
+$budget = [MilepostTemp.Budget]::new($clock,240)
 $counts = @{Removed=0}
 foreach ($candidate in $units) {
-    if ($budget.Clock.Elapsed.TotalSeconds -ge 210 -or $budget.Scanned -ge 200000) { break }
+    if ($budget.Clock.Elapsed.TotalSeconds -ge 210 -or $budget.Exhausted) { break }
     if ($candidate.Root.Halted) { continue }
     try {
         Remove-Unit $candidate.Root $candidate

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 require_once __DIR__.'/../lib/repair_recipes.php';
+require_once __DIR__.'/../lib/westy_cleanup_stop.php';
 require_once __DIR__.'/../lib/script_catalog.php';
 require_once __DIR__.'/../lib/self_healing.php';
 require_once __DIR__.'/../lib/ai_staff.php';
@@ -316,7 +317,13 @@ foreach (MP_RESTART_SERVICES as $name=>$entry) {
 foreach ($oldBodies as $key=>[$start,$digest]) {
     $entry = $entryByKey[$key];
     $body = $entry['body'];
-    $withoutProgress = preg_replace('/^\$ProgressPreference = \'SilentlyContinue\'\r?\n/m','',$body,1,$removed);
+    // Reconstruct the pre-prestate version from the catalog revision that actually introduced prestate.
+    $source = $body;
+    if ($key === 'maint_clear_temp') {
+        $source = str_replace(["\r\n","\r"],"\n",file_get_contents(__DIR__.'/fixtures/maint_clear_temp_pre_disk.ps1'));
+        ps_check(hash('sha256',$source) === MP_CLEANUP_PRE_DISK_TEMP_HASHES['lf'],'frozen pre-disk body digest');
+    }
+    $withoutProgress = preg_replace('/^\$ProgressPreference = \'SilentlyContinue\'\r?\n/m','',$source,1,$removed);
     ps_check($removed === 1,'R8 first-use progress line present');
     $begin = strpos($withoutProgress,$start);
     $marker = strpos($withoutProgress,"'MP-PRESTATE-V1 ");

@@ -42,6 +42,9 @@ if (!copy(__DIR__ . '/../cron/script_dispatch.php', $root . '/cron/script_dispat
     throw new RuntimeException('Dispatcher fixture setup failed');
 }
 
+require_once __DIR__.'/westy_s1_fixture.php';
+require_once __DIR__.'/repair_recipe_allow_fixture.php';
+s1_fixture_stage_auth($root);
 require $root . '/lib/automation_approval.php';
 require_once $root . '/lib/tenancy.php';
 require_once $root . '/lib/jobs.php';
@@ -49,8 +52,9 @@ $pdo = db();
 // The real cron now records operational receipts on its own independent connection.
 mp_test_execute_sql_file($pdo, mp_test_migration('2026-11-16_cron_heartbeats.sql'));
 foreach ([
-    'tenants (id INT PRIMARY KEY, status VARCHAR(20))',
-    'clients (id INT PRIMARY KEY, tenant_id INT, suite_customer_id CHAR(36))',
+    'users (id INT PRIMARY KEY, tenant_id INT, is_active INT, role VARCHAR(20))',
+    'tenants (id INT UNSIGNED PRIMARY KEY, status VARCHAR(20))',
+    'clients (id INT UNSIGNED PRIMARY KEY, tenant_id INT UNSIGNED, suite_customer_id CHAR(36))',
     'agents (id INT PRIMARY KEY, tenant_id INT, client_id INT, group_id INT, agent_uid VARCHAR(80),
         os_name VARCHAR(100), capabilities_json TEXT, agent_version VARCHAR(20), is_archived INT DEFAULT 0)',
     "jobs (id INT PRIMARY KEY AUTO_INCREMENT, agent_id INT, created_by INT NULL, job_type VARCHAR(40),
@@ -64,13 +68,15 @@ foreach ([
         subject_id INT, fingerprint CHAR(64), decision VARCHAR(20), KEY (tenant_id, subject_type, subject_id))',
     'script_dispatch_links (job_id INT PRIMARY KEY, schedule_id INT, script_id INT, agent_id INT)',
     'audit_log (id INT PRIMARY KEY AUTO_INCREMENT, tenant_id INT, user_id INT, agent_id INT,
-        actor_type VARCHAR(20), ai_staff_id INT, action VARCHAR(64), detail TEXT, ip VARCHAR(45), created_at DATETIME DEFAULT CURRENT_TIMESTAMP)',
+        actor_type VARCHAR(20), ai_staff_id INT, on_behalf_of_user_id INT, case_owner_user_id INT, action VARCHAR(64), detail TEXT, ip VARCHAR(45), created_at DATETIME DEFAULT CURRENT_TIMESTAMP)',
     'westy_device_cleanup_stops (tenant_id INT, agent_id INT, client_id INT, customer_id CHAR(36),
         agent_identity_sha256 CHAR(64), stopped INT, revision INT, PRIMARY KEY (tenant_id, agent_id))',
 ] as $definition) {
     $pdo->exec('CREATE TABLE ' . $definition . ' ENGINE=InnoDB');
 }
 
+mp_test_execute_sql_file($pdo,mp_test_migration('westy_2026-12-09_recipe_allow_audit_index.sql'));
+$pdo->exec("INSERT INTO users VALUES(1,1,1,'admin')");
 $pdo->exec("INSERT INTO tenants VALUES (1, 'active'), (2, 'active')");
 $customer = '11111111-1111-4111-8111-111111111111';
 $pdo->prepare('INSERT INTO clients VALUES (1, 1, ?), (2, 2, ?)')->execute([$customer, $customer]);
@@ -140,8 +146,13 @@ $due = $progress($mixed);
 $dispatch('recipe_not_allowed=1');
 $check($jobsFor($mixed) === [] && $progress($mixed) === $due,
     'Missing client allow leaves the global schedule due with no jobs or run count');
-$pdo->prepare("INSERT INTO audit_log(tenant_id,user_id,actor_type,action,detail) VALUES(1,1,'user','client_recipe_allow',?)")
-    ->execute([westy_recipe_allow_detail(1,'maint_clear_temp',MP_SCRIPT_CATALOG_PINS['maint_clear_temp'],'allowed')]);
+require_once $root.'/lib/client_autonomy.php';
+tenant_bind(1);
+try {
+    repair_fixture_install_temp_policy($pdo,1);
+    repair_fixture_temp_decision($pdo,1,1,true);
+    $check(westy_recipe_allowed($pdo,1,'maint_clear_temp'),'Administrator granted the scheduled cleanup for client 1');
+} finally { tenant_unbind(); }
 $pdo->prepare('INSERT INTO clients VALUES (12,1,?)')->execute([$customer]);
 $pdo->exec('UPDATE agents SET client_id=12 WHERE tenant_id=1 AND id=7');
 $job = static fn(int $id, string $language, string $body): array => [

@@ -50,6 +50,26 @@ if (isset($argv[1])) {
     require __DIR__.'/westy_recipe_allow_path_cases.php';
     exit($failures ? 1 : 0);
 }
+// Give the optimizer representative selectivity, with ordinary audit rows in both tenant ranges.
+require_once __DIR__.'/recipe_allow_explain_fixture.php';
+$p->beginTransaction();
+try {
+    $event=$p->prepare('INSERT INTO audit_log(tenant_id,action,detail) VALUES(?,?,?)');
+    for ($i=0;$i<2048;$i++) $event->execute([1+$i%2,'ordinary_'.intdiv($i%80,2),'Synthetic audit history']);
+    $p->commit();
+} finally { if ($p->inTransaction()) $p->rollBack(); }
+$p->query('ANALYZE TABLE audit_log')->fetchAll();
+$planReader=new PDO($dsn.';dbname='.$schema,$config['db']['user'],$config['db']['pass'],
+    $options+[PDO::ATTR_STATEMENT_CLASS=>[RecipeAllowReadStatement::class]]);
+$checkPlan=static function(bool $present) use($planReader,$expect): void {
+    $planReader->beginTransaction();
+    try {
+        $read=recipe_fixture_explain_read($planReader,1,'maint_clear_temp');
+        $expect($read['allowed']===$present && $read['indexed'],
+            'exact FOR SHARE reader uses idx_audit_tenant_action_id '.($present?'with':'without').' an allow: '.json_encode($read['plan']));
+    } finally { $planReader->rollBack(); }
+};
+$checkPlan(false);
 // Only the expected form refusal counts. Storage and runtime errors fail the suite.
 $succeeds = static function (callable $write): bool {
     try { $write(); return true; } catch (DomainException) { return false; }
@@ -79,12 +99,12 @@ foreach (['maint_clear_temp'] as $key) {
     foreach (['unmarked'=>[], 'auto probe'=>['execution'=>['kind'=>'westy','session_id'=>1,'probe_id'=>1]],
         'sessionless'=>['execution'=>['kind'=>'automation','subject_id'=>1]],
         'session'=>['execution'=>['kind'=>'automation','subject_id'=>1,'session_id'=>1]],
-        'schedule'=>['execution'=>['kind'=>'schedule','subject_id'=>1]]] as $entry=>$options) {
+        'schedule'=>['execution'=>['kind'=>'schedule','subject_id'=>1]]] as $entry=>$mintOptions) {
         $p->beginTransaction();
         try {
             $before = (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn();
             $typed = false;
-            try { mp_job_insert($p, 1, null, 'powershell', $body, $options); }
+            try { mp_job_insert($p, 1, null, 'powershell', $body, $mintOptions); }
             catch (WestyRecipeNotAllowed) { $typed = true; }
             catch (RuntimeException|LogicException) { /* A different refusal fails the assertion. */ }
             $expect($typed && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn() === $before,
@@ -140,6 +160,7 @@ foreach (['maint_clear_temp'] as $key) {
     $expect(!$succeeds(fn()=>client_autonomy_recipe_allow($p, 1, $revision, 'other', 'Test request')), 'unknown recipe refuses');
     $expect($succeeds(fn()=>client_autonomy_recipe_allow($p, 1, $revision, $key, 'Reviewed test fix')) && $allowed(),
         "$key administrator allows and the committed audit decision reads true");
+    $checkPlan(true);
     $baseId = 210;
     foreach (['unmarked','manual without receipt','operator receipt','saved run','picked','unrelated'] as $offset=>$kind) {
         $id = $baseId + $offset;
@@ -164,10 +185,12 @@ foreach (['maint_clear_temp'] as $key) {
     $GLOBALS['s1_fixture_user'] = ['id'=>71, 'role'=>'tech', 'tenant_id'=>1];
     $other->beginTransaction();
     try {
-        $other->query('SELECT id FROM agents WHERE tenant_id=1 AND id=4 FOR UPDATE')->fetchColumn();
+        $other->query('SELECT id FROM agents WHERE tenant_id=1 AND id=4 FOR SHARE')->fetchColumn();
+        $other->query('SELECT id FROM agents WHERE tenant_id=1 AND id=3 FOR UPDATE')->fetchColumn();
+        $other->query('SELECT id FROM agents WHERE tenant_id=2 AND id=2 FOR UPDATE')->fetchColumn();
         $p->exec('SET SESSION innodb_lock_wait_timeout=2');
         $expect($succeeds(fn()=>client_autonomy_recipe_stop($p, 1, 0, $key, 'Stop test fix')) && !$allowed(),
-            "$key technician can stop with a stale revision while another transaction holds an agent row");
+            "$key technician can stop with a stale revision while another reader holds a shared lock on the matching agent");
     } finally { $other->rollBack(); }
     $jobs = $p->prepare('SELECT status,output FROM jobs WHERE agent_id=? AND id BETWEEN ? AND ? ORDER BY id');
     $jobs->execute([1,$baseId,$baseId+5]);

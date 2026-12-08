@@ -52,7 +52,8 @@ function client_autonomy_reason(string $reason):string
 }
 
 /** Every act owns its tenant transaction. Identity is taken only from the signed-in session and
- * rechecked under lock. Settings never lock agents or queues while holding the policy row.
+ * rechecked under lock. Recipe Stop's cancellation UPDATE can hold shared agent membership locks
+ * alongside the client policy lock until commit.
  */
 function client_autonomy_write(PDO $pdo,int $client,bool $admin,callable $write):mixed
 {
