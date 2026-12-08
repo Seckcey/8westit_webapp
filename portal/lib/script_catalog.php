@@ -850,8 +850,9 @@ namespace MilepostTemp {
         public bool Directory { get { return (Attributes & 16) != 0; } }
         public bool Skip { get { return (Attributes & (0x400 | 0x1000 | 0x40000 | 0x400000 | 0x40)) != 0; } }
         public bool Same(Entry e) {
+            // NTFS can list a directory with size zero while its own handle reports the index size.
             return e != null && Id == e.Id && Created == e.Created && Written == e.Written &&
-                Changed == e.Changed && Size == e.Size && Attributes == e.Attributes;
+                Changed == e.Changed && Attributes == e.Attributes && (Directory || Size == e.Size);
         }
     }
     public sealed class Budget {
@@ -1100,7 +1101,7 @@ function Remove-Unit($root,$candidate) {
             $h = Open-Entry $dir $entry.Name 0x10000 0
             $handles.Add([pscustomobject]@{Handle=$h; Parent=$dir; Entry=$entry})
         }
-        # Repeat the complete listing with all files held. Ignore last access time only.
+        # Repeat the complete listing with all files held, then verify each file on its handle.
         $second = Open-Root $root $true $chain
         $child = @([MilepostTemp.Nt]::Children($second,$budget,$candidate.Name))
         if ($child.Count -ne 1) { return }

@@ -215,6 +215,10 @@ try {
     $later = Make-Dir (Join-Path $root 'new-after-measure')
     $initial = Make-File (Join-Path $later 'original.tmp')
     Age $later
+    $resizeUnit = Make-Dir (Join-Path $root 'resize-after-measure')
+    $resized = Make-File (Join-Path $resizeUnit 'length.tmp') 16
+    $resizeSibling = Make-File (Join-Path $resizeUnit 'sibling.tmp')
+    Age $resizeUnit
     $swap = Make-Dir (Join-Path $root 'swap')
     $child = Make-Dir (Join-Path $swap 'child')
     $swapSibling = Make-File (Join-Path $swap 'sibling.tmp')
@@ -265,6 +269,9 @@ try {
     $result = Run-Fixture {
         $fixtureState.DuringMeasure = [IO.File]::Exists($large)
         [IO.File]::WriteAllText((Join-Path $later 'new.tmp'), 'after measurement')
+        $stream = [IO.File]::OpenWrite($resized)
+        try { $stream.SetLength(32) } finally { $stream.Dispose() }
+        Age $resized; Age $resizeUnit
         ($fixtureState.Profiles | Where-Object SID -eq ($sid+'1002')).Loaded = $true
         $fixtureState.LoadBeforeUnit = $sid+'1003'
         $moved = Join-Path $outside 'moved-child'
@@ -292,6 +299,8 @@ try {
     Expect 'offline attribute drops the whole unit' ([IO.File]::Exists($offlineFile) -and [IO.File]::Exists($offlineSibling))
     Expect 'hard link loses only the temp name' (![IO.File]::Exists($hard) -and [IO.File]::Exists($untouched))
     Expect 'file written after measure keeps the unit' ([IO.File]::Exists($initial) -and [IO.File]::Exists((Join-Path $later 'new.tmp')))
+    Expect 'file size changing with identical timestamps keeps the whole unit' ([IO.File]::Exists($resized) -and
+        [IO.FileInfo]::new($resized).Length -eq 32 -and [IO.File]::Exists($resizeSibling))
     Expect 'signed-out profile can release old temp files' (![IO.File]::Exists($signedOut))
     Expect 'profile loaded after measure deletes nothing' ([IO.File]::Exists($login))
     Expect 'Loaded flips before a unit' ([IO.File]::Exists($unitLogin))
@@ -332,6 +341,32 @@ try {
         Expect '301 separate units are removed in one run' ($result.Exit -eq 0 -and $result.Lines -ccontains 'Temporary files removed: 301.' -and
             @($files | Where-Object { [IO.File]::Exists($_) }).Count -eq 0)
 
+        $folderRoot = Make-Dir (Join-Path $windows 'FolderTemp')
+        $ordinary = Make-Dir (Join-Path $folderRoot 'installer')
+        $null = Make-File (Join-Path $ordinary '0.tmp') 110MB
+        foreach ($i in 1..7) { $null = Make-File (Join-Path $ordinary "$i.tmp") 0 }
+        foreach ($i in 1..5) {
+            $name = '00000000-0000-0000-0000-{0:D12}.tmp' -f $i
+            $null = Make-File (Join-Path $ordinary $name) 0
+        }
+        Age $ordinary
+        Write-FixtureRecipe $folderRoot
+        $result = Run-Fixture
+        Expect 'folder with eight short and five long file names is completely emptied and kept' ($result.Exit -eq 0 -and
+            $result.Lines -ccontains 'Temporary files removed: 13.' -and [IO.Directory]::Exists($ordinary) -and
+            [IO.Directory]::GetFileSystemEntries($ordinary).Count -eq 0)
+
+        $thousand = Make-Dir (Join-Path $folderRoot 'large-unit')
+        $null = Make-File (Join-Path $thousand '000-big.tmp') 110MB
+        for ($i = 1; $i -lt 1000; $i++) { $null = Make-File (Join-Path $thousand "$i.tmp") 0 }
+        Age $thousand
+        $result = Run-Fixture
+        $measured = if ($result.Lines[0] -like 'MP-PRESTATE-V1 *') { $result.Lines[0].Substring(15) | ConvertFrom-Json }
+        Expect '1000-file 110 MiB unit is measured and removed whole with its folder kept' ($result.Exit -eq 0 -and
+            $measured.candidate_files -eq 1000 -and $measured.candidate_bytes -eq 110MB -and
+            $result.Lines -ccontains 'Temporary files removed: 1000.' -and [IO.Directory]::Exists($thousand) -and
+            [IO.Directory]::GetFileSystemEntries($thousand).Count -eq 0)
+
         $limited = Make-Dir (Join-Path $windows 'LimitedTemp')
         $big = Make-File (Join-Path $limited '000-big.tmp') 110MB
         foreach ($n in 1..64) { [IO.File]::WriteAllText((Join-Path $limited ("recent-{0:D3}.tmp" -f $n)), 'fresh') }
@@ -348,25 +383,36 @@ try {
 
         $capRoot = Make-Dir (Join-Path $windows 'CapTemp')
         Write-FixtureRecipe $capRoot
-        $overSize = Make-Dir (Join-Path $capRoot 'oversize')
-        for ($i = 0; $i -lt 2001; $i++) { $null = Make-File (Join-Path $overSize "$i.tmp") 0 }
-        Age $overSize
+        $boundary = Make-Dir (Join-Path $capRoot 'file-count-boundary')
+        for ($i = 0; $i -lt 2000; $i++) { $null = Make-File (Join-Path $boundary "$i.tmp") 0 }
+        Age $boundary
+        $result = Run-Fixture
+        $measured = if ($result.Lines[0] -like 'MP-PRESTATE-V1 *') { $result.Lines[0].Substring(15) | ConvertFrom-Json }
+        Expect 'a 2000-file unit is listed in full' ($result.Exit -eq 0 -and $measured.candidate_files -eq 2000)
+        $null = Make-File (Join-Path $boundary '2000.tmp') 0
+        Age $boundary
         $levels = @(Make-Dir (Join-Path $capRoot 'overdepth'))
         for ($i = 0; $i -lt 17; $i++) { $levels += Make-Dir (Join-Path $levels[-1] 'd') }
         $deep = Make-File (Join-Path $levels[-1] 'deep.tmp') 0
         for ($i = $levels.Count-1; $i -ge 0; $i--) { Age $levels[$i] }
         $result = Run-Fixture
         $measured = if ($result.Lines[0] -like 'MP-PRESTATE-V1 *') { $result.Lines[0].Substring(15) | ConvertFrom-Json }
-        Expect '2001-file and depth-17 units drop as a whole' ($result.Exit -eq 0 -and $null -ne $measured -and $measured.candidate_files -eq 0 -and [IO.File]::Exists($deep))
-        # Flat files exercise the candidate limit independently of directory eligibility.
-        for ($i = 0; $i -lt 50001; $i++) {
-            $null = Make-File (Join-Path $capRoot ("small-{0:D5}.tmp" -f $i)) 0
+        Expect '2001-file and depth-17 units drop as a whole' ($result.Exit -eq 0 -and $null -ne $measured -and
+            $measured.candidate_files -eq 0 -and [IO.Directory]::GetFiles($boundary).Count -eq 2001 -and [IO.File]::Exists($deep))
+
+        $fileCapRoot = Make-Dir (Join-Path $windows 'FileCapTemp')
+        Write-FixtureRecipe $fileCapRoot
+        for ($i = 0; $i -lt 51; $i++) {
+            $unit = Make-Dir (Join-Path $fileCapRoot ("unit-{0:D2}" -f $i))
+            $count = if ($i -lt 50) { 1000 } else { 1 }
+            for ($j = 0; $j -lt $count; $j++) { $null = Make-File (Join-Path $unit "$j.tmp") 0 }
+            Age $unit
         }
         # For the lab deletion run, name the large file 000-big.tmp. Here it comes after the tiny files.
-        $lateBig = Make-File (Join-Path $capRoot 'zzz-big.tmp') 110MB
+        $lateBig = Make-File (Join-Path $fileCapRoot 'zzz-big.tmp') 110MB
         $result = Run-Fixture
         $measured = if ($result.Lines[0] -like 'MP-PRESTATE-V1 *') { $result.Lines[0].Substring(15) | ConvertFrom-Json }
-        Expect '50001 candidates stop cleanly at the file cap' ($result.Exit -eq 0 -and $measured.candidate_files -eq 50000)
+        Expect '50001 nested candidates stop at exactly 50000 files' ($result.Exit -eq 0 -and $measured.candidate_files -eq 50000)
         $belowFloor = $measured.candidate_bytes -eq 0 -and [IO.File]::Exists($lateBig) -and
             $result.Lines -ccontains 'Temporary files older than 7 days total less than 100 MB. Nothing was changed.'
         if (!$belowFloor) { Write-Output ("File cap fixture: " + ($result.Lines -join ' | ')) }

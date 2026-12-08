@@ -14,19 +14,22 @@ $expect = static function (bool $ok, string $name) use (&$failures): void {
 $catalog = array_column(mp_builtin_script_catalog(), null, 'key');
 $policy = ['enabled'=>1, 'max_risk'=>'medium', 'revision'=>1, 'tenant_id'=>1];
 $expect(WESTY_ALLOW_RECIPES === ['maint_clear_temp', 'fix_compact_os'], 'only the two reviewed fixes may be allowed');
-foreach (['maint_clear_temp'] as $key) {
-    $entry = $catalog[$key] ?? null;
-    $expect($entry !== null, "$key has a reviewed catalog body");
-    if ($entry === null) continue;
-    $script = standing_test_script($entry);
+$expect(isset($catalog['maint_clear_temp']), 'maint_clear_temp has a reviewed catalog body');
+foreach ($catalog as $key=>$entry) {
     $lf = str_replace(["\r\n", "\r"], "\n", $entry['body']);
     $lines = explode("\n", $lf);
     $first = array_shift($lines);
     $mixed = $mixedCR = $first;
     foreach ($lines as $i=>$line) {
         $mixed .= ($i % 2 ? "\n" : "\r\n").$line;
-        $mixedCR .= ["\r\n", "\r", "\n"][$i % 3].$line;
+        // With an empty intervening line, a lone CR must never combine with the next LF.
+        $mixedCR .= ["\r\n", "\n", "\r"][$i % 3].$line;
     }
+    $expect(str_replace(["\r\n", "\r"], "\n", $mixedCR) === $lf
+        && westy_recipe_allow_key_for_payload($mixedCR) === westy_recipe_allow_key_for_payload($lf),
+        "$key mixed line endings preserve every line and the original payload identity");
+    if ($key !== 'maint_clear_temp') continue;
+    $script = standing_test_script($entry);
     foreach ([
         'LF'=>[$lf, true, true], 'CRLF'=>[str_replace("\n", "\r\n", $lf), true, true],
         'mixed LF+CRLF'=>[$mixed, true, true], 'lone CR'=>[str_replace("\n", "\r", $lf), true, false],

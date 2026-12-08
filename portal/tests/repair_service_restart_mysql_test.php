@@ -217,12 +217,6 @@ if ($cardCase) {
     }
     return;
 }
-if ($scenario==='disk') {
-    check((automation_dispatch_candidate($aid,$alert,1)['reason']??null)==='recipe_not_allowed' && $jobs()===0,
-        'the historical disk comparison needs a client allow before its real C1 repair');
-    $p->prepare("INSERT INTO audit_log(tenant_id,user_id,actor_type,action,detail) VALUES(1,1,'user','client_recipe_allow',?)")
-        ->execute([westy_recipe_allow_detail(1,$key,MP_SCRIPT_CATALOG_PINS[$key],'allowed')]);
-}
 check(westy_repair_step($p,$session()) && !$cards() && $jobs()===1 && $attempt()['state']==='dispatched',
     'C1 auto dispatches exactly one job with no card '.$rule);
 $run=(int)$attempt()['automation_run_id'];

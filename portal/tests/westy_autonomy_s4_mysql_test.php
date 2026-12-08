@@ -158,18 +158,17 @@ check($ready[3]['review']['rules']==='auto'&&$ready[3]['review']['decision']==='
     &&westy_autonomy_gate($p,$ready[0],$install,$ready[3],true)==='run','T19 the exact non-restarting install proceeds under an automatic hold');
 $job=$dispatch($ready,$install);$deliver($job);
 
-// The pinned recipe can also arrive as an automatically reviewed free-form probe.
+// Free-form alert review applies its own text limit before it can reserve a job.
 $resetS4();$q=$startS1();
 $cleanup=array_column(mp_builtin_script_catalog(),'body','key')['maint_clear_temp'];
-$ready=$prepare($q,$cleanup);
-$blocked=false;
-try { $dispatch($ready,$cleanup); } catch (WestyRecipeNotAllowed) { $blocked=true; }
-check($blocked && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'unallowed auto-decided native probe cannot mint the pinned body');
+check(strlen($cleanup)>ENDPOINT_SHELL_LIMIT,'the exact pinned cleanup exceeds the free-form review limit');
+check(!westy_recipe_allowed($p,1,'maint_clear_temp'),'the probe starts without a client allow');
+s4m_reason(fn()=>$prepare($q,$cleanup),'sensitive_text');
+check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'over-limit probe creates no job without an allow');
 s4m_post($p,fn()=>client_autonomy_recipe_allow($p,1,1,'maint_clear_temp','Approved for the scoped device'));
-$ready=$prepare($q,$cleanup); // The allow advanced the client revision. Review the same bytes against it.
-$job=$dispatch($ready,$cleanup);
-check($job>0 && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===1,'the same reviewed native probe mints once after the client allow');
-$authorityControl($job);$deliver($job);
+check(westy_recipe_allowed($p,1,'maint_clear_temp'),'the administrator allowed this exact cleanup pin');
+s4m_reason(fn()=>$prepare($q,$cleanup),'sensitive_text');
+check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'the same over-limit probe creates no job after the allow');
 s4m_post($p,fn()=>client_autonomy_recipe_stop($p,1,0,'maint_clear_temp','End of native probe case'));
 
 // T22: unattended C4, real review, reservation, native claim/start, accounting and result.
