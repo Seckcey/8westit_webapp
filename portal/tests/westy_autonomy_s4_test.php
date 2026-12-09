@@ -368,8 +368,8 @@ s4_check(westy_probe_classify($mislabelled)['class']==='read_only'&&westy_autono
     &&westy_autonomy_class($install,$stage)==='C2-updates'&&westy_autonomy_class($known)==='C0','T11 server classification');
 foreach(westy_repair_recipes() as $recipe){
     // Clearing every user's queued print jobs is irreversible and uses the client's C2 setting.
-    $expectedClass=in_array($recipe['catalog_key'],['maint_clear_print_queue','fix_restart_overdue','fix_component_cleanup_low_disk'],true)?'C2':'C1';
-    s4_check($recipe['action_class']===$expectedClass&&$recipe['max_level']==='auto'&&array_key_exists('rollback',$recipe)&&array_key_exists('prestate_probe',$recipe)
+    $expectedClass=in_array($recipe['catalog_key'],['maint_clear_print_queue','fix_restart_overdue','fix_component_cleanup_low_disk','fix_compact_os'],true)?'C2':'C1';
+    s4_check($recipe['action_class']===$expectedClass&&$recipe['max_level']===($recipe['catalog_key']==='fix_compact_os'?'propose':'auto')&&array_key_exists('rollback',$recipe)&&array_key_exists('prestate_probe',$recipe)
         &&isset(westy_repair_prestate_kinds()[$recipe['prestate_probe']])
         &&($recipe['rollback']===null||isset(westy_repair_rollbacks()[$recipe['rollback']]))
         &&preg_match('/\A[a-z][a-z0-9_]{1,63}\z/D',$recipe['service_code'])===1,'T10 recipe metadata');
@@ -546,6 +546,12 @@ $before=$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn();
 ob_start();include $root.'/public/client_autonomy.php';$html=ob_get_clean();
 s4_check(str_contains($html,'Fixes that may run by themselves')&&str_contains($html,'value="recipe_stop"')
     &&str_contains($html,'Not allowed'),'actual client page renders the cleanup decision');
+foreach (['fix_compact_os'=>false,'maint_clear_temp'=>true] as $key=>$canAllow) {
+    $matched=preg_match('~name="catalog_key" value="'.preg_quote($key,'~').'">(.*?)</form>~s',$html,$form);
+    s4_check($matched===1 && str_contains($form[1],'value="recipe_stop"')
+        && str_contains($form[1],'value="recipe_allow"')===$canAllow
+        && ($canAllow || str_contains($form[1],'A technician approves each run.')),'actual administrator controls for '.$key);
+}
 s4_check(str_contains($html,'&lt;script&gt;Client&lt;/script&gt;')&&str_contains($html,'&lt;b&gt;Sponsor&lt;/b&gt;')&&str_contains($html,'&lt;img src=x&gt;')&&!str_contains($html,'<img src=x>'),'T12 actual page escapes client, sponsor and signer');
 s4_check(str_contains($html,'as SYSTEM')&&str_contains($html,'for work Westy does by itself')
     &&str_contains($html,"In a technician's own chat, Westy always asks")&&str_contains($html,'queue a person starts by hand')

@@ -57,7 +57,7 @@
       var li = node('li', '', String(item.id) === String(q.active_item_id) ? 'is-active' : '');
       li.append(node('h4', item.position + '. ' + targetName(item)));
       li.append(node('p', item.alert_message));
-      var waitingForYou = (data.approvals || (a ? [a] : [])).some(function (p) { return String(p.item_id) === String(item.id) && p.status === 'pending' && !p.expired; });
+      var waitingForYou = (data.approvals || (a ? [a] : [])).some(function (p) { return String(p.item_id) === String(item.id) && p.status === 'pending' && !p.expired && !p.window_message; });
       var state = itemState(item, waitingForYou), line = node('p', '', 'mp-item-state');
       line.append(node('span', state[0], state[1])); line.append(node('span', item.message, 'muted small'));
       li.append(line);
@@ -85,14 +85,14 @@
       // the button's own rule uses: already approved, expired, the queue not running, or waiting for you.
       var waiting = a.status === 'pending' && !a.expired;
       var held = waiting && q.status !== 'running';
-      expiry.textContent = timeLeft(a) + (held ? (q.status === 'paused' ? ' · Resume the queue to approve.' : ' · This queue is no longer running.') : '');
+      expiry.textContent = (a.window_message ? a.window_message + ' ' : '') + timeLeft(a) + (held ? (q.status === 'paused' ? ' · Resume the queue to approve.' : ' · This queue is no longer running.') : '');
       expiry.title = a.expires_at + ' UTC';
       expiry.classList.toggle('is-expired', !!a.expired);
       var state = field('westy-approval-state');
       state.textContent = a.status === 'approved' ? 'Approved' : a.expired ? 'Expired'
-        : q.status === 'paused' ? 'Queue paused' : q.status !== 'running' ? 'Queue ' + String(q.status).replaceAll('_', ' ') : 'Needs your approval';
-      state.className = a.status === 'approved' ? 'tag tag-done' : waiting && !held ? 'tag tag-queued' : 'tag';
-      card.querySelector('[data-command="approve"]').disabled = a.expired || a.status !== 'pending' || q.status !== 'running';
+        : a.window_message ? 'Outside approval hours' : q.status === 'paused' ? 'Queue paused' : q.status !== 'running' ? 'Queue ' + String(q.status).replaceAll('_', ' ') : 'Needs your approval';
+      state.className = a.status === 'approved' ? 'tag tag-done' : waiting && !held && !a.window_message ? 'tag tag-queued' : 'tag';
+      card.querySelector('[data-command="approve"]').disabled = !!a.window_message || a.expired || a.status !== 'pending' || q.status !== 'running';
       card.querySelector('[data-command="deny"]').disabled = a.status !== 'pending';
       field('westy-approval-title').textContent = a.status === 'approved' ? 'Approved — waiting for revalidation' : 'Review this action';
       card.querySelectorAll('button[data-command]').forEach(function (b) { b.dataset.approval = a.id; b.dataset.item = a.item_id; });

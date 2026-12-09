@@ -331,6 +331,8 @@ function client_autonomy_consent_revoke(PDO $pdo,int $client,int $id):void
 
 function client_autonomy_recipe_allow(PDO $pdo, int $client, int $revision, string $catalogKey, string $reason): void
 {
+    // Any future unattended rollout needs fresh consent. Earlier allow rows must never count.
+    if ($catalogKey === 'fix_compact_os') throw new DomainException('A technician approves each CompactOS run.');
     if (!in_array($catalogKey, WESTY_ALLOW_RECIPES, true) || !isset(MP_SCRIPT_CATALOG_PINS[$catalogKey])) throw new DomainException('Unknown fix.');
     client_autonomy_write($pdo, $client, true, static function (array $actor, array $old) use ($pdo, $client, $revision, $catalogKey, $reason): void {
         if (!function_exists('ai_staff_current')) require_once __DIR__.'/ai_staff.php';

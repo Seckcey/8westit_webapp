@@ -45,7 +45,10 @@ function westy_case_parse_line(string $marker, mixed $kind, ?array $fields, stri
         if (!$accepted) return $invalid;
         $values[$key] = $value;
     }
-    if (in_array($kind, ['system_temp_space','component_cleanup','data_drive_recycle'], true) && $values['free_bytes'] > $values['size_bytes']) return $invalid;
+    if (in_array($kind, ['system_temp_space','component_cleanup','compact_os','data_drive_recycle'], true) && $values['free_bytes'] > $values['size_bytes']) return $invalid;
+    if ($kind === 'compact_os' && (($values['decision'] === 'act') !== ($values['reason'] === 'act')
+        || ($values['decision'] === 'act' && (!$values['workstation'] || !$values['on_ac'] || $values['cpu_class'] !== 'standard'
+            || $values['state'] !== 'not_compact' || $values['estimate_bytes'] < 1073741824)))) return $invalid;
     // One comparison rejects extra, repeated or reordered keys, whitespace and escaped spellings.
     $canonical = json_encode($values, JSON_THROW_ON_ERROR);
     if ($canonical !== $json) return $invalid;

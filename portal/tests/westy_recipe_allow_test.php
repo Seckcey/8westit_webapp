@@ -14,7 +14,7 @@ $expect = static function (bool $ok, string $name) use (&$failures): void {
 $catalog = array_column(mp_builtin_script_catalog(), null, 'key');
 $policy = ['enabled'=>1, 'max_risk'=>'medium', 'revision'=>1, 'tenant_id'=>1];
 $expect(WESTY_ALLOW_RECIPES === ['maint_clear_temp', 'fix_compact_os'], 'only the two reviewed fixes may be allowed');
-$expect(isset($catalog['maint_clear_temp']), 'maint_clear_temp has a reviewed catalog body');
+foreach (WESTY_ALLOW_RECIPES as $key) $expect(isset($catalog[$key]), "$key has a reviewed catalog body");
 foreach ($catalog as $key=>$entry) {
     $lf = str_replace(["\r\n", "\r"], "\n", $entry['body']);
     $lines = explode("\n", $lf);
@@ -28,7 +28,7 @@ foreach ($catalog as $key=>$entry) {
     $expect(str_replace(["\r\n", "\r"], "\n", $mixedCR) === $lf
         && westy_recipe_allow_key_for_payload($mixedCR) === westy_recipe_allow_key_for_payload($lf),
         "$key mixed line endings preserve every line and the original payload identity");
-    if ($key !== 'maint_clear_temp') continue;
+    if (!in_array($key, WESTY_ALLOW_RECIPES, true)) continue;
     $script = standing_test_script($entry);
     foreach ([
         'LF'=>[$lf, true, true], 'CRLF'=>[str_replace("\n", "\r\n", $lf), true, true],
@@ -45,6 +45,9 @@ foreach ($catalog as $key=>$entry) {
 }
 $customer = file_get_contents(__DIR__.'/../resources/customer_system_temp.ps1');
 $expect(is_string($customer) && westy_recipe_allow_key_for_payload($customer) === null, 'customer cleanup matches no allow pin');
+$undo = $catalog['undo_compact_os']['body'] ?? null;
+$expect(is_string($undo) && westy_recipe_allow_key_for_payload($undo) === null, 'manual CompactOS undo matches no allow pin');
+
 $key = 'maint_clear_temp';
 $pin = MP_SCRIPT_CATALOG_PINS[$key];
 $prefix = "client=1 recipe=$key pin=$pin state=";

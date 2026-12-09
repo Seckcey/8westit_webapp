@@ -69,6 +69,10 @@ try{
         foreach (mp_builtin_script_catalog() as $entry) {
             $key=$entry['key'];
             if (!in_array($key,WESTY_ALLOW_RECIPES,true) || !isset(MP_SCRIPT_CATALOG_PINS[$key])) continue;
+            if ($key==='fix_compact_os') {
+                $recipeRows[$key]=[$entry['name'],'Compresses Windows system files after temporary cleanup between 20:00 and 04:00 on the computer clock.','A technician approves each run.'];
+                continue;
+            }
             $decision=westy_recipe_allow_decision(db(),$clientId,$key);
             $state='Not allowed';
             if ($decision['state']==='changed') $state='Needs a new decision: this fix changed';
@@ -167,9 +171,9 @@ layout_header('Autonomy',$user);
 <input type="hidden" name="catalog_key" value="<?= e($key) ?>">
 <h3><?= e($name) ?></h3><p><?= e($description) ?></p><p><?= e($state) ?></p>
 <?php if($state==='Not allowed'): ?><p class="muted small"><?= e($limitLabels['allow']) ?>.</p><?php endif; ?>
-<label for="reason-<?= e($key) ?>">Reason (required to allow this fix)</label>
+<label for="reason-<?= e($key) ?>"><?= $key==='fix_compact_os'?'Reason (optional)':'Reason (required to allow this fix)' ?></label>
 <input id="reason-<?= e($key) ?>" name="reason" maxlength="255">
-<?php if($admin): ?><button type="submit" name="action" value="recipe_allow">Allow</button><?php endif; ?>
+<?php if($admin && $key!=='fix_compact_os'): ?><button type="submit" name="action" value="recipe_allow">Allow</button><?php endif; ?>
 <button type="submit" name="action" value="recipe_stop" data-confirm="Stop allowing this fix?"
  data-confirm-body="Runs of this fix that are waiting to start will be cancelled, including one you started yourself.">Stop allowing</button>
 </form>

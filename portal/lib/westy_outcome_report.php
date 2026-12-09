@@ -10,7 +10,7 @@ function westy_outcome_family(string $rule):string
     if (in_array($rule,['baseline:cpu','baseline:mem'],true)) return $rule;
     $family=explode(':',$rule,2)[0];
     return in_array($family,['cpu','mem','disk_pct','disk_free_gb','svc_running','proc_running','av_signature_age_days',
-        'custom_restart_overdue_days','custom_component_cleanup_due','custom_print_jobs_stuck','agent_update_stalled',
+        'custom_restart_overdue_days','custom_component_cleanup_due','custom_compact_os_due','custom_print_jobs_stuck','agent_update_stalled',
         'win_patch_install_failed','eventlog_error_count','script_signal','native_failed_services','offline'],true)?$family:'other';
 }
 

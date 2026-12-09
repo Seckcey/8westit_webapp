@@ -1,7 +1,7 @@
 <?php
 /** An explicit device cleanup Stop, never a consequence of a hardware finding. Default: Allow. */
 declare(strict_types=1);
-const MP_CLEANUP_CATALOG_KEYS=['maint_clear_temp','maint_empty_recycle_bin','maint_reset_wu_cache','maint_component_cleanup','fix_component_cleanup_low_disk','maint_clear_browser_caches','maint_milepost_disposable_staging_cleanup',
+const MP_CLEANUP_CATALOG_KEYS=['maint_clear_temp','maint_empty_recycle_bin','maint_reset_wu_cache','maint_component_cleanup','fix_component_cleanup_low_disk','fix_compact_os','maint_clear_browser_caches','maint_milepost_disposable_staging_cleanup',
     'maint_recycle_cleanup_d','maint_recycle_cleanup_e','maint_recycle_cleanup_f','maint_recycle_cleanup_g','maint_recycle_cleanup_h'];
 // Historical identity for Stop only. A catalog update can replace the saved body while an
 // older job still exists. Native receipts can retain any of the three textarea line endings.

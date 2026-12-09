@@ -198,6 +198,15 @@ $gib = 1073741824;
 $pre = ['free_bytes'=>2*$gib, 'size_bytes'=>100*$gib, 'candidate_files'=>10, 'candidate_bytes'=>$gib];
 $state = westy_repair_prestate_parse($free, 'disk_free_gb:C:', 'MP-PRESTATE-V1 '.json_encode($pre));
 $attempt = ['prestate_state'=>$state['state'], 'prestate_json'=>$state['json'], 'prestate_sha256'=>$state['sha256']];
+$compactValues = ['free_bytes'=>2*$gib, 'size_bytes'=>100*$gib, 'estimate_bytes'=>2*$gib];
+$gain = westy_repair_compact_gain($compactValues, 4, 'disk_free_gb');
+$compactRule = 'custom_compact_os_due:C:';
+$compact = westy_repair_recipe($compactRule);
+$compactJson = json_encode(['kind'=>'compact_os', 'free_bytes'=>2*$gib, 'size_bytes'=>100*$gib, 'state'=>'not_compact',
+    'estimate_bytes'=>2*$gib, 'cpu_class'=>'standard', 'workstation'=>false, 'on_ac'=>true,
+    'decision'=>'none', 'reason'=>'server'], JSON_THROW_ON_ERROR);
+$refusal = ['prestate_state'=>'captured', 'prestate_json'=>$compactJson, 'prestate_sha256'=>hash('sha256', $compactJson)];
+$compactNote = trim(westy_repair_compact_failure_note($compactRule, $refusal, 'done', 1));
 $expected = [
     'temp reclaimed bytes use the free-space delta'=>westy_repair_reclaimed_bytes($pre, 'disk_free_gb', 3) === $gib,
     'temp reclaimed bytes clamp a loss at zero'=>westy_repair_reclaimed_bytes($pre, 'disk_free_gb', 1) === 0,
@@ -205,6 +214,20 @@ $expected = [
     'temp sub-resolution percentage gain omitted'=>westy_repair_reclaimed_bytes($pre, 'disk_pct', 97.5) === null,
     'temp exit one reports that nothing could be removed'=>trim(westy_repair_temp_failure_note('disk_free_gb:C:', $attempt, 'done', 1)) === 'No temporary file could be removed.',
     'temp exit zero has no failure note'=>westy_repair_temp_failure_note('disk_free_gb:C:', $attempt, 'done', 0) === '',
+    'CompactOS gain uses independently measured bytes'=>($gain['gain_bytes'] ?? null) === 2*$gib,
+    'CompactOS ticket formats the measured gain'=>westy_repair_compact_gain_note($gain['gain_bytes'])==='C: gained about 2.0 GB.'
+        && westy_repair_compact_gain_note(null)==='Free-space gain could not be measured.',
+    'CompactOS server refusal explains the captured reason once without an undo'=>$compactNote==='CompactOS refused to start. This run changed nothing. CompactOS is unavailable on a server.',
+    'a lost exit code preserves the captured refusal'=>trim(westy_repair_compact_failure_note($compactRule,$refusal,'expired',null))===$compactNote,
+    'CompactOS unverified refusal supplies no reason'=>westy_repair_compact_failure_note($compactRule,
+        array_replace($refusal, ['prestate_sha256'=>str_repeat('0',64)]), 'done', 1) === '',
+    'CompactOS gain clamps a loss'=>westy_repair_compact_gain($compactValues,1,'disk_free_gb')===['state'=>'insufficient','gain_bytes'=>0],
+    'CompactOS needs half the estimate'=>westy_repair_compact_gain($compactValues,2.75,'disk_free_gb')['state']==='insufficient'
+        && westy_repair_compact_gain($compactValues,3,'disk_free_gb')['state']==='sufficient',
+    'CompactOS missing gain is unknown'=>westy_repair_compact_gain([], null, 'disk_free_gb') === ['state'=>'unknown', 'gain_bytes'=>null],
+    'CompactOS only verifies a clear zero'=>is_array($compact) && westy_repair_sample_healthy($compact, 'none', 0)
+        && westy_repair_sample_healthy($compact, 'none', '0') && !westy_repair_sample_healthy($compact, 'none', 1)
+        && !westy_repair_sample_healthy($compact, 'none', 2) && !westy_repair_sample_healthy($compact, 'critical', 0),
 ];
 $command = escapeshellarg(PHP_BINARY).' '.escapeshellarg(__FILE__).' --temp-history';
 passthru($command, $historyExit);

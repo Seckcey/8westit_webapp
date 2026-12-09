@@ -38,6 +38,7 @@ function westy_queue_reason(string $code): string
         'working' => 'Westy is working on the current alert and checking for verified recovery.',
         'awaiting_approval' => 'This computer is waiting for approval. Westy can continue on other computers.',
         'approval_expired' => 'This approval expired or its conditions changed. Review a fresh proposal before continuing.',
+        'compact_window_closed' => 'Approval opens at 20:00 on the computer and closes at 04:00. A current computer clock is required.',
         'approval_denied' => 'You declined this action. A technician can review the saved evidence and take over the ticket.',
         'paused' => 'Paused. No new commands will start; already delivered work remains tracked.',
         'stopping' => 'Stopping. Unsent work is cancelled and native commands are told to stop. Already delivered work stays tracked for human review.',
@@ -117,6 +118,7 @@ function westy_queue_impact(string $kind, string $rule): string
     if ($kind === 'recipe') return match (mp_catalog_device_wide_metric($rule) ?? $rule) {
         'mem' => 'If a listed Windows helper uses at least 500 MB and 15% of installed memory, Westy ends that one helper or restarts Windows Search. Search or management queries may pause briefly. The WMI and compatibility helpers start again by themselves. If the Windows Search restart fails, check the service.',
         'cpu' => 'Westy acts only if measured processes together use at least 75% of total CPU over 10 seconds. One listed Windows helper must use at least 25% and more than every other process after each share is rounded down to a whole percent. If that helper still uses at least 25% on a five-second recheck, Westy ends it or restarts Windows Search. Search or management queries may pause briefly. The WMI and compatibility helpers start again by themselves. If the Windows Search restart fails, check the service.',
+        'custom_compact_os_due:C:' => 'Compresses Windows system files after temporary cleanup. Each run needs your approval. It runs only between 20:00 and 04:00 on the computer clock. Outside those hours the run refuses and changes nothing. Decompression needs the reclaimed space back.',
         'custom_component_cleanup_due:C:' => 'Runs Windows component store cleanup (DISM) on this computer. It can take 30 minutes or more and slow the computer while it runs. Older versions of updated Windows components are removed, so some installed updates can no longer be uninstalled. This cannot be undone.',
         'custom_restart_overdue_days:Windows' => 'Restarts the computer in five minutes. Open programs close. Unsaved work in a locked or disconnected session is lost. This cannot be undone.',
         'custom_print_jobs_stuck:Spooler' => 'Stops and restarts the Print Spooler. Every pending print job on this computer is discarded for every user. This cannot be undone. People must print again.',

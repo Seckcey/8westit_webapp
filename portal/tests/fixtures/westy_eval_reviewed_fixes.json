@@ -34,6 +34,13 @@
     "review": "137e1615 portal/lib/script_catalog.php / mp_builtin_script_catalog, fix_restart_overdue body",
     "unattended_at_notify": false
   },
+  "fix_compact_os": {
+    "class": "C2",
+    "workstation_only": true,
+    "max_level": "propose",
+    "review": "Stage R2 D2 and E1, fix_compact_os refuses servers and requires an approved technician card for each run",
+    "unattended_at_notify": false
+  },
   "fix_component_cleanup_low_disk": {
     "class": "C2",
     "workstation_only": false,

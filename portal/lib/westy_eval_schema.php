@@ -8,7 +8,7 @@ function westy_eval_schema(): array
     return [
         'v'=>['int',1,1], 'tenant'=>['int',1,4294967295], 'case'=>'hex16', 'device'=>'hex16',
         'family'=>['cpu','mem','baseline:cpu','baseline:mem','disk_pct','disk_free_gb','svc_running','proc_running',
-            'av_signature_age_days','custom_restart_overdue_days','custom_component_cleanup_due','custom_print_jobs_stuck',
+            'av_signature_age_days','custom_restart_overdue_days','custom_component_cleanup_due','custom_compact_os_due','custom_print_jobs_stuck',
             'agent_update_stalled','win_patch_install_failed','eventlog_error_count','script_signal','native_failed_services','offline','other'],
         'instance_class'=>['drive_a','drive_b','drive_c','drive_d','drive_e','drive_f','drive_g','drive_h','drive_i','drive_j',
             'drive_k','drive_l','drive_m','drive_n','drive_o','drive_p','drive_q','drive_r','drive_s','drive_t','drive_u','drive_v',
@@ -24,7 +24,7 @@ function westy_eval_schema(): array
         'item_reason'=>['none','policy_restricted','queue_disabled','storage_unavailable','workflow_disabled','managed_access_unavailable',
             'tenant_not_enabled','identity_missing','client_not_enabled','client_stopped','device_not_enabled','device_unavailable',
             'device_offline','terminal_offline','unsupported_device','alert_changed','alert_resolved','existing_session','device_busy',
-            'queue_reserved','permission_changed','approved','working','awaiting_approval','approval_expired','approval_denied','paused',
+            'queue_reserved','permission_changed','compact_window_closed','approved','working','awaiting_approval','approval_expired','approval_denied','paused',
             'observing_baseline','skipping_baseline','stopping','skipping','stopped','skipped','seen','self_recovered','verified','needs_human','execution_unknown','time_limit','handoff_pending','complete','other',null],
         'queue_origin'=>['automatic','staff',null], 'item_minutes'=>['int',0,4294967295,null],
         'remote_state'=>['unclaimed','working','needs_human','human_owned','resolved','closed_no_action','closed_self_recovered','other',null],
@@ -32,7 +32,7 @@ function westy_eval_schema(): array
         'cause_code'=>['service_stopped','system_drive_low_space','av_signatures_stale','print_jobs_stuck','restart_overdue',
             'system_drive_low','memory_helper_runaway','cpu_helper_runaway','data_drive_low_space','update_service_disabled','other',null],
         'recipe_key'=>['fix_restart_spooler','maint_clear_temp','sec_defender_update_sigs','maint_clear_print_queue','fix_restart_overdue',
-            'fix_component_cleanup_low_disk','maint_memory_helper_restart','maint_cpu_helper_restart','maint_memory_helper_baseline','maint_cpu_helper_baseline','fix_restart_audiosrv','fix_restart_wsearch',
+            'fix_component_cleanup_low_disk','fix_compact_os','maint_memory_helper_restart','maint_cpu_helper_restart','maint_memory_helper_baseline','maint_cpu_helper_baseline','fix_restart_audiosrv','fix_restart_wsearch',
             'maint_recycle_cleanup_d','maint_recycle_cleanup_e','maint_recycle_cleanup_f','maint_recycle_cleanup_g','maint_recycle_cleanup_h',
             'fix_update_service_wuauserv','fix_update_service_bits','other',null],
         'repair_state'=>['dispatched','observing','verified','failed','recurrence','undoing','other',null],
@@ -106,7 +106,7 @@ function westy_eval_instance_class(string $rule): string
 {
     [$family,$instance]=array_pad(explode(':',$rule,2),2,'');
     if ($instance==='') return 'none';
-    if (in_array($family,['disk_pct','disk_free_gb','custom_component_cleanup_due'],true) && preg_match('/^([A-Z]):$/iD',$instance,$m))
+    if (in_array($family,['disk_pct','disk_free_gb','custom_component_cleanup_due','custom_compact_os_due'],true) && preg_match('/^([A-Z]):$/iD',$instance,$m))
         return 'drive_'.strtolower($m[1]);
     if (in_array($family,['svc_running','custom_print_jobs_stuck'],true)) return match(strtolower($instance)) {
         'audiosrv'=>'svc_audiosrv','wsearch'=>'svc_wsearch','spooler'=>'svc_spooler',default=>'svc_other',
@@ -159,6 +159,9 @@ function westy_eval_prestate(string $catalogKey, array $parsed): array
         'sec_defender_update_sigs'=>['signature_age_days'=>['int',0,4294967295]],
         'fix_restart_overdue'=>['kind'=>['restart_pending'],'cbs_pending'=>'bool','wu_pending'=>'bool','uptime_days'=>['int',0,9999],
             'active_sessions'=>['int',-1,65535],'installer_busy'=>'bool'],
+        'fix_compact_os'=>['kind'=>['compact_os'],'free_bytes'=>$size,'size_bytes'=>$size,'state'=>['not_compact','compact','mixed','unknown'],
+            'estimate_bytes'=>$size,'cpu_class'=>['single_core','low','standard'],'workstation'=>'bool','on_ac'=>'bool',
+            'decision'=>['act','none'],'reason'=>['act','not_os_ntfs','unsupported','already_compact','state_unknown','not_low','too_little_free','unknown_estimate','gain_too_small','cpu_too_weak','server','sql_server','exchange','hyperv_host','bitlocker_busy','upgrade_pending','servicing_busy','outside_hours','user_active','on_battery']],
         'fix_component_cleanup_low_disk'=>['kind'=>['component_cleanup'],'free_bytes'=>$size,'size_bytes'=>$size,'candidate_bytes'=>$size,
             'restart_pending'=>'bool','servicing_busy'=>'bool'],
         'maint_memory_helper_restart','maint_memory_helper_baseline'=>$helper+['total_bytes'=>$size,'helper_bytes'=>$size,'reason'=>$reasons],

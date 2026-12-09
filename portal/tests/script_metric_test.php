@@ -12,6 +12,7 @@ $GLOBALS['metric_alerts_on'] = true;
 $GLOBALS['metric_evaluations'] = [];
 function alerts_enabled(): bool { return (bool)$GLOBALS['metric_alerts_on']; }
 function tenant_require(): int { return 1; }
+function tenant_prepare(PDO $pdo,string $sql): PDOStatement { return $pdo->prepare($sql); }
 function alerts_evaluate(PDO $pdo, int $agentId, array $samples, string $now): void
 {
     $GLOBALS['metric_evaluations'][] = [$agentId, $samples, $now];
@@ -177,6 +178,24 @@ foreach ([0,1] as $flag) {
         script_metric_handle_completion($pdo,10,5,'done','MP-METRIC: '.$cleanupKey.'='.$flag);
         $expected=$scheduled && $payload===$cleanupBody && $exit===0?[[$cleanupKey,'C:',(float)$flag]]:[];
         t('only the exact successful scheduled check credits cleanup '.$flag,($GLOBALS['metric_evaluations'][0][1]??[])===$expected);
+    }
+}
+$cleanupKey='custom_compact_os_due';
+$cleanupBody=array_column(mp_builtin_script_catalog(),'body','key')['diag_compact_os_due'];
+$finishedAt=gmdate('Y-m-d H:i:s',time()-1);
+foreach (['0','1','2','3','-1','-0','+1','1.0','0.0','01','00','1e0','1e-600','0:C:'] as $literal) {
+    $expected=in_array($literal,['0','1','2'],true)?[[$cleanupKey,'C:',(float)$literal]]:[];
+    t('CompactOS metric literal '.$literal,script_metric_eval('MP-METRIC: '.$cleanupKey.'='.$literal)===$expected);
+}
+t('a device cannot assign even the correct drive instance',script_metric_eval('MP-METRIC: '.$cleanupKey.':C:=1')===[]);
+foreach ([0,1,2] as $flag) {
+    foreach ([[$cleanupBody,true,0],[$cleanupBody.' ',true,0],[$body,true,0],[$checkBody,true,0],[$cleanupBody,false,0],
+              [$cleanupBody,true,1],[$cleanupBody,true,null]] as [$payload,$scheduled,$exit]) {
+        $pdo=$reset(); $pdo->fetchQueue=$scheduled?[['schedule_id'=>7,'script_id'=>13],['payload'=>$payload,'exit_code'=>$exit,'finished_at'=>$finishedAt]]:[];
+        script_metric_handle_completion($pdo,10,5,'done','MP-METRIC: '.$cleanupKey.'='.$flag);
+        $expected=$scheduled && $payload===$cleanupBody && $exit===0?[[$cleanupKey,'C:',(float)$flag]]:[];
+        t('only the exact successful scheduled check credits CompactOS '.$flag,($GLOBALS['metric_evaluations'][0][1]??[])===$expected
+            && $pdo->executed[0]['params']===[1,5,10] && (!$expected || $GLOBALS['metric_evaluations'][0][2]===$finishedAt));
     }
 }
 $pdo = $reset();

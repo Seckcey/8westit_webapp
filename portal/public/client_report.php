@@ -145,6 +145,7 @@ function cr_rule_name(string $key): string
     if ($metric === 'proc_running') return $what !== '' ? 'Program not running: ' . $what : 'A watched program is not running';
     if ($metric === 'custom_restart_overdue_days') return 'Restart overdue';
     if ($metric === 'custom_component_cleanup_due') return 'System drive cleanup due';
+    if ($metric === 'custom_compact_os_due') return 'Windows system compression due';
     if ($metric === 'custom_print_jobs_stuck') return 'Print jobs stuck';
     if (preg_match('/^custom_(.+)$/', $metric, $m) === 1) return 'Custom check: ' . str_replace('_', ' ', $m[1]) . $on;
     // Anything else: the name the Alerts page already uses for this measure, when it has one.

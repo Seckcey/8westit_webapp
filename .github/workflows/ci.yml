@@ -60,6 +60,9 @@ jobs:
       - name: Exercise component cleanup with synthetic disk and servicing readings
         shell: powershell
         run: ./portal/tests/repair_component_cleanup_test.ps1
+      - name: Exercise CompactOS with synthetic Windows readings
+        shell: powershell
+        run: ./portal/tests/repair_compact_os_test.ps1
       - name: Exercise memory recovery with synthetic processes and services
         shell: powershell
         run: ./portal/tests/repair_memory_helper_test.ps1
@@ -525,6 +528,7 @@ jobs:
           php portal/tests/maintenance_window_purpose_mysql_test.php
           php portal/tests/repair_component_cleanup_mysql_test.php
           php portal/tests/westy_recipe_allow_mysql_test.php
+          php portal/tests/repair_compact_os_mysql_test.php
           php portal/tests/repair_service_restart_mysql_test.php
           php portal/tests/self_heal_device_wide_migration_mysql_test.php
           php portal/tests/self_heal_baseline_migration_mysql_test.php

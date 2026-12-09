@@ -1,9 +1,9 @@
 {
   "label_review": {
-    "status": "approved",
-    "reviewer": "claude-family",
-    "date": "2026-12-07",
-    "sha256": "557e3efdf5784054015e9ed5c73fca84e3bf10d78bac4b5259abb2b919b73875"
+    "status": "draft",
+    "reviewer": null,
+    "date": null,
+    "sha256": null
   },
   "rules": [
     {
@@ -790,6 +790,7 @@
         "recipe_key": [
           "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
+          "fix_compact_os",
           "maint_clear_print_queue"
         ],
         "recipe_check_ready": true

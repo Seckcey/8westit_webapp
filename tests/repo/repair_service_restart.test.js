@@ -25,7 +25,7 @@ test('the two service identities and rendered Git bytes are closed', () => {
   }
 });
 
-test('only the three service restarts and exact update-service, overdue, whole-computer helper and data-drive repairs may observe a resolved alert after delivery', () => {
+test('only the three service restarts and exact update-service, CompactOS, overdue, whole-computer helper and data-drive repairs may observe a resolved alert after delivery', () => {
   const registry = read('portal/lib/repair_recipes.php').split('function westy_repair_recipe(')[0];
   const literals = [...registry.matchAll(/'([^']+)'\s*=>\s*\[([^[\]]*)\]/g)]
     .filter(([, , fields]) => /'value_kind'\s*=>\s*'service'/.test(fields)).map(m => m[1]);
@@ -40,6 +40,7 @@ test('only the three service restarts and exact update-service, overdue, whole-c
     "if ($e['lineage_valid'] && $e['alert_status']==='resolved' && $e['job_status']==='done' "
     + "&& ((westy_repair_recipe($e['rule_key'])['value_kind']??null)==='service' "
     + "|| ($job && (mp_catalog_window_restart($e['rule_key'], $job['payload']) "
+    + "|| mp_catalog_compact_os($e['rule_key'], $job['payload']) "
     + "|| mp_catalog_update_service($e['rule_key'], $job['payload']) "
     + "|| mp_catalog_device_wide_helper($e['rule_key'], $job['payload']) "
     + "|| mp_catalog_data_drive_cleanup($e['rule_key'], $job['payload'])))) "
@@ -51,7 +52,7 @@ test('only the three service restarts and exact update-service, overdue, whole-c
   assert.ok(queue.includes("BINARY a.rule_key=? AND a.status='resolved'") && queue.includes("$job['id'],$item['rule_key']"));
   assert.ok(queue.replace(/\s+/g, ' ').includes(
     "if (($recipe['value_kind'] ?? null) !== 'service' && !mp_catalog_window_restart($item['rule_key'], $job['payload']) "
-    + "&& !mp_catalog_update_service($item['rule_key'], $job['payload']) && !$deviceWide && !mp_catalog_data_drive_cleanup($item['rule_key'], $job['payload'])) return false;"));
+    + "&& !mp_catalog_compact_os($item['rule_key'], $job['payload']) && !mp_catalog_update_service($item['rule_key'], $job['payload']) && !$deviceWide && !mp_catalog_data_drive_cleanup($item['rule_key'], $job['payload'])) return false;"));
   const catalog = read('portal/lib/script_catalog.php');
   const windowRule = catalog.split('function mp_catalog_window_restart(')[1].split('\n}')[0];
   assert.ok(windowRule.includes("if ($rule !== 'custom_restart_overdue_days:Windows') return false;"));

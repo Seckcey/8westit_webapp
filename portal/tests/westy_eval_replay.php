@@ -59,7 +59,7 @@ function westy_eval_input(bool $ok,string $field): void
 function westy_eval_world(array $record,array $overrides=[]): array
 {
     $caps = array_fill_keys(['diagnostics','automatic_diagnostics','alert_automation','low_risk_actions','temporary_cleanup',
-        'print_repair','computer_restart','component_cleanup','file_access','system_tools','shell_commands','screen_read','computer_use'],true)
+        'print_repair','computer_restart','component_cleanup','compact_os','file_access','system_tools','shell_commands','screen_read','computer_use'],true)
         + ['automatic_updates'=>false,'network_topology'=>false];
     $counts = ['tenant'=>0,'client'=>0,'device_rule'=>0];
     $state = ['open'=>null,'granted'=>0,'granted_keys'=>[],'last_granted_at'=>null,'final'=>null,'last_result'=>null,'last_send_at'=>null,'conflicts'=>0];

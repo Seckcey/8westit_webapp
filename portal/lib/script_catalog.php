@@ -755,6 +755,511 @@ $lowNow = $free -lt 5368709120L -or ($size - $free) * 100L -gt $size * 95L
 $lowAfterTemp = $afterTemp -lt 5368709120L -or ($size - $afterTemp) * 100L -gt $size * 95L
 $due = $lowNow -and $lowAfterTemp
 PS;
+    // Shared read-only measurements keep the scheduled check, repair and manual undo on the same byte scale.
+    $compactClock = <<<'PS'
+$launchClock = [Diagnostics.Stopwatch]::StartNew()
+PS;
+    $compactDisk = <<<'PS'
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+function Get-SystemDisk {
+    $disk = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='C:'" -OperationTimeoutSec 5 -ErrorAction Stop
+    if ($env:SystemDrive -ine 'C:' -or $disk.DeviceID -ine 'C:' -or $disk.DriveType -ne 3 -or
+        $disk.FileSystem -ine 'NTFS' -or $null -eq $disk.FreeSpace -or $disk.FreeSpace -lt 0 -or
+        $disk.Size -le 0 -or $disk.Size -gt 9007199254740992L -or $disk.FreeSpace -gt $disk.Size) { throw 'Invalid disk.' }
+    $disk
+}
+function Get-SpaceEstimate {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $directories = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    foreach ($path in 'C:\Windows\System32','C:\Windows\SysWOW64') {
+        $directories.Push([IO.DirectoryInfo]::new($path))
+    }
+    $count = 0
+    $bytes = 0L
+    while ($directories.Count) {
+        $directory = $directories.Pop()
+        if ($timer.Elapsed.TotalSeconds -ge 60) { throw 'Estimate timed out.' }
+        if ($directory.Attributes -band 1024) { throw 'Unexpected directory link.' }
+        foreach ($entry in $directory.EnumerateFileSystemInfos()) {
+            if (++$count -gt 200000 -or $timer.Elapsed.TotalSeconds -ge 60) { throw 'Estimate limit.' }
+            if ($entry.Attributes -band 1024) { continue }
+            if ($entry.Attributes -band 16) {
+                $directories.Push($entry)
+            } elseif ($entry.Extension -in '.exe','.dll','.sys','.mui') {
+                if ($entry.Length -lt 0 -or $entry.Length -gt 9007199254740992L - $bytes) { throw 'Invalid file size.' }
+                $bytes += $entry.Length
+            }
+        }
+    }
+    if ($timer.Elapsed.TotalSeconds -ge 60) { throw 'Estimate timed out.' }
+    [long][Math]::Floor(([decimal]$bytes * 3) / 10)
+}
+PS;
+    $compactTemp = <<<'PS'
+function Add-TempReader {
+    if ('MilepostCompactTemp.Nt' -as [type]) { return }
+    Add-Type -TypeDefinition @'
+using System;
+using System.Diagnostics;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace MilepostCompactTemp {
+    public sealed class Entry {
+        public string Name;
+        public long Id, Created, Written, Changed, Size;
+        public int Attributes;
+        public bool Directory { get { return (Attributes & 16) != 0; } }
+        public bool Skip { get { return (Attributes & (0x400 | 0x1000 | 0x40000 | 0x400000 | 0x40)) != 0; } }
+        public bool Same(Entry e) {
+            // NTFS can list a directory with size zero while its own handle reports the index size.
+            return e != null && Id == e.Id && Created == e.Created && Written == e.Written &&
+                Changed == e.Changed && Attributes == e.Attributes && (Directory || Size == e.Size);
+        }
+    }
+    public sealed class Budget {
+        public readonly Stopwatch Clock;
+        readonly int deadlineSeconds;
+        public Budget(Stopwatch clock, int deadlineSeconds) { Clock=clock; this.deadlineSeconds=deadlineSeconds; }
+        public bool Exhausted { get { return Clock.Elapsed.TotalSeconds >= deadlineSeconds || Scanned >= 200000; } }
+        public readonly long Cutoff = DateTime.UtcNow.AddDays(-7).ToFileTimeUtc();
+        public int Scanned;
+        public void Check() {
+            if (Exhausted) throw new InvalidOperationException("Scan limit.");
+        }
+    }
+    // PowerShell 5.1 needs public cursor methods. Disposing early frees the active native listing buffer.
+    public sealed class Cursor : IDisposable {
+        readonly IEnumerator<Entry> entries;
+        public Cursor(SafeFileHandle directory, Budget limit) { entries=Nt.Children(directory,limit).GetEnumerator(); }
+        public Entry Current { get { return entries.Current; } }
+        public bool MoveNext() { return entries.MoveNext(); }
+        public void Dispose() { entries.Dispose(); }
+    }
+    public static class Nt {
+        [StructLayout(LayoutKind.Sequential)]
+        struct UnicodeName { public ushort Length, Maximum; public IntPtr Buffer; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct ObjectAttributes { public int Length; public IntPtr Root, Name; public uint Flags; public IntPtr Security, Quality; }
+        [StructLayout(LayoutKind.Sequential)]
+        struct IoStatus { public IntPtr Status, Information; }
+        [DllImport("ntdll.dll")]
+        static extern int NtCreateFile(out SafeFileHandle handle, uint access, ref ObjectAttributes attr, out IoStatus io,
+            IntPtr allocation, uint fileAttributes, uint share, uint disposition, uint options, IntPtr ea, uint eaLength);
+        [DllImport("ntdll.dll")]
+        static extern int NtQueryDirectoryFile(SafeFileHandle handle, IntPtr ev, IntPtr apc, IntPtr context,
+            out IoStatus io, IntPtr data, int length, int kind, byte single, IntPtr name, byte restart);
+        [DllImport("ntdll.dll")]
+        static extern int NtQueryInformationFile(SafeFileHandle handle, out IoStatus io, [Out] byte[] data, int length, int kind);
+
+        sealed class Name : IDisposable {
+            readonly IntPtr chars;
+            public readonly IntPtr Pointer;
+            public Name(string value) {
+                ushort length = checked((ushort)(value.Length * 2));
+                chars = Marshal.StringToHGlobalUni(value);
+                Pointer = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(UnicodeName)));
+                Marshal.StructureToPtr(new UnicodeName { Length=length, Maximum=length, Buffer=chars }, Pointer, false);
+            }
+            public void Dispose() { Marshal.FreeHGlobal(Pointer); Marshal.FreeHGlobal(chars); }
+        }
+        // Only the drive root is absolute. Every other open is a single case-exact entry on its parent handle.
+        public static SafeFileHandle OpenDirectory(SafeFileHandle parent, string name) {
+            if (parent == null ? !System.Text.RegularExpressions.Regex.IsMatch(name, @"^\\DosDevices\\[A-Za-z]:\\\z") :
+                String.IsNullOrEmpty(name) || name == "." || name == ".." || name.IndexOfAny(new char[]{'\\','/',':','\0'}) >= 0)
+                throw new ArgumentException("Invalid name.");
+            using (Name n = new Name(name)) {
+                var attr = new ObjectAttributes { Length=Marshal.SizeOf(typeof(ObjectAttributes)), Name=n.Pointer,
+                    Root=parent == null ? IntPtr.Zero : parent.DangerousGetHandle() };
+                IoStatus io; SafeFileHandle h;
+                // List and read attributes, share read/write/delete, open an existing directory without following its reparse point.
+                int status = NtCreateFile(out h, 0x100081, ref attr, out io, IntPtr.Zero, 0, 7,
+                    1, 0x200021, IntPtr.Zero, 0);
+                GC.KeepAlive(parent);
+                if (status == 0) return h;
+                if (h != null) h.Dispose();
+                throw new InvalidOperationException("Open refused.");
+            }
+        }
+        static byte[] Info(SafeFileHandle h, int kind, int length) {
+            IoStatus io; byte[] data = new byte[length];
+            if (NtQueryInformationFile(h, out io, data, length, kind) != 0) throw new InvalidOperationException("Metadata unavailable.");
+            return data;
+        }
+        public static Entry Stat(SafeFileHandle h) {
+            byte[] basic = Info(h, 4, 40), size = Info(h, 5, 24);
+            return new Entry { Id=BitConverter.ToInt64(Info(h, 6, 8),0), Created=BitConverter.ToInt64(basic,0),
+                Written=BitConverter.ToInt64(basic,16), Changed=BitConverter.ToInt64(basic,24),
+                Size=BitConverter.ToInt64(size,8), Attributes=BitConverter.ToInt32(basic,32) };
+        }
+        // FILE_ID_BOTH_DIR_INFORMATION contains all measurement data, including metadata for held files.
+        public static IEnumerable<Entry> Children(SafeFileHandle dir, Budget limit) {
+            const int length = 65536;
+            IntPtr buf = Marshal.AllocHGlobal(length);
+            try {
+                byte first = 1;
+                while (true) {
+                    limit.Check(); IoStatus io;
+                    int status = NtQueryDirectoryFile(dir, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, out io, buf, length,
+                        37, 0, IntPtr.Zero, first);
+                    if (status == unchecked((int)0x80000006)) break;
+                    if (status != 0) throw new InvalidOperationException("Listing unavailable.");
+                    first = 0;
+                    int used = checked((int)io.Information.ToInt64());
+                    for (int offset=0; ;) {
+                        if (offset < 0 || offset+104 > used || used > length) throw new InvalidOperationException("Invalid listing.");
+                        IntPtr row = IntPtr.Add(buf,offset);
+                        int bytes = Marshal.ReadInt32(row,60), next = Marshal.ReadInt32(row);
+                        if (bytes <= 0 || (bytes & 1) != 0 || bytes > used-offset-104) throw new InvalidOperationException("Invalid name.");
+                        string name = Marshal.PtrToStringUni(IntPtr.Add(row,104),bytes/2);
+                        if (name != "." && name != "..") {
+                            limit.Check(); limit.Scanned++;
+                            yield return new Entry { Name=name,
+                                Id=Marshal.ReadInt64(row,96), Created=Marshal.ReadInt64(row,8), Written=Marshal.ReadInt64(row,24),
+                                Changed=Marshal.ReadInt64(row,32), Size=Marshal.ReadInt64(row,40), Attributes=Marshal.ReadInt32(row,56) };
+                        }
+                        if (next == 0) break;
+                        if (next < 104+bytes || next > used-offset) throw new InvalidOperationException("Invalid offset.");
+                        offset += next;
+                    }
+                }
+            } finally { Marshal.FreeHGlobal(buf); }
+        }
+    }
+
+    public sealed class Unit {
+        public int Files;
+        public long Bytes;
+        public void Visit(SafeFileHandle parent, Entry e, int depth, Budget limit) {
+            limit.Check();
+            if (depth > 16 || e.Skip || e.Written <= 0 || e.Written >= limit.Cutoff)
+                throw new InvalidOperationException("Ineligible unit.");
+            if (!e.Directory) {
+                if (e.Created <= 0 || e.Changed <= 0 || e.Created >= limit.Cutoff || e.Changed >= limit.Cutoff ||
+                    e.Size < 0 || ++Files > 2000 || e.Size > 21474836480L-Bytes) throw new InvalidOperationException("Ineligible file.");
+                Bytes += e.Size;
+                return;
+            }
+            using (var dir=Nt.OpenDirectory(parent,e.Name)) {
+                if (!e.Same(Nt.Stat(dir))) throw new InvalidOperationException("Folder changed.");
+                foreach (Entry child in Nt.Children(dir,limit)) Visit(dir,child,depth+1,limit);
+            }
+        }
+    }
+}
+'@
+}
+
+function Read-Children($dirHandle) {
+    # Let the caller stop at a budget boundary without materialising a whole root.
+    [MilepostCompactTemp.Cursor]::new($dirHandle,$budget)
+}
+function Test-Skip($entry) { $entry.Skip }
+
+function Test-Profile($p) {
+    $p.Special -eq $false -and $p.Loaded -eq $false -and $p.RoamingConfigured -eq $false -and
+        $p.SID -cmatch '\AS-1-(?:5-21|12-1)(?:-[0-9]{1,10}){4}\z' -and
+        $p.LocalPath -imatch ('\A' + [regex]::Escape($UsersRoot) + '\\[^\\/:]+\z') -and
+        [IO.Path]::GetFullPath($p.LocalPath) -ceq $p.LocalPath
+}
+function Get-Roots {
+    if ([IO.Path]::GetDirectoryName($WindowsTemp) -cne $SystemRoot) { throw 'Invalid Windows Temp root.' }
+    [pscustomobject]@{Path=$WindowsTemp; Profile=$null}
+
+    $profiles = @(Get-CimInstance Win32_UserProfile -OperationTimeoutSec 5 -ErrorAction Stop)
+    foreach ($p in $profiles) {
+        if (Test-Profile $p) {
+            [pscustomobject]@{Path=[IO.Path]::Combine($p.LocalPath,$ProfileTempTail); Profile=$p}
+        }
+    }
+}
+# Walk from the volume handle, including every ancestor of the profile Temp. Hold it while inspecting the root.
+function Open-Root($root,$chain) {
+    $volume = [IO.Path]::GetPathRoot($root.Path)
+    $names = @('\DosDevices\' + $volume) + @($root.Path.Substring($volume.Length).Split('\'))
+    $parent = $null
+    foreach ($name in $names) {
+        $handle = [MilepostCompactTemp.Nt]::OpenDirectory($parent,$name)
+        $chain.Add($handle)
+        $info = [MilepostCompactTemp.Nt]::Stat($handle)
+        if (!$info.Directory -or (Test-Skip $info)) { throw 'Root changed.' }
+        $parent = $handle
+    }
+    $parent
+}
+function Measure-Unit($rootHandle,$child) {
+    $unit = New-Object MilepostCompactTemp.Unit
+    $unit.Visit($rootHandle,$child,1,$budget)
+    $unit
+}
+function Get-RemainingTempBytes {
+    $SystemRoot = 'C:\Windows'
+    $WindowsTemp = 'C:\Windows\Temp'
+    $UsersRoot = 'C:\Users'
+    $ProfileTempTail = 'AppData\Local\Temp'
+    Add-TempReader
+    $budget = [MilepostCompactTemp.Budget]::new([Diagnostics.Stopwatch]::StartNew(),40)
+    $bytes = 0L
+    $files = 0
+    :roots foreach ($root in (Get-Roots)) {
+        $chain = [Collections.Generic.List[IDisposable]]::new()
+        $cursor = $null
+        try {
+            $dir = Open-Root $root $chain
+            $cursor = Read-Children $dir
+            while ($cursor.MoveNext()) {
+                $entry = $cursor.Current
+                if (Test-Skip $entry) { continue }
+                try { $unit = Measure-Unit $dir $entry } catch { if ($budget.Exhausted) { throw }; continue }
+                if ($unit.Files -gt 50000 - $files -or $unit.Bytes -gt 20GB - $bytes) { break roots }
+                $files += $unit.Files
+                $bytes += $unit.Bytes
+            }
+        } catch { if ($budget.Exhausted -or $null -eq $root.Profile) { throw } }
+        finally {
+            if ($null -ne $cursor) { $cursor.Dispose() }
+            foreach ($handle in $chain) { $handle.Dispose() }
+        }
+    }
+    if ($budget.Exhausted) { throw 'Temp measurement deadline.' }
+    $bytes
+}
+PS;
+    $compactAssessment = <<<'PS'
+function Get-FileBacking([string]$path) {
+    if (!('MilepostCompactFile' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+public static class MilepostCompactFile {
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr sa, uint mode, uint flags, IntPtr template);
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool DeviceIoControl(SafeFileHandle h, uint code, IntPtr input, int length, [Out] byte[] data, int size, out int used, IntPtr ov);
+    public static int[] Read(string name) {
+        using (var h=CreateFileW(name, 128, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+            if (h.IsInvalid) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+            var data=new byte[4096]; int used;
+            if (!DeviceIoControl(h,0x90310,IntPtr.Zero,0,data,data.Length,out used,IntPtr.Zero))
+                return new int[]{Marshal.GetLastWin32Error(),0,0};
+            if (used<8) throw new InvalidOperationException("Incomplete backing information.");
+            return new int[]{0,BitConverter.ToInt32(data,0),BitConverter.ToInt32(data,4)};
+        }
+    }
+}
+'@
+    }
+    [MilepostCompactFile]::Read($path)
+}
+function Get-CompactState {
+    $plain = 0
+    $backed = 0
+    foreach ($leaf in 'notepad.exe','where.exe','findstr.exe','sort.exe','whoami.exe','attrib.exe') {
+        $raw = @(Get-FileBacking ('C:\Windows\System32\' + $leaf))
+        if ($raw.Count -ne 3) { return 'unknown' }
+        if ($raw[0] -eq 342) { $plain++ }
+        elseif ($raw[0] -eq 0 -and $raw[1] -eq 1 -and $raw[2] -eq 2) { $backed++ }
+        else { return 'unknown' }
+    }
+    if (!$plain) { return 'compact' }
+    if (!$backed) { return 'not_compact' }
+    'mixed'
+}
+function Get-OptionalCim($namespace,$class,$filter) {
+    $options = @{Namespace=$namespace;ClassName=$class;OperationTimeoutSec=5;ErrorAction='Stop'}
+    if ($filter) { $options.Filter = $filter }
+    try { Get-CimInstance @options }
+    catch [Microsoft.Management.Infrastructure.CimException] {
+        if ($_.Exception.NativeErrorCode -notin 'InvalidClass','InvalidNamespace') { throw }
+        return
+    }
+}
+function Test-RegistryKey([string]$path) {
+    $value = Invoke-CimMethod -Namespace root/default -ClassName StdRegProv -MethodName EnumKey -Arguments @{
+        hDefKey=[uint32]2147483650; sSubKeyName=$path
+    } -OperationTimeoutSec 5 -ErrorAction Stop
+    if ($null -eq $value.ReturnValue -or $value.ReturnValue -notin 0,2,3) { throw 'Registry reading unavailable.' }
+    $value.ReturnValue -eq 0
+}
+function Test-Low([long]$free,[long]$size) { $free -lt 5GB -or $free * 20L -lt $size }
+function Get-CompactAssessment($facts,[bool]$fix) {
+    $reason = 'not_os_ntfs'
+    try {
+        $disk = Get-SystemDisk
+        $facts.free_bytes = [long]$disk.FreeSpace
+        $facts.size_bytes = [long]$disk.Size
+        $os = Get-CimInstance Win32_OperatingSystem -OperationTimeoutSec 5 -ErrorAction Stop
+        if ($os.SystemDrive -ine 'C:') { return $reason }
+        $reason = 'unsupported'
+        if (![Environment]::Is64BitProcess -or $env:SystemRoot -ine 'C:\Windows' -or $os.WindowsDirectory -ine 'C:\Windows' -or
+            [version]$os.Version -lt [version]'10.0.10240' -or [long]$os.BuildNumber -lt 10240) { return $reason }
+        $facts.workstation = $os.ProductType -eq 1
+        if (!$facts.workstation) { return 'server' }
+        $uwf = Get-OptionalCim 'root\standardcimv2\embedded' UWF_Filter
+        if ($null -ne $uwf -and $uwf.CurrentEnabled -ne $false) { return $reason }
+        $reason = 'state_unknown'
+        $facts.state = Get-CompactState
+        if ($facts.state -eq 'compact') { return 'already_compact' }
+        if (!(Test-Low $facts.free_bytes $facts.size_bytes)) { return 'not_low' }
+        if ($facts.state -ne 'not_compact') { return $reason }
+        if ($facts.free_bytes -lt 1GB) { return 'too_little_free' }
+        $reason = 'cpu_too_weak'
+        $processors = @(Get-CimInstance Win32_Processor -OperationTimeoutSec 5 -ErrorAction Stop)
+        $logical = 0
+        foreach ($cpu in $processors) {
+            if ($cpu.MaxClockSpeed -lt 1500 -or $cpu.NumberOfLogicalProcessors -lt 1) { return $reason }
+            $logical += $cpu.NumberOfLogicalProcessors
+        }
+        if ($logical -le 1) { $facts.cpu_class = 'single_core'; return $reason }
+        if ($logical -le 2) { return $reason }
+        $facts.cpu_class = 'standard'
+        $reason = 'sql_server'
+        $names = @(Get-Service -ErrorAction Stop | ForEach-Object { $_.Name })
+        if ($names -match '^(MSSQLSERVER$|SQLSERVERAGENT$|MSSQL\$|SQLAgent\$)' -or
+            (Test-RegistryKey 'SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL') -or
+            (Test-RegistryKey 'SOFTWARE\WOW6432Node\Microsoft\Microsoft SQL Server\Instance Names\SQL')) { return $reason }
+        if ($names -match '^MSExchange') { return 'exchange' }
+        if ($names -contains 'vmms') { return 'hyperv_host' }
+        $reason = 'bitlocker_busy'
+        $ns = 'root\CIMV2\Security\MicrosoftVolumeEncryption'
+        # Absence of the optional provider is distinct from a failed read or a missing C: on an installed provider.
+        try { $class = Get-CimClass -Namespace $ns -ClassName Win32_EncryptableVolume -OperationTimeoutSec 5 -ErrorAction Stop }
+        catch [Microsoft.Management.Infrastructure.CimException] {
+            if ($_.Exception.NativeErrorCode -notin 'InvalidNamespace','InvalidClass') { throw }
+            $class = $null
+        }
+        if ($class) {
+            $volume = @(Get-CimInstance -Namespace $ns -ClassName Win32_EncryptableVolume -Filter "DriveLetter='C:'" -OperationTimeoutSec 5 -ErrorAction Stop)
+            if ($volume.Count -ne 1 -or $volume[0].DriveLetter -ine 'C:') { return $reason }
+            $bl = Invoke-CimMethod -InputObject $volume[0] -MethodName GetConversionStatus -OperationTimeoutSec 5 -ErrorAction Stop
+            if ($null -eq $bl.ReturnValue -or $bl.ReturnValue -ne 0 -or $bl.ConversionStatus -notin 0,1) { return $reason }
+        }
+        $reason = 'upgrade_pending'
+        if (Test-Path -LiteralPath 'C:\$WINDOWS.~BT' -ErrorAction Stop) { return $reason }
+        if ($fix) {
+            $reason = 'servicing_busy'
+            $gate = Get-ActivityRefusal $facts
+            if ($gate) { return $gate }
+        }
+        $reason = 'unknown_estimate'
+        $remaining = Get-RemainingTempBytes
+        if (!(Test-Low ($facts.free_bytes + $remaining) $facts.size_bytes)) { return 'not_low' }
+        $facts.estimate_bytes = Get-SpaceEstimate
+        if ($facts.estimate_bytes -lt 1GB -or $facts.estimate_bytes * 200L -lt $facts.size_bytes) { return 'gain_too_small' }
+        if ($fix) {
+            $reason = 'servicing_busy'
+            $gate = Get-ActivityRefusal $facts
+            if ($gate) { return $gate }
+        }
+        'act'
+    } catch { $reason }
+}
+$prestate = [ordered]@{kind='compact_os';free_bytes=0L;size_bytes=0L;state='unknown';estimate_bytes=0L;
+    cpu_class='low';workstation=$false;on_ac=$false;decision='none';reason='unsupported'}
+PS;
+    $compactActivity = <<<'PS'
+function Get-ActiveSessionCount {
+try {
+  if (!('MilepostRestartSessions' -as [type])) {
+  Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class MilepostRestartSessions {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Session { public int Id; public IntPtr Station; public int State; }
+    [DllImport("wtsapi32.dll", ExactSpelling=true, SetLastError=true)]
+    private static extern bool WTSEnumerateSessionsW(IntPtr server, int reserved, int version, out IntPtr buffer, out int count);
+    [DllImport("wtsapi32.dll", ExactSpelling=true)]
+    private static extern void WTSFreeMemory(IntPtr buffer);
+    public static Session[] Read() {
+        IntPtr buffer;
+        int count;
+        if (!WTSEnumerateSessionsW(IntPtr.Zero, 0, 1, out buffer, out count))
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        try {
+            if (buffer == IntPtr.Zero || count < 1 || count > 65535) throw new InvalidOperationException();
+            var rows = new Session[count];
+            int size = Marshal.SizeOf(typeof(Session));
+            for (int i = 0; i < count; i++)
+                rows[i] = (Session)Marshal.PtrToStructure(IntPtr.Add(buffer, i * size), typeof(Session));
+            return rows;
+        } finally { WTSFreeMemory(buffer); }
+    }
+}
+'@ -ErrorAction Stop
+  }
+  $sessions = [MilepostRestartSessions]::Read()
+  $locked = @{}
+  foreach ($screen in @(Get-CimInstance -ClassName Win32_Process -Filter "Name='LogonUI.exe'" -Property ProcessId,SessionId,ExecutablePath -ErrorAction Stop)) {
+    if ($screen.ExecutablePath -ieq "$env:SystemRoot\System32\LogonUI.exe") {
+      $owner = Invoke-CimMethod -InputObject $screen -MethodName GetOwnerSid -ErrorAction Stop
+      if ($owner.ReturnValue -ne 0) { throw 'Screen owner is unknown.' }
+      if ($owner.Sid -ceq 'S-1-5-18') { $locked[[int]$screen.SessionId] = $true }
+    }
+  }
+  $active = 0
+  foreach ($session in $sessions) {
+    if ($session.Id -eq 0 -or $session.State -in 4,6) { continue }
+    if ($session.State -notin 0,1) { throw 'Interactive session state is unknown.' }
+    if (!$locked.ContainsKey($session.Id)) { $active++ }
+  }
+} catch { $active = -1 }
+  $active
+}
+function Get-PowerReading {
+    if (!('MilepostCompactPower' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class MilepostCompactPower {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Status { public byte AC,Flag,Percent,Reserved; public uint Life,Full; }
+    [DllImport("kernel32.dll",SetLastError=true)]
+    public static extern bool GetSystemPowerStatus(out Status status);
+}
+'@
+    }
+    $power = [MilepostCompactPower+Status]::new()
+    if (![MilepostCompactPower]::GetSystemPowerStatus([ref]$power)) { throw 'Power status unavailable.' }
+    $power
+}
+function Get-ActivityRefusal($facts) {
+    $reason = 'servicing_busy'
+    try {
+        if ((Test-RegistryKey 'SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
+            (Test-RegistryKey 'SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')) { return $reason }
+        $names = @(Get-CimInstance Win32_Process -Filter "Name='TiWorker.exe' OR Name='dism.exe' OR Name='DismHost.exe' OR Name='msiexec.exe' OR Name='compact.exe'" -Property Name -OperationTimeoutSec 5 -ErrorAction Stop)
+        if ($names.Count) { return $reason }
+        $mutex = $null
+        try { if ([Threading.Mutex]::TryOpenExisting('Global\_MSIExecute', [ref]$mutex)) { return $reason } }
+        finally { if ($null -ne $mutex) { $mutex.Dispose() } }
+        $reason = 'outside_hours'
+        $hour = (Get-Date).Hour
+        if ($hour -ge 4 -and $hour -lt 20) { return $reason }
+        $reason = 'user_active'
+        if ((Get-ActiveSessionCount) -ne 0) { return $reason }
+        $reason = 'on_battery'
+        $facts.on_ac = $false
+        $power = Get-PowerReading
+        $batteries = @(Get-CimInstance Win32_Battery -OperationTimeoutSec 5 -ErrorAction Stop)
+        if ($power.AC -ne 1) { return $reason }
+        if (!$batteries.Count) {
+            $types = @(Get-CimInstance Win32_SystemEnclosure -OperationTimeoutSec 5 -ErrorAction Stop | ForEach-Object { $_.ChassisTypes })
+            if (!$types.Count -or @($types | Where-Object { $_ -in 0,1,2,8,9,10,14,30,31,32 }).Count -or $power.Flag -ne 128) { return $reason }
+        } else {
+            if ($power.Flag -in 128,255 -or $power.Percent -lt 50 -or $power.Percent -gt 100) { return $reason }
+            foreach ($battery in $batteries) {
+                if ($battery.BatteryStatus -notin 2,3,6,7,8,9,11 -or $null -eq $battery.EstimatedChargeRemaining -or
+                    $battery.EstimatedChargeRemaining -lt 50 -or $battery.EstimatedChargeRemaining -gt 100) { return $reason }
+            }
+        }
+        $facts.on_ac = $true
+    } catch { return $reason }
+}
+PS;
     $serviceRepairs = [];
     foreach (MP_RESTART_SERVICES as $name=>$service) {
         $label=$service['label'];
@@ -2149,6 +2654,19 @@ exit 1
 PS,
         ],
         [
+            'key' => 'diag_compact_os_due', 'category' => 'diagnostics',
+            'name' => 'Check — Windows system compression due', 'language' => 'powershell', 'risk_level' => 'low',
+            'description' => 'Checks whether compressing Windows would relieve persistent low space on C:. Reports 0 for compact, 1 for ineligible or unknown, and 2 when due.',
+            'body' => $compactDisk . "\n" . $compactTemp . "\n" . $compactAssessment . "\n" . <<<'PS'
+$reason = Get-CompactAssessment $prestate $false
+$value = 1
+if ($reason -eq 'already_compact') { $value = 0 }
+elseif ($reason -eq 'act') { $value = 2 }
+'MP-METRIC: custom_compact_os_due={0}' -f $value
+exit 0
+PS,
+        ],
+        [
             'key' => 'diag_system_drive_cleanup_due', 'category' => 'diagnostics',
             'name' => 'Check — System drive cleanup due', 'language' => 'powershell', 'risk_level' => 'low',
             'description' => 'Reports 1 when drive C: is critically low on space (under 5 GB free or over 95% used) and clearing old system temporary files would not be enough. Reports 0 only when the drive is not critically low. Schedule it hourly.',
@@ -2566,6 +3084,85 @@ try {
   if ($process.ExitCode -in 0,3010) { 'Component store cleanup finished.'; exit 0 }
 } catch {}
 'Component store cleanup did not complete.'
+exit 1
+PS,
+        ],
+        [
+            'key' => 'fix_compact_os', 'category' => 'remediation',
+            'name' => 'Repair — Compress Windows system files', 'language' => 'powershell', 'risk_level' => 'medium',
+            'description' => 'Uses CompactOS after temporary cleanup on a critically low workstation. Each run requires a technician-approved card between 20:00 and 04:00 on the computer clock.',
+            'self_heal' => [
+                'triggers' => [['rule_key'=>'custom_compact_os_due:C:', 'metric_key'=>'custom_compact_os_due', 'instance'=>'C:']],
+                'cooldown_min' => 10080, 'max_per_day' => 1, 'verification_timeout_min' => 240,
+                'circuit_failure_limit' => 1, 'circuit_window_min' => 1440,
+                'tenant_hourly_cap' => 1, 'eligible_seen_within_min' => 5,
+            ],
+            'body' => $compactClock . "\n" . $compactDisk . "\n" . $compactTemp . "\n" . $compactAssessment . "\n" . $compactActivity . "\n" . <<<'PS'
+$prestate.reason = Get-CompactAssessment $prestate $true
+if ($prestate.reason -eq 'act' -and $launchClock.Elapsed.TotalSeconds -gt 120) { $prestate.reason = 'unknown_estimate' }
+if ($prestate.reason -eq 'act') { $prestate.decision = 'act' }
+'MP-PRESTATE-V1 {0}' -f ($prestate | ConvertTo-Json -Compress -ErrorAction Stop)
+if ($prestate.decision -ne 'act') {
+    $sentences = @{
+        'not_os_ntfs'='The system drive is not a fixed NTFS C: drive, or it could not be checked.'
+        'unsupported'='This Windows configuration does not support CompactOS, or it could not be checked.'
+        'already_compact'='Windows is already compact.'
+        'state_unknown'='Windows could not confirm a consistent compression state.'
+        'not_low'='Temporary cleanup or the current free space makes CompactOS unnecessary.'
+        'too_little_free'='Windows needs at least 1 GiB free to start CompactOS.'
+        'unknown_estimate'='The space estimate could not be completed.'
+        'gain_too_small'='The estimated space saving is too small.'
+        'cpu_too_weak'='The processor does not meet the CompactOS requirement, or it could not be checked.'
+        'server'='CompactOS is unavailable on a server.'
+        'sql_server'='SQL Server is installed or its installation status could not be checked.'
+        'exchange'='Exchange is installed on this computer.'
+        'hyperv_host'='This computer is a Hyper-V host.'
+        'bitlocker_busy'='BitLocker conversion is in progress or its status is unavailable.'
+        'upgrade_pending'='A Windows upgrade is pending or its status is unavailable.'
+        'servicing_busy'='Windows servicing is busy or its status is unavailable.'
+        'outside_hours'='CompactOS runs only between 20:00 and 04:00 on this computer.'
+        'user_active'='A session is active or Windows could not confirm that everyone is signed out or locked.'
+        'on_battery'='Windows could not confirm mains power and sufficient battery charge.'
+    }
+    $sentences[$prestate.reason]
+    exit 1
+}
+try {
+    $process = Start-Process -FilePath 'C:\Windows\System32\compact.exe' -ArgumentList '/CompactOS:always' -WindowStyle Hidden -PassThru
+    if (!$process.WaitForExit(150000)) { 'Windows compression is still running. The scheduled check will verify the result.'; exit 0 }
+    if ($process.ExitCode -eq 0) { 'Windows finished the compression command.'; exit 0 }
+} catch {}
+'Windows did not confirm completion of the compression command.'
+exit 1
+PS,
+        ],
+        [
+            'key' => 'undo_compact_os', 'category' => 'remediation',
+            'name' => 'Undo — Decompress Windows system files', 'language' => 'powershell', 'risk_level' => 'high',
+            'description' => 'Manual technician undo. Decompresses Windows only with the estimated space plus 2 GiB free on C:.',
+            'body' => $compactDisk . "\n" . <<<'PS'
+try {
+    $disk = Get-SystemDisk
+    if (![Environment]::Is64BitProcess -or $env:SystemRoot -ine 'C:\Windows') { throw 'Unsupported system.' }
+    $estimate = Get-SpaceEstimate
+    if ($disk.FreeSpace -lt $estimate + 2GB) { throw 'Insufficient space.' }
+} catch {
+    'Undo needs a measured estimate plus 2 GiB free on the Windows system drive.'
+    exit 1
+}
+try {
+    $busy = Get-CimInstance Win32_Process -Filter "Name='compact.exe' OR Name='TiWorker.exe' OR Name='dism.exe' OR Name='DismHost.exe'" -Property Name -OperationTimeoutSec 5 -ErrorAction Stop
+    if ($busy) { throw 'Busy.' }
+} catch {
+    'Undo cannot start while compression or Windows servicing is running or its status could not be checked.'
+    exit 1
+}
+try {
+    $process = Start-Process -FilePath 'C:\Windows\System32\compact.exe' -ArgumentList '/CompactOS:never' -WindowStyle Hidden -PassThru
+    if (!$process.WaitForExit(150000)) { 'Windows decompression is still running.'; exit 0 }
+    if ($process.ExitCode -eq 0) { 'Windows finished the decompression command.'; exit 0 }
+} catch {}
+'Windows did not confirm completion of the decompression command.'
 exit 1
 PS,
         ],
@@ -3434,6 +4031,7 @@ function mp_catalog_schedule_hint(string $category, string $key): ?array
 {
     $specific = [
         'diag_print_jobs_stuck'   => ['recurrence' => 'interval', 'interval_min' => MP_PRINT_CHECK_MAX_INTERVAL_MIN],
+        'diag_compact_os_due'    => ['recurrence' => 'interval', 'interval_min' => 60],
         'diag_restart_overdue'    => ['recurrence' => 'interval', 'interval_min' => 60],
         'diag_system_drive_cleanup_due' => ['recurrence' => 'interval', 'interval_min' => 60],
         'diag_pending_reboot'     => ['recurrence' => 'interval', 'interval_min' => 60],
@@ -3467,4 +4065,20 @@ function mp_catalog_automation_recommended_for(string $scriptName): bool
         }
     }
     return false;
+}
+
+function mp_catalog_compact_check_pinned(string $body): bool
+{
+    require_once __DIR__.'/script_catalog_pins.php';
+    return hash_equals(MP_SCRIPT_CATALOG_PINS['diag_compact_os_due'],hash('sha256',str_replace(["\r\n","\r"],"\n",$body)));
+}
+
+function mp_catalog_compact_os(string $rule, string $body): bool
+{
+    if ($rule !== 'custom_compact_os_due:C:') return false;
+    require_once __DIR__.'/script_catalog_pins.php';
+    static $reviewed;
+    $reviewed ??= array_column(mp_builtin_script_catalog(),'body','key')['fix_compact_os'];
+    return hash_equals($reviewed,$body)
+        && hash_equals(MP_SCRIPT_CATALOG_PINS['fix_compact_os'],hash('sha256',str_replace(["\r\n","\r"],"\n",$body)));
 }

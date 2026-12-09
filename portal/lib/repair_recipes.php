@@ -35,6 +35,10 @@ function westy_repair_recipes(): array
             'action_class'=>'C2', 'max_level'=>'auto', 'prestate_probe'=>'component_cleanup', 'rollback'=>null,
             'rollback_reason'=>'removed_components_not_restorable', 'service_code'=>'component_cleanup', 'cause_code'=>'system_drive_low',
             'max_gap_seconds'=>4500, 'restart'=>false, 'value_kind'=>'component_cleanup_due'],
+        'custom_compact_os_due:C:' => ['catalog_key'=>'fix_compact_os', 'title'=>'CompactOS system compression',
+            'action_class'=>'C2', 'max_level'=>'propose', 'prestate_probe'=>'compact_os', 'rollback'=>null,
+            'rollback_reason'=>'compact_os_undo_manual', 'service_code'=>'compact_os', 'cause_code'=>'system_drive_low',
+            'max_gap_seconds'=>4500, 'restart'=>false, 'value_kind'=>'compact_os_due'],
         'mem' => ['catalog_key'=>'maint_memory_helper_restart', 'title'=>'Windows helper memory recovery',
             'action_class'=>'C1', 'max_level'=>'auto', 'prestate_probe'=>'memory_helpers', 'rollback'=>null,
             'rollback_reason'=>'helper_restarts_itself', 'service_code'=>'memory_helper_restart', 'cause_code'=>'memory_helper_runaway',
@@ -83,6 +87,7 @@ function westy_repair_evidence_checks(): array
     return [
         'custom_print_jobs_stuck:Spooler' => ['check' => 'diag_print_jobs_stuck', 'fix' => 'maint_clear_print_queue'],
         'custom_restart_overdue_days:Windows' => ['check' => 'diag_restart_overdue', 'fix' => 'fix_restart_overdue'],
+        'custom_compact_os_due:C:' => ['check' => 'diag_compact_os_due', 'fix' => 'fix_compact_os'],
         'custom_component_cleanup_due:C:' => ['check' => 'diag_system_drive_cleanup_due', 'fix' => 'fix_component_cleanup_low_disk'],
     ];
 }
@@ -126,6 +131,14 @@ function westy_repair_prestate_kinds(): array
             'kind'=>['type'=>'string','enum'=>['component_cleanup']],
             'free_bytes'=>$size, 'size_bytes'=>$size, 'candidate_bytes'=>$size,
             'restart_pending'=>['type'=>'boolean'], 'servicing_busy'=>['type'=>'boolean'],
+        ],
+        'compact_os'=>[
+            'kind'=>['type'=>'string','enum'=>['compact_os']], 'free_bytes'=>$size, 'size_bytes'=>$size,
+            'state'=>['type'=>'string','enum'=>['not_compact','compact','mixed','unknown']], 'estimate_bytes'=>$size,
+            'cpu_class'=>['type'=>'string','enum'=>['single_core','low','standard']],
+            'workstation'=>['type'=>'boolean'], 'on_ac'=>['type'=>'boolean'],
+            'decision'=>['type'=>'string','enum'=>['act','none']],
+            'reason'=>['type'=>'string','enum'=>['act',...array_keys(WESTY_COMPACT_REFUSALS)]],
         ],
         'memory_helpers'=>[
             'total_bytes'=>$size,
@@ -199,6 +212,7 @@ function westy_repair_rollback_reasons(): array
     return [
         'deleted_files_not_restorable'=>'Nothing was undone: deleted temporary files cannot be restored.',
         'deleted_print_jobs_not_restorable'=>'Nothing was undone: deleted print jobs cannot be restored.',
+        'compact_os_undo_manual'=>WESTY_COMPACT_UNDO_NOTE,
         'removed_components_not_restorable'=>'Removed Windows component versions cannot be restored.',
         'helper_restarts_itself'=>'Nothing was undone: the Windows helper starts again by itself.',
         'recycled_items_not_restorable'=>'Nothing was undone: Recycle Bin items that were removed cannot be restored.',
@@ -528,6 +542,7 @@ function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
         return match($recipe['catalog_key']){
             'fix_restart_spooler','maint_clear_print_queue'=>westy_policy_allows($pdo,'print_repair'),
             'fix_restart_overdue'=>westy_policy_allows($pdo,'computer_restart'),
+            'fix_compact_os'=>westy_policy_allows($pdo,'compact_os'),
             'fix_component_cleanup_low_disk'=>westy_policy_allows($pdo,'component_cleanup'),
             'maint_clear_temp'=>westy_policy_allows($pdo,'temporary_cleanup'),
             'sec_defender_update_sigs'=>westy_policy_allows($pdo,'low_risk_actions'),
@@ -535,7 +550,7 @@ function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
         };
     }
     if ($recipe['value_kind']==='service_startable') return false;
-    if ($deviceWide || in_array($recipe['catalog_key'], ['fix_restart_overdue','fix_component_cleanup_low_disk'], true)) return false;
+    if ($deviceWide || in_array($recipe['catalog_key'], ['fix_restart_overdue','fix_component_cleanup_low_disk','fix_compact_os'], true)) return false;
     return $recipe['catalog_key'] === 'fix_restart_spooler'
         || (cfg('westy_repairs', [])['recipes'][$recipe['catalog_key']] ?? false) === true;
 }
@@ -601,6 +616,7 @@ function westy_repair_sample_healthy(array $recipe, string $level, mixed $value)
     return match ($recipe['value_kind']) {
         'service','service_startable' => $v === 1.0,
         'stuck_jobs' => $v === 0.0,
+        'compact_os_due' => $value === 0 || $value === 0.0 || $value === '0',
         'restart_overdue_days', 'component_cleanup_due' => $v === 0.0 && (!is_string($value) || preg_match('/\A0(?:\.0+)?\z/D', $value) === 1),
         'disk_pct', 'mem_pct', 'cpu_pct', 'baseline_band' => $v >= 0 && $v <= 100,
         'disk_free_gb' => $v >= 0,
@@ -691,4 +707,60 @@ function westy_repair_reclaimed_bytes(array $prestateValues, string $valueKind, 
     $gain = $after - $free;
     if ($gain <= 0) return 0;
     return $gain < $resolution ? null : (int)round($gain);
+}
+
+const WESTY_COMPACT_UNDO_NOTE = 'Undo: run "compact.exe /CompactOS:never" from an administrator prompt on this computer. It needs the reclaimed space back.';
+const WESTY_COMPACT_NO_CHANGE = 'This run changed nothing.';
+const WESTY_COMPACT_REFUSALS = [
+    'not_os_ntfs'=>'The system drive is not a fixed NTFS C: drive, or it could not be checked.',
+    'unsupported'=>'This Windows configuration does not support CompactOS, or it could not be checked.',
+    'already_compact'=>'Windows is already compact.',
+    'state_unknown'=>'Windows could not confirm a consistent compression state.',
+    'not_low'=>'Temporary cleanup or the current free space makes CompactOS unnecessary.',
+    'too_little_free'=>'Windows needs at least 1 GiB free to start CompactOS.',
+    'unknown_estimate'=>'The space estimate could not be completed.',
+    'gain_too_small'=>'The estimated space saving is too small.',
+    'cpu_too_weak'=>'The processor does not meet the CompactOS requirement, or it could not be checked.',
+    'server'=>'CompactOS is unavailable on a server.',
+    'sql_server'=>'SQL Server is installed or its installation status could not be checked.',
+    'exchange'=>'Exchange is installed on this computer.',
+    'hyperv_host'=>'This computer is a Hyper-V host.',
+    'bitlocker_busy'=>'BitLocker conversion is in progress or its status is unavailable.',
+    'upgrade_pending'=>'A Windows upgrade is pending or its status is unavailable.',
+    'servicing_busy'=>'Windows servicing is busy or its status is unavailable.',
+    'outside_hours'=>'CompactOS runs only between 20:00 and 04:00 on this computer.',
+    'user_active'=>'A session is active or Windows could not confirm that everyone is signed out or locked.',
+    'on_battery'=>'Windows could not confirm mains power and sufficient battery charge.',
+];
+
+/** Reparse canonical bytes before using a saved refusal or gain as evidence. */
+function westy_repair_compact_values(array $attempt): ?array
+{
+    $json = $attempt['prestate_json'] ?? null;
+    $hash = $attempt['prestate_sha256'] ?? null;
+    if (($attempt['prestate_state'] ?? null) !== 'captured' || !is_string($json) || !is_string($hash)) return null;
+    $rule = 'custom_compact_os_due:C:';
+    $parsed = westy_repair_prestate_parse(westy_repair_recipe($rule), $rule, 'MP-PRESTATE-V1 '.$json);
+    return $parsed['state'] === 'captured' && $parsed['json'] === $json && hash_equals($parsed['sha256'], $hash) ? $parsed['values'] : null;
+}
+
+function westy_repair_compact_failure_note(string $rule, array $attempt, string $status, mixed $exitCode): string
+{
+    if ($rule !== 'custom_compact_os_due:C:' || !in_array($status, ['done','error','expired'], true)) return '';
+    // A captured refusal precedes any launch, even if the agent loses the final exit code.
+    $values = westy_repair_compact_values($attempt);
+    return ($values['decision'] ?? null) === 'none' ? ' CompactOS refused to start. '.WESTY_COMPACT_NO_CHANGE.' '.WESTY_COMPACT_REFUSALS[$values['reason']] : '';
+}
+
+function westy_repair_compact_gain_note(?int $gain): string
+{
+    return $gain===null ? 'Free-space gain could not be measured.' : 'C: gained about '.number_format($gain/1073741824,1,'.','').' GB.';
+}
+
+function westy_repair_compact_gain(array $prestateValues, mixed $afterFreeValue, string $valueKind): array
+{
+    $estimate = $prestateValues['estimate_bytes'] ?? null;
+    $gain = westy_repair_reclaimed_bytes($prestateValues, $valueKind, $afterFreeValue);
+    if (!is_int($estimate) || $estimate <= 0 || $gain === null) return ['state'=>'unknown', 'gain_bytes'=>null];
+    return ['state'=>$gain >= max(536870912, $estimate / 2) ? 'sufficient' : 'insufficient', 'gain_bytes'=>$gain];
 }

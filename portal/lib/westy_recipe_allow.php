@@ -91,13 +91,18 @@ function westy_recipe_person_act(PDO $pdo, string $payload, array $opts): bool
 function westy_recipe_allow_guard(PDO $pdo, int $agentId, string $payload, array $opts): void
 {
     $key = westy_recipe_allow_key_for_payload($payload);
+    // This release of CompactOS requires a single person-approved repair card on a fenced endpoint.
+    if ($key === 'fix_compact_os') {
+        if (is_array($opts['execution'] ?? null) && repair_execution_recipe_card($pdo, $agentId, $payload, $opts['execution'])) return;
+        throw new WestyRecipeNotAllowed('CompactOS requires approval of this repair card for this computer.');
+    }
     if ($key === null || westy_recipe_allowed($pdo, westy_recipe_allow_client($pdo, $agentId), $key)
         || westy_recipe_person_act($pdo, $payload, $opts)
         || (is_array($opts['execution'] ?? null) && repair_execution_recipe_card($pdo, $agentId, $payload, $opts['execution']))) return;
     throw new WestyRecipeNotAllowed('An administrator has not allowed this fix to run by itself for this client.');
 }
 
-function westy_recipe_allow_delivery_ok(PDO $pdo, array $receipt, array $job, array $agent): bool
+function westy_recipe_allow_delivery_ok(PDO $pdo, array $receipt, array $job, array $agent, ?int $observedDeliveryAt=null): bool
 {
     $body = $job['payload'] ?? null;
     if ($body === null) return true;
@@ -105,12 +110,12 @@ function westy_recipe_allow_delivery_ok(PDO $pdo, array $receipt, array $job, ar
     $key = westy_recipe_allow_key_for_payload($body);
     if ($key === null) return true;
     $kind = $receipt['owner_kind'] ?? null;
-    if ($kind === 'operator') return true;
+    if ($kind === 'operator') return $key !== 'fix_compact_os';
     if (!in_array($kind, ['automation','schedule','westy'], true)) return false;
-    if (westy_recipe_allowed($pdo, (int)($agent['client_id'] ?? 0), $key)) return true;
+    if ($key !== 'fix_compact_os' && westy_recipe_allowed($pdo, (int)($agent['client_id'] ?? 0), $key)) return true;
     $jobId = (int)($job['id'] ?? 0);
     return $kind === 'automation' && $jobId > 0 && repair_execution_recipe_card($pdo, (int)($agent['id'] ?? 0), $body, ['kind'=>$kind] + $receipt,
-        !empty($receipt['reserving']) ? null : $jobId);
+        !empty($receipt['reserving']) ? null : $jobId, $observedDeliveryAt);
 }
 
 function westy_recipe_allow_cancel_queued(PDO $pdo, int $clientId, string $catalogKey): int
@@ -150,5 +155,5 @@ function westy_recipe_allow_cancel_queued(PDO $pdo, int $clientId, string $catal
 function westy_recipe_allow_skip(PDO $pdo, int $agentId, string $body): bool
 {
     $key = westy_recipe_allow_key_for_payload($body);
-    return $key !== null && !westy_recipe_allowed($pdo, westy_recipe_allow_client($pdo, $agentId), $key);
+    return $key === 'fix_compact_os' || $key !== null && !westy_recipe_allowed($pdo, westy_recipe_allow_client($pdo, $agentId), $key);
 }

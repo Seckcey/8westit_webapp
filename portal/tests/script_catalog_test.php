@@ -47,7 +47,7 @@ function t(string $name, bool $cond): void
 
 /* ── 1. Catalog content invariants ────────────────────────────────────────────────────────────── */
 $cat = mp_builtin_script_catalog();
-t('catalog has exactly 72 entries', count($cat) === 72);
+t('catalog has exactly 75 entries', count($cat) === 75);
 t('catalog passes its own validation', mp_catalog_validate($cat) === []);
 
 $byCat = [];
@@ -55,9 +55,9 @@ foreach ($cat as $e) $byCat[$e['category']][] = $e;
 t('all four categories are populated', count($byCat) === 4
     && !empty($byCat['maintenance']) && !empty($byCat['diagnostics'])
     && !empty($byCat['remediation']) && !empty($byCat['security']));
-t('category counts are pinned at 20/23/21/8',
-    count($byCat['maintenance']) === 20 && count($byCat['diagnostics']) === 23
-    && count($byCat['remediation']) === 21 && count($byCat['security']) === 8);
+t('category counts are pinned at 20/24/23/8',
+    count($byCat['maintenance']) === 20 && count($byCat['diagnostics']) === 24
+    && count($byCat['remediation']) === 23 && count($byCat['security']) === 8);
 
 $byKey = array_column($cat, null, 'key');
 require_once __DIR__.'/../lib/script_catalog_pins.php';
@@ -68,7 +68,7 @@ t('temp keeps its reviewed profile', array_map(static fn($k)=>$tempProfile[$k],
     === [360,2,15,2,1440,10]);
 t('temp cleanup uses no path delete, recursive cmdlet or environment temp root',
     !preg_match('/Remove-Item|-Recurse\b|\$env:(?:TEMP|TMP)\b|GetTempPath/i', $tempBody));
-foreach (['maint_clear_temp'] as $key) {
+foreach (['maint_clear_temp', 'fix_compact_os', 'diag_compact_os_due', 'undo_compact_os'] as $key) {
     $body = $byKey[$key]['body'] ?? null;
     t("$key is ASCII with its current literal pin", is_string($body) && isset(MP_SCRIPT_CATALOG_PINS[$key])
         && !preg_match('/[^\x09\x0a\x20-\x7e]/', str_replace("\r\n", "\n", $body))
@@ -88,12 +88,13 @@ foreach ($recyclePins as $drive=>$hash) {
 }
 $newKeys = [
     'maint_milepost_disposable_staging_cleanup',
+    'diag_compact_os_due', 'fix_compact_os', 'undo_compact_os',
     'diag_component_store_checkhealth', 'diag_time_sync_status',
     'diag_print_subsystem_health', 'diag_wu_error_history',
     'fix_ensure_bits_running', 'fix_ensure_wuauserv_running',
 ];
-t('Slice 1 contributes the exact seven approved net-new keys',
-    array_diff($newKeys, array_keys($byKey)) === [] && count(array_intersect($newKeys, array_keys($byKey))) === 7);
+t('Slice 1 and CompactOS include the ten reviewed keys',
+    array_diff($newKeys, array_keys($byKey)) === [] && count(array_intersect($newKeys, array_keys($byKey))) === 10);
 
 $allOk = true;
 foreach ($cat as $e) {
@@ -102,8 +103,8 @@ foreach ($cat as $e) {
     // Name prefix must match the category label family (groups the imported library list).
     $prefix = ['maintenance' => 'Maintenance — ', 'diagnostics' => 'Diagnostics — ',
                'remediation' => 'Repair — ', 'security' => 'Security — '][$e['category']];
-    if ($e['key'] === 'undo_start_spooler' && $e['category'] === 'remediation') $prefix = 'Undo — ';
-    if (in_array($e['key'], ['diag_print_jobs_stuck','diag_restart_overdue','diag_restart_signal_state','diag_system_drive_cleanup_due'], true) && $e['category'] === 'diagnostics') $prefix = 'Check — ';
+    if (in_array($e['key'], ['undo_start_spooler','undo_compact_os'], true) && $e['category'] === 'remediation') $prefix = 'Undo — ';
+    if (in_array($e['key'], ['diag_print_jobs_stuck','diag_restart_overdue','diag_compact_os_due','diag_restart_signal_state','diag_system_drive_cleanup_due'], true) && $e['category'] === 'diagnostics') $prefix = 'Check — ';
     if (strpos($e['name'], $prefix) !== 0) $allOk = false;
 }
 t('every entry is powershell/cmd with a category-prefixed name', $allOk);
@@ -125,7 +126,7 @@ t('no interactive prompts (Read-Host etc.) in any body', $boundedInteractive);
 $longRunnersDetached = true;
 foreach ($cat as $e) {
     // The known >5-minute operations must launch detached (Start-Process), never inline.
-    if (in_array($e['key'], ['fix_sfc_scan', 'fix_dism_restorehealth', 'maint_component_cleanup', 'fix_component_cleanup_low_disk', 'sec_defender_quick_scan'], true)
+    if (in_array($e['key'], ['fix_sfc_scan', 'fix_dism_restorehealth', 'maint_component_cleanup', 'fix_component_cleanup_low_disk', 'fix_compact_os', 'undo_compact_os', 'sec_defender_quick_scan'], true)
         && strpos($e['body'], 'Start-Process') === false) $longRunnersDetached = false;
 }
 t('long-running operations (SFC/DISM/AV scan) launch detached', $longRunnersDetached);
@@ -133,10 +134,10 @@ t('long-running operations (SFC/DISM/AV scan) launch detached', $longRunnersDeta
 $profileKeys = array_keys(mp_catalog_self_heal_profiles());
 $expectedProfileKeys = [
     'maint_clear_temp', 'maint_recycle_cleanup_d', 'maint_recycle_cleanup_e', 'maint_recycle_cleanup_f', 'maint_recycle_cleanup_g', 'maint_recycle_cleanup_h',
-    'maint_memory_helper_restart', 'maint_cpu_helper_restart', 'maint_clear_print_queue', 'fix_restart_spooler', 'fix_restart_audiosrv', 'fix_restart_wsearch', 'fix_update_service_wuauserv', 'fix_update_service_bits', 'fix_component_cleanup_low_disk', 'fix_restart_overdue', 'sec_defender_update_sigs',
+    'maint_memory_helper_restart', 'maint_cpu_helper_restart', 'maint_clear_print_queue', 'fix_restart_spooler', 'fix_restart_audiosrv', 'fix_restart_wsearch', 'fix_update_service_wuauserv', 'fix_update_service_bits', 'fix_component_cleanup_low_disk', 'fix_compact_os', 'fix_restart_overdue', 'sec_defender_update_sigs',
     'maint_memory_helper_baseline', 'maint_cpu_helper_baseline',
 ];
-t('exactly nineteen canonical scripts carry valid self-heal profiles', $profileKeys === $expectedProfileKeys);
+t('exactly twenty canonical scripts carry valid self-heal profiles', $profileKeys === $expectedProfileKeys);
 $profileFields = [
     'triggers', 'cooldown_min', 'max_per_day', 'verification_timeout_min',
     'circuit_failure_limit', 'circuit_window_min', 'tenant_hourly_cap', 'eligible_seen_within_min',
@@ -147,7 +148,7 @@ foreach (mp_catalog_self_heal_profiles() as $profile) {
     $wantFields = $profileFields; sort($wantFields);
     if ($actualFields !== $wantFields || mp_catalog_self_heal_profile_validate($profile) !== []) $profilesStrict = false;
 }
-t('all nineteen profiles use the strict complete schema', $profilesStrict);
+t('all twenty profiles use the strict complete schema', $profilesStrict);
 $memoryProfile = $byKey['fix_restart_wsearch']['self_heal'];
 $memoryProfile['triggers'] = [['rule_key'=>'mem','metric_key'=>'mem','instance'=>'']];
 t('memory recovery has one exact trigger and the service restart limits',
@@ -402,7 +403,7 @@ $recommendedNames = [];
 foreach ($cat as $entry) if (mp_catalog_automation_recommended_for($entry['name'])) $recommendedNames[] = $entry['name'];
 t('the read-only print check suggests its 15-minute schedule',
     mp_catalog_schedule_hint_for($byKey['diag_print_jobs_stuck']['name']) === ['recurrence'=>'interval','interval_min'=>15]);
-t('automation recommendation is limited to the nineteen canonical names',
+t('automation recommendation is limited to the twenty canonical names',
     $recommendedNames === array_map(static fn(string $key): string => $byKey[$key]['name'], $expectedProfileKeys)
     && !mp_catalog_automation_recommended_for($byKey['fix_network_reset']['name'])
     && !mp_catalog_automation_recommended_for($byKey['fix_ensure_bits_running']['name'])
@@ -432,7 +433,7 @@ t('AI-generated same-name row → conflict_ai (refused)', mp_catalog_entry_statu
 
 $sharedRow = ['id' => 70, 'tenant_id' => null] + $rowSame;
 $ownRow = ['id' => 71, 'tenant_id' => 7] + $rowSame;
-$foreignRow = ['id' => 72, 'tenant_id' => 8] + $rowSame;
+$foreignRow = ['id' => 75, 'tenant_id' => 8] + $rowSame;
 $ownedIndex = mp_catalog_owned_rows_index([$sharedRow, $foreignRow, $ownRow], 7);
 t('copy-on-import target indexes ignore shared and foreign rows',
     isset($ownedIndex['by_name'][$e1['name']]) && (int)$ownedIndex['by_name'][$e1['name']]['id'] === 71
@@ -760,14 +761,14 @@ if (!in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $pdo->exec('DELETE FROM scripts');
     $r6 = mp_catalog_import($pdo, mp_catalog_import_plan($cat, array_column($cat, 'key'), []), 1, 7);
     $n6 = (int)$pdo->query('SELECT COUNT(*) FROM scripts')->fetchColumn();
-    t('the full 72-entry catalog imports end-to-end', $r6['ok'] && $r6['created'] === 72 && $n6 === 72);
+    t('the full 75-entry catalog imports end-to-end', $r6['ok'] && $r6['created'] === 75 && $n6 === 75);
     $provenance6 = $pdo->query("SELECT COUNT(*) AS total,
         COUNT(DISTINCT catalog_key) AS distinct_keys,
         SUM(tenant_id=7 AND catalog_key IS NOT NULL AND catalog_revision IS NOT NULL
             AND catalog_imported_at IS NOT NULL) AS exact_count FROM scripts")->fetch(PDO::FETCH_ASSOC);
     t('the full catalog is tenant-owned with one complete provenance tuple per entry',
-        (int)$provenance6['total'] === 72 && (int)$provenance6['distinct_keys'] === 72
-        && (int)$provenance6['exact_count'] === 72);
+        (int)$provenance6['total'] === 75 && (int)$provenance6['distinct_keys'] === 75
+        && (int)$provenance6['exact_count'] === 75);
     $enabledCols = $pdo->query('SELECT COUNT(*) FROM pragma_table_info(\'scripts\') WHERE name=\'is_enabled\'')->fetchColumn();
     t('the scripts table has no is_enabled for import to touch (sanity)', (int)$enabledCols === 0);
 }

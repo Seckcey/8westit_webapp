@@ -22,7 +22,7 @@ $pdo->exec('CREATE TABLE westy_tenant_policies(tenant_id INTEGER PRIMARY KEY,rev
     INSERT INTO users VALUES(9,7,"admin",1);');
 $defaults=westy_policy_defaults();
 s0p_check(!$defaults['automatic_updates']&&in_array('automatic_updates',westy_policy_default_off(),true)&&in_array('automatic_updates',westy_policy_later_capabilities(),true),'UP-1 default off');
-$fourteen=$defaults;unset($fourteen['component_cleanup']);
+$fourteen=$defaults;unset($fourteen['component_cleanup'],$fourteen['compact_os']);
 $twelve=$fourteen;unset($twelve['computer_restart'],$twelve['automatic_updates']);$eleven=$twelve;unset($eleven['network_topology']);
 $eight=$eleven;unset($eight['shell_commands'],$eight['file_access'],$eight['system_tools']);
 foreach([$fourteen,$twelve,$eleven,$eight] as $old){
@@ -33,7 +33,7 @@ foreach([$fourteen,$twelve,$eleven,$eight] as $old){
 }
 // The page builds every current key as false, then sets posted checkboxes. Old forms omit the new box.
 $page=file_get_contents(__DIR__.'/../public/westy_settings.php');
-s0p_check(str_contains($page,"'Updates'=>['automatic_updates','computer_restart']")&&str_contains($page,"'temporary_cleanup','component_cleanup','print_repair'")&&str_contains($page,'$values=array_fill_keys(array_keys(westy_capability_catalog()),false);'),'UP-4 settings group and old checkbox handling');
+s0p_check(str_contains($page,"'Updates'=>['automatic_updates','computer_restart']")&&str_contains($page,"'temporary_cleanup','component_cleanup','compact_os','print_repair'")&&str_contains($page,'$values=array_fill_keys(array_keys(westy_capability_catalog()),false);'),'UP-4 settings group and old checkbox handling');
 $oldForm=array_fill_keys(array_keys(westy_capability_catalog()),false);foreach(array_keys($twelve) as $key)$oldForm[$key]=true;
 $saved=westy_policy_save($pdo,9,1,$oldForm);
 s0p_check(!$saved['capabilities']['automatic_updates']&&!$saved['capabilities']['computer_restart']&&!$saved['capabilities']['component_cleanup'],'UP-4 old form preserves opt-outs');

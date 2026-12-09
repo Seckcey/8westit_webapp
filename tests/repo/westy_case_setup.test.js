@@ -129,7 +129,7 @@ test('setup enforces all three C1 capability predicates and excludes both opt-in
   const keys = src => [...src.matchAll(/westy_policy_allows\(\$pdo,'([^']+)'\)/g)].map(m => m[1]);
   const shared = ['temporary_cleanup', 'print_repair', 'low_risk_actions'];
   assert.deepEqual(keys(s), ['temporary_cleanup', ...shared]);
-  assert.deepEqual(keys(a), ['computer_restart', 'component_cleanup', 'temporary_cleanup', ...shared]);
+  assert.deepEqual(keys(a), ['computer_restart', 'component_cleanup', 'compact_os', 'temporary_cleanup', ...shared]);
   assert.match(s, /mp_catalog_data_drive_letter\(\$key\)!==null&&!westy_policy_allows\(\$pdo,'temporary_cleanup'\)/);
   assert.match(a, /\$drive=mp_catalog_data_drive_letter\(\$key\);if\(\$drive!==null\)\{[^{}]*\|\|!westy_policy_allows\(\$pdo,'temporary_cleanup'\)\)returnfalse;/);
   assert.match(a, /if\(\$key==='fix_restart_overdue'\)\{[^{}]*\|\|!westy_policy_allows\(\$pdo,'computer_restart'\)[^{};]*\)returnfalse;/);

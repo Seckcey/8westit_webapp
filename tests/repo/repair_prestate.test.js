@@ -19,11 +19,12 @@ test('R1/R2 every parameterless recipe passes its prefix checks or matches its r
   keys.push(...Object.keys(updates).map(name => 'fix_update_service_' + name.toLowerCase()));
   const restart = restartCatalog();
   const cleanup = cleanupCatalog();
+  const compact = require('./repair_compact_os_catalog');
   assert.match(registry, /foreach \(MP_RESTART_SERVICES as \$name=>\$entry\)/);
   keys.push(...services.map(entry => entry.key));
   assert.match(registry, /foreach \(MP_DATA_DRIVE_LETTERS as \$letter\)/);
   keys.push(...drives.map(entry => entry.key));
-  assert.deepEqual(keys.sort(), ['fix_component_cleanup_low_disk', 'fix_restart_audiosrv', 'fix_restart_overdue', 'fix_restart_spooler', 'fix_restart_wsearch', 'fix_update_service_bits', 'fix_update_service_wuauserv', 'maint_clear_print_queue', 'maint_clear_temp',
+  assert.deepEqual(keys.sort(), ['fix_compact_os', 'fix_component_cleanup_low_disk', 'fix_restart_audiosrv', 'fix_restart_overdue', 'fix_restart_spooler', 'fix_restart_wsearch', 'fix_update_service_bits', 'fix_update_service_wuauserv', 'maint_clear_print_queue', 'maint_clear_temp',
     'maint_cpu_helper_baseline', 'maint_cpu_helper_restart', 'maint_memory_helper_baseline', 'maint_memory_helper_restart', 'maint_recycle_cleanup_d', 'maint_recycle_cleanup_e', 'maint_recycle_cleanup_f', 'maint_recycle_cleanup_g', 'maint_recycle_cleanup_h', 'sec_defender_update_sigs']);
   const catalog = read('portal/lib/script_catalog.php');
   const cases = [];
@@ -33,7 +34,7 @@ test('R1/R2 every parameterless recipe passes its prefix checks or matches its r
     const service = services.find(service => service.key === key);
     const drive = drives.find(entry => entry.key === key);
     const update = Object.entries(updates).find(([name]) => key === 'fix_update_service_' + name.toLowerCase());
-    const body = update?.[1].fix ?? service?.body ?? drive?.body ?? restart[key] ?? cleanup[key] ?? /'body' => <<<'PS'\n([\s\S]+?)\nPS,/.exec(entry)?.[1];
+    const body = update?.[1].fix ?? service?.body ?? drive?.body ?? restart[key] ?? cleanup[key] ?? compact[key] ?? /'body' => <<<'PS'\n([\s\S]+?)\nPS,/.exec(entry)?.[1];
     assert.ok(body, key);
     cases.push({label: key, body, expected: true});
     if (update) {

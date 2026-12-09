@@ -21,7 +21,13 @@ require $root.'/westy_repair.php';
 require_once $root.'/automation_approval.php';
 
 function tenant_require():int { return 1; }
-function tenant_query(PDO $pdo,string $sql,array $args):PDOStatement { $q=$pdo->prepare($sql); $q->execute($args); return $q; }
+function tenant_query(PDO $pdo,string $sql,array $args):PDOStatement {
+    // SQLite has no MySQL BINARY comparison or SHA2. Model the result of this one fence.
+    if (str_starts_with($sql,'SELECT 1 FROM repair_executions ex JOIN agents ag') && str_contains($sql,"BINARY a.rule_key='custom_compact_os_due:C:'")) {
+        $sql='SELECT 1 FROM fixture_compact_in_flight WHERE tenant_id=? AND agent_id=? AND pin=?';
+    }
+    $q=$pdo->prepare($sql); $q->execute($args); return $q;
+}
 function cfg(string $key,mixed $default):mixed { return $key==='westy_repairs' ? ['enabled'=>true] : $default; }
 function repair_execution_enabled():bool { return true; }
 function repair_execution_required(PDO $pdo,int $agent):bool { return $agent===1; }
@@ -52,6 +58,7 @@ function rr_assert(bool $ok,string $label):void { if (!$ok) throw new RuntimeExc
 $p=new PDO('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC]);
 $p->exec('CREATE TABLE westy_queue_approvals(id INTEGER PRIMARY KEY,tenant_id INTEGER,item_id INTEGER,kind TEXT,subject_id INTEGER,
     decided_by INTEGER,status TEXT,script TEXT,script_sha256 TEXT,approval_fingerprint TEXT,policy_sha256 TEXT,expires_at TEXT,job_id INTEGER)');
+$p->exec('CREATE TABLE fixture_compact_in_flight(tenant_id INTEGER,agent_id INTEGER,pin TEXT)');
 $rule='custom_restart_overdue_days:Windows';
 $entry=array_column(mp_builtin_script_catalog(),null,'key')['fix_restart_overdue'];
 $script=$entry+['id'=>2,'tenant_id'=>1,'catalog_key'=>$entry['key'],'catalog_revision'=>mp_catalog_revision($entry),
@@ -61,6 +68,10 @@ $automation=['id'=>3,'tenant_id'=>1,'match_rule'=>$rule,'cooldown_min'=>1440,'ma
 $good=['level'=>'auto','stopped'=>false,'cap'=>true,'staff'=>true,'columns'=>true,'patch'=>true,'window'=>true];
 $inputs=$good;
 $authorize=static fn(bool $preview=false):bool=>westy_repair_authority($p,1,$automation,$script,$preview);
+$p->prepare('INSERT INTO fixture_compact_in_flight VALUES(?,?,?)')->execute([1,1,MP_SCRIPT_CATALOG_PINS['fix_compact_os']]);
+rr_assert(!$authorize() && !$authorize(true),'active CompactOS fences restart and preview');
+$p->exec('DELETE FROM fixture_compact_in_flight WHERE tenant_id=1 AND agent_id=1');
+rr_assert($authorize(),'restart authority returns after CompactOS settles');
 foreach (['off','propose','auto_notify','auto'] as $level) {
     foreach ([false,true] as $window) {
         $inputs=array_replace($good,['level'=>$level,'window'=>$window]);
@@ -116,6 +127,9 @@ $inputs=array_replace($good,['stopped'=>true]);
 rr_assert(!$allowed(),'the ordinary Stop fence applies');
 $inputs=$good;
 rr_assert($allowed() && !mp_cleanup_payload_stopped($p,1,$script['body']),'exact component cleanup outside maintenance');
+$p->prepare('INSERT INTO fixture_compact_in_flight VALUES(?,?,?)')->execute([1,1,MP_SCRIPT_CATALOG_PINS['fix_compact_os']]);
+rr_assert(!$allowed() && !$allowed(true),'active CompactOS also fences component cleanup');
+$p->exec('DELETE FROM fixture_compact_in_flight WHERE tenant_id=1 AND agent_id=1');
 $p->exec('UPDATE westy_device_cleanup_stops SET stopped=1');
 rr_assert(!$allowed() && mp_cleanup_catalog_stopped($p,1,$script) && mp_cleanup_payload_stopped($p,1,$script['body']),
     'the explicit device Stop blocks both dispatch material and the exact library payload');
