@@ -84,7 +84,7 @@ internal static class Program
                 Console.WriteLine("PASS existing caption/restore focused methods on the isolated desktop.");
                 return 0;
             }
-            Geometry(); Glow(); Chat(); Bar(); GlowLifecycle(); GlowStops(); GlowRenderCost();
+            Geometry(); Glow(); Chat(); ChatSize(); Bar(); GlowLifecycle(); GlowStops(); GlowRenderCost();
             Console.WriteLine("PASS " + assertions + " focused UI assertions on an isolated desktop; no physical-input acceptance claim.");
             return 0;
     }
@@ -436,6 +436,95 @@ internal static class Program
             Check(CaptionFits(chat), "finished user drag clamps unreachable caption");
         }
     }
+    private static Rectangle ExpectedChatBounds(Rectangle bounds, Rectangle area, int dpi)
+    {
+        var rules = production.GetType("EightWest.Desktop.ChatWindowSize", true);
+        var target = (Size)rules.GetMethod("Target", Static).Invoke(null, new object[] { area, dpi });
+        return (Rectangle)rules.GetMethod("Grow", Static).Invoke(null, new object[] { bounds, target, area });
+    }
+
+    private static void ChatSize()
+    {
+        using (var chat = Create("CompanionWindow"))
+        using (var other = new Form { Text = "Owned chat focus target" })
+        {
+            Call(chat, "Present"); Pump();
+            var handle = chat.Handle;
+            var area = Screen.FromControl(chat).WorkingArea;
+            Call(chat, "OnResizeBegin", EventArgs.Empty);
+            chat.Left = Math.Max(area.Left, chat.Left - 8);
+            Call(chat, "OnResizeEnd", EventArgs.Empty); Pump();
+            var before = chat.Bounds;
+            var expected = ExpectedChatBounds(before, area, GetDpiForWindow(handle));
+            other.Show(); other.Activate(); Pump();
+            var foreground = GetForegroundWindow(); var focus = GetFocus(); var active = Form.ActiveForm;
+            var activations = 0; chat.Activated += (s, e) => activations++;
+            Check(active != chat && !chat.ContainsFocus, "the chat starts in the background");
+
+            Call(chat, "UseChatSize"); Pump();
+            Check(chat.Bounds == expected, "the presented chat grows at its own DPI after a move-only drag");
+            if (expected.Width > before.Width || expected.Height > before.Height)
+                Check(chat.Width > before.Width || chat.Height > before.Height, "the fixture has room for a larger chat");
+            Check(chat.Handle == handle && CaptionFits(chat), "chat growth preserves the window handle and reachable caption");
+            Check(activations == 0 && GetForegroundWindow() == foreground && GetFocus() == focus && Form.ActiveForm == active,
+                "chat growth leaves focus with the other window");
+            var resizes = 0; chat.Resize += (s, e) => resizes++;
+            Call(chat, "UseChatSize"); Pump();
+            Check(chat.Bounds == expected && resizes == 0, "a repeated chat size request leaves the window alone");
+        }
+
+        using (var chat = Create("CompanionWindow"))
+        {
+            Call(chat, "Present"); Pump();
+            var chosen = chat.MinimumSize;
+            chat.Size = new Size(chosen.Width + 64, chosen.Height + 64);
+            Call(chat, "OnResizeBegin", EventArgs.Empty);
+            chat.Size = chosen;
+            Call(chat, "OnResizeEnd", EventArgs.Empty); Pump();
+            Call(chat, "UseChatSize"); Pump();
+            Check(chat.Size == chosen, "a smaller size chosen by hand before connecting is kept");
+        }
+
+        using (var chat = Create("CompanionWindow"))
+        {
+            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            var before = chat.Bounds;
+            Call(chat, "UseChatSize");
+            Check(!chat.IsHandleCreated && !chat.Visible, "sizing before first presentation leaves the chat hidden without a handle");
+            var prepared = chat.Size;
+            Call(chat, "Present"); Pump();
+            var expected = ExpectedChatBounds(before, area, GetDpiForWindow(chat.Handle)).Size;
+            var corner = new Point(Math.Max(area.Left, area.Right - expected.Width - 16), Math.Max(area.Top, area.Bottom - expected.Height - 16));
+            Check(prepared == expected && chat.Bounds == new Rectangle(corner, expected) && CaptionFits(chat),
+                "a chat sized in the background opens at the bottom right with its caption reachable");
+        }
+
+        foreach (var state in new[] { FormWindowState.Minimized, FormWindowState.Maximized })
+        using (var chat = Create("CompanionWindow"))
+        {
+            Call(chat, "Present"); Pump();
+            var expected = ExpectedChatBounds(chat.Bounds, Screen.FromControl(chat).WorkingArea, GetDpiForWindow(chat.Handle));
+            chat.WindowState = state; Pump();
+            var before = chat.Bounds; var visible = chat.Visible;
+            Call(chat, "UseChatSize"); Pump();
+            Check(chat.WindowState == state && chat.Bounds == before && chat.Visible == visible, "chat sizing waits while " + state);
+            chat.WindowState = FormWindowState.Normal; Pump();
+            Check(chat.Bounds == expected && CaptionFits(chat), "restoring from " + state + " applies the pending chat size");
+        }
+
+        using (var chat = Create("CompanionWindow"))
+        {
+            Call(chat, "Present"); Pump();
+            var expected = ExpectedChatBounds(chat.Bounds, Screen.FromControl(chat).WorkingArea, GetDpiForWindow(chat.Handle));
+            chat.WindowState = FormWindowState.Minimized; Pump(); chat.Hide();
+            var state = chat.WindowState; var before = chat.Bounds;
+            Call(chat, "UseChatSize"); Pump();
+            Check(!chat.Visible && chat.WindowState == state && chat.Bounds == before, "chat sizing leaves a hidden minimized window alone");
+            Call(chat, "Present"); Pump();
+            Check(chat.Bounds == expected && CaptionFits(chat), "a hidden minimized chat takes its pending size when reopened");
+        }
+    }
+
     private static void Bar()
     {
         var stopped = 0;

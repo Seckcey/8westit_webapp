@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Linq;
 using System.Threading.Tasks;
 using EightWest.Desktop;
@@ -20,6 +21,7 @@ internal static class Program
         method = "tools/call", params_json = "{}" };
     private static void Main()
     {
+        ChatWindowSizeCases();
         foreach (var reason in new[] { "native_stop" })
             Check(CompanionLaunch.PausesNewWork(reason) && CompanionLaunch.StopsAllWork(reason), "explicit control ends all work and pauses new requests: " + reason);
         foreach (var reason in new[] { "stopped", "result_unknown", "support_busy", "action_expired" })
@@ -267,5 +269,43 @@ internal static class Program
         Check(gate.ClaimCua(Command(), Now) == "step_limit", "finite task budget remains enforced");
         Check(!gate.CanObserve(Now + 300), "task expires without trusting local wall time");
         Console.WriteLine("PASS " + assertions + " task authority, connection and Cua contract assertions");
+    }
+
+    private static void ChatWindowSizeCases()
+    {
+        void CheckTarget(int width, int height, int dpi, int expectedWidth, int expectedHeight)
+        {
+            var target = ChatWindowSize.Target(new Rectangle(0, 0, width, height), dpi);
+            Check(target == new Size(expectedWidth, expectedHeight), "chat target for " + width + "x" + height + " at " + dpi + " DPI: " + target);
+        }
+        CheckTarget(1920, 1040, 96, 576, 884);
+        CheckTarget(1366, 728, 96, 480, 640);
+        CheckTarget(2560, 1400, 96, 640, 900);
+        CheckTarget(800, 600, 96, 480, 568);
+        CheckTarget(400, 300, 96, 368, 268);
+        CheckTarget(2880, 1560, 144, 864, 1326);
+        CheckTarget(600, 450, 144, 552, 402);
+        CheckTarget(400, 300, 100, 366, 266);
+        CheckTarget(1920, 1040, 72, 576, 884);
+        CheckTarget(24, 16, 96, 1, 1);
+
+        var area = new Rectangle(0, 0, 1920, 1040);
+        var target = new Size(576, 884);
+        var welcome = new Rectangle(area.Right - 16 - 436, area.Bottom - 16 - 679, 436, 679);
+        var chat = ChatWindowSize.Grow(welcome, target, area);
+        Check(chat.Size == target && chat.Right == welcome.Right && chat.Bottom == welcome.Bottom,
+            "the chat grows from the welcome window's right and bottom edges");
+        var large = new Rectangle(120, 40, 700, 950);
+        Check(ChatWindowSize.Grow(large, target, area) == large, "a window already large enough keeps its bounds");
+        var wide = new Rectangle(900, 350, 700, 600);
+        Check(ChatWindowSize.Grow(wide, target, area) == new Rectangle(900, wide.Bottom - 884, 700, 884),
+            "a wide window grows only in height");
+        var otherScreen = new Rectangle(-1600, -900, 1366, 728);
+        var nearCorner = new Rectangle(otherScreen.Left + 20, otherScreen.Top + 12, 436, 600);
+        var smallTarget = new Size(480, 640);
+        Check(ChatWindowSize.Grow(nearCorner, smallTarget, otherScreen) == new Rectangle(otherScreen.Location, smallTarget),
+            "growth near the top left shifts the full chat inside its monitor");
+        Check(ChatWindowSize.Grow(nearCorner, new Size(1800, 1200), otherScreen) == otherScreen,
+            "a target larger than the work area fills that area at its own origin");
     }
 }

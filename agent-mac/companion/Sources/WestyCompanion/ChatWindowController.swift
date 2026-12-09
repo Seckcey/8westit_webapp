@@ -9,6 +9,8 @@ import WestyCompanionCore
 /// from a deliberate click.
 final class ChatWindowController: NSWindowController, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
     private var webView: WKWebView?
+    private var keepWindowSize = false
+    private var liveResizeStart: CGSize?
     private var policy: NavigationPolicy?
     private var current: Pairing?
     private let message = NSTextField(wrappingLabelWithString: "")
@@ -40,6 +42,23 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate, WKNaviga
     var portalOrigin: String? { policy?.origin }
 
     func windowDidBecomeKey(_ notification: Notification) { onReturn?() }
+
+    func windowWillStartLiveResize(_ notification: Notification) { liveResizeStart = window?.frame.size }
+
+    func windowDidEndLiveResize(_ notification: Notification) {
+        if let start = liveResizeStart, let window, window.frame.size != start { keepWindowSize = true }
+        liveResizeStart = nil
+        applyChatSizeIfNeeded()
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        guard webView != nil, !keepWindowSize, liveResizeStart == nil else { return }
+        // Let AppKit finish restoring the unzoomed frame before growing it.
+        DispatchQueue.main.async { [weak self] in self?.applyChatSizeIfNeeded() }
+    }
+
+    func windowDidDeminiaturize(_ notification: Notification) { applyChatSizeIfNeeded() }
+    func windowDidExitFullScreen(_ notification: Notification) { applyChatSizeIfNeeded() }
 
     func present() {
         if #available(macOS 14.0, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
@@ -83,7 +102,18 @@ final class ChatWindowController: NSWindowController, NSWindowDelegate, WKNaviga
         web.autoresizingMask = [.width, .height]
         window?.contentView = web
         webView = web
+        applyChatSizeIfNeeded()
         return web
+    }
+
+    private func applyChatSizeIfNeeded() {
+        guard webView != nil, !keepWindowSize, let window, liveResizeStart == nil, !window.inLiveResize,
+              !window.isMiniaturized, !window.isZoomed, !window.styleMask.contains(.fullScreen),
+              let visibleFrame = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
+        keepWindowSize = true
+        let target = ChatWindowSize.target(visibleFrame: visibleFrame)
+        let frame = ChatWindowSize.grow(window: window.frame, target: target, visibleFrame: visibleFrame)
+        if frame != window.frame { window.setFrame(frame, display: window.isVisible, animate: false) }
     }
 
     // MARK: Navigation
