@@ -273,6 +273,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'self_healing_claim_refuse' => 'Refused to hand an automatic fix to a computer',
     'repair_reconcile_refused' => 'Refused a historical task closeout',
     'repair_refused'        => 'Refused a repair because its approval expired or changed',
+    'schedule_jobs_expired' => 'Scheduled runs expired (computer did not pick them up)',
     'repair_reconciled'     => 'Closed out a historical task whose result was never reported',
     'repair_auto_settled'   => 'Confirmed a task ended with its result still unknown',
     'execution_held'        => 'Held: an earlier command expired with no result',
