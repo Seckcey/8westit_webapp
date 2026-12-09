@@ -306,6 +306,7 @@ namespace EightWest.Desktop
             CreateHandles(chat.Content);
             web = new WebView2 { Dock = DockStyle.Fill };
             chat.Content.Controls.Add(web); web.BringToFront();
+            chat.UseChatSize();
             var environment = await CoreWebView2Environment.CreateAsync(null, profile);
             await web.EnsureCoreWebView2Async(environment);
             if (exiting) return;

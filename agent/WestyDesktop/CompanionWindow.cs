@@ -17,6 +17,11 @@ namespace EightWest.Desktop
         internal readonly Button StopControl = new Button { Text = "Stop computer control", AutoSize = true,
             Dock = DockStyle.Fill, Padding = new Padding(8), Visible = false, FlatStyle = FlatStyle.Flat };
         private const int WmDpiChanged = 0x02E0, WmDisplayChange = 0x007E, WmSettingChange = 0x001A, SpiSetWorkArea = 0x002F;
+
+        private enum ChatSizeState { NotRequested, Pending, Finished }
+        private ChatSizeState chatSize;
+        private bool chatRequestedBeforePlacement;
+        private Size dragStartSize;
         private bool placed, moving, correcting, placementQueued;
         private FormWindowState lastState;
 
@@ -62,7 +67,7 @@ namespace EightWest.Desktop
             {
                 var area = Screen.FromPoint(Cursor.Position).WorkingArea;
                 Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
-                Location = new Point(Math.Max(area.Left, area.Right - Width - 16), Math.Max(area.Top, area.Bottom - Height - 16));
+                Location = BottomRight(area, Size);
                 placed = true;
             }
             // A hidden window is corrected before it appears. One hidden while
@@ -72,6 +77,30 @@ namespace EightWest.Desktop
             if (WindowState == FormWindowState.Minimized || NativeMethods.IsIconic(Handle)) WindowState = FormWindowState.Normal;
             KeepReachable();
             Activate();
+        }
+
+        private static Point BottomRight(Rectangle area, Size size)
+            => new Point(Math.Max(area.Left, area.Right - size.Width - 16), Math.Max(area.Top, area.Bottom - size.Height - 16));
+
+        internal void UseChatSize()
+        {
+            if (chatSize == ChatSizeState.Finished || IsDisposed) return;
+            chatSize = ChatSizeState.Pending;
+            if (!placed)
+            {
+                chatRequestedBeforePlacement = true;
+                return;
+            }
+            if (moving || WindowState != FormWindowState.Normal || !IsHandleCreated || NativeMethods.IsIconic(Handle)) return;
+
+            chatSize = ChatSizeState.Finished;
+            var area = Screen.FromHandle(Handle).WorkingArea;
+            var dpi = (int)NativeMethods.GetDpiForWindow(Handle);
+            var grown = ChatWindowSize.Grow(Bounds, ChatWindowSize.Target(area, dpi), area);
+            if (chatRequestedBeforePlacement) grown.Location = BottomRight(area, grown.Size);
+            MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
+            Bounds = grown;
+            KeepReachable();
         }
 
         // Valid: a caption-height square at each top corner of the caption (inside
@@ -120,6 +149,12 @@ namespace EightWest.Desktop
             placementQueued = true;
             BeginInvoke(new Action(() => { placementQueued = false; KeepReachable(); }));
         }
+        // The first show has placed the handle on its monitor by Load, before the window becomes visible.
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            if (chatSize == ChatSizeState.Pending) UseChatSize();
+        }
         protected override void OnShown(EventArgs e) { base.OnShown(e); QueuePlacement(); }
         protected override void OnLocationChanged(EventArgs e) { base.OnLocationChanged(e); QueuePlacement(); }
 
@@ -130,18 +165,36 @@ namespace EightWest.Desktop
             base.OnResize(e);
             var restored = lastState == FormWindowState.Minimized && WindowState == FormWindowState.Normal;
             lastState = WindowState;
+            if (chatSize == ChatSizeState.Pending && lastState == FormWindowState.Normal && !moving && IsHandleCreated && !IsDisposed)
+                BeginInvoke(new Action(UseChatSize));
             if (restored) QueuePlacement();
         }
 
         // A finished user move or resize; never mid-drag.
-        protected override void OnResizeBegin(EventArgs e) { moving = true; base.OnResizeBegin(e); }
-        protected override void OnResizeEnd(EventArgs e) { moving = false; base.OnResizeEnd(e); KeepReachable(); }
+        protected override void OnResizeBegin(EventArgs e)
+        {
+            dragStartSize = Size;
+            moving = true;
+            base.OnResizeBegin(e);
+        }
+        protected override void OnResizeEnd(EventArgs e)
+        {
+            if (moving && Size != dragStartSize) chatSize = ChatSizeState.Finished;
+            moving = false;
+            base.OnResizeEnd(e);
+            if (chatSize == ChatSizeState.Pending) UseChatSize();
+            KeepReachable();
+        }
 
         // DPI, display and work-area changes can leave the caption outside every
         // work area. Check after Windows has applied its own adjustment.
         protected override void WndProc(ref Message m)
         {
+            var dpiChangedDuringDrag = moving && m.Msg == WmDpiChanged;
+            var beforeDpiChange = dpiChangedDuringDrag ? Size : Size.Empty;
             base.WndProc(ref m);
+            // Moving between displays can resize the window without the person dragging an edge.
+            if (dpiChangedDuringDrag) dragStartSize += Size - beforeDpiChange;
             if ((m.Msg == WmDpiChanged || m.Msg == WmDisplayChange || (m.Msg == WmSettingChange && m.WParam == new IntPtr(SpiSetWorkArea)))
                 && IsHandleCreated && !IsDisposed) QueuePlacement();
         }
