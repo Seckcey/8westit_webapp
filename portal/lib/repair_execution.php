@@ -829,11 +829,35 @@ function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $ag
     return true;
 }
 
-/** Customer operations also use an automation receipt, with no automation subject. */
+/** Per owner, true requires a non-NULL column and false requires NULL. Customer operations have no subject. */
+const REPAIR_EXECUTION_BACKGROUND_OWNERS = [
+    'schedule' => [],
+    'automation' => ['subject_id' => true, 'session_id' => false],
+];
+
 function repair_execution_background_receipt(array $receipt): bool
 {
-    return $receipt['owner_kind'] === 'schedule'
-        || ($receipt['owner_kind'] === 'automation' && $receipt['session_id'] === null && $receipt['subject_id'] !== null);
+    $columns = REPAIR_EXECUTION_BACKGROUND_OWNERS[$receipt['owner_kind']] ?? null;
+    if ($columns === null) return false;
+    foreach ($columns as $column => $nonNull) {
+        if (isset($receipt[$column]) !== $nonNull) return false;
+    }
+    return true;
+}
+
+/** Apply the same receipt rules before the sweep's oldest-job limit. The receipt table is aliased r. */
+function repair_execution_background_receipt_sql(): string
+{
+    $owners = [];
+    foreach (REPAIR_EXECUTION_BACKGROUND_OWNERS as $kind => $columns) {
+        // Match PHP's exact owner string even on a case-insensitive database.
+        $conditions = ["r.owner_kind = CAST('$kind' AS BINARY)"];
+        foreach ($columns as $column => $nonNull) {
+            $conditions[] = "r.$column" . ($nonNull ? ' IS NOT NULL' : ' IS NULL');
+        }
+        $owners[] = '(' . implode(' AND ', $conditions) . ')';
+    }
+    return '(' . implode(' OR ', $owners) . ')';
 }
 
 /** Finish an unpicked job and its self-healing outcome in the caller's tenant/device transaction. */
@@ -873,10 +897,11 @@ function schedule_unpicked_candidates(PDO $pdo, bool $receipts, bool $links, int
     $queries = [];
     if ($receipts) {
         $columns = $agentId === null ? 'r.job_id, r.agent_id' : 'r.*';
+        $background = repair_execution_background_receipt_sql();
         $queries[] = tenant_prepare($pdo, script_runs_legacy_sql($pdo, "SELECT $columns FROM repair_executions r
             JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
             JOIN agents a ON a.id=j.agent_id AND a.tenant_id=r.tenant_id
-            WHERE r.tenant_id=? AND r.owner_kind IN ('schedule','automation') AND r.delivered_at IS NULL
+            WHERE r.tenant_id=? AND $background AND r.delivered_at IS NULL
               AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status='queued' AND j.picked_at IS NULL
               $filter/*script_run_legacy*/ ORDER BY j.id LIMIT ? $lock", 'j'));
     }

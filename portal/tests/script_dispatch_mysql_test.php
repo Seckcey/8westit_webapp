@@ -120,7 +120,7 @@ $schedule = static function (string $language, ?string $platform, string $body, 
     return $id;
 };
 
-$dispatch = static function (string $expected) use ($root): void {
+$dispatch = static function (string $expected, int $expectedExit = 0) use ($root): void {
     $proc = proc_open([PHP_BINARY, $root . '/cron/script_dispatch.php'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     if (!is_resource($proc)) throw new RuntimeException('Could not start the test dispatcher');
     $out = trim(stream_get_contents($pipes[1]));
@@ -128,8 +128,8 @@ $dispatch = static function (string $expected) use ($root): void {
     fclose($pipes[1]);
     fclose($pipes[2]);
     $rc = proc_close($proc);
-    if ($rc !== 0 || $err !== '' || !str_ends_with($out, '] done. ' . $expected)) {
-        throw new RuntimeException("Expected dispatcher $expected, got exit $rc / $out / $err");
+    if ($rc !== $expectedExit || $err !== '' || !str_ends_with($out, '] done. ' . $expected)) {
+        throw new RuntimeException("Expected dispatcher $expected (exit $expectedExit), got exit $rc / $out / $err");
     }
 };
 
@@ -280,7 +280,7 @@ foreach (range(10, 20) as $id) {
         $seed[$id] = tenant_scope(1, static fn(): int => mp_job_insert($pdo, $id, null, 'powershell', 'Synthetic historical job'));
     }
 }
-foreach ([21, 22, 23] as $id) {
+foreach ([21, 22, 23, 24] as $id) {
     $agent->execute([$id, 1, 1, 93, 'device-' . $id, 'Windows 11', $windows, '1.26.24', 0]);
 }
 $historicalJob = static fn(int $device, int $tenant = 1): int => tenant_scope($tenant,
@@ -291,6 +291,10 @@ for ($i = 0; $i < 12; ++$i) {
     $ordered[] = $batches[22][] = $historicalJob(22);
     if ($i % 4 === 0) $ordered[] = $batches[23][] = $historicalJob(23);
 }
+$firstCleanup = $historicalJob(22);
+$failedCleanup = $historicalJob(23);
+$customerOperation = tenant_scope(1, static fn(): int => mp_job_insert($pdo, 24, null, 'powershell', 'Write-Output fixture'));
+$sessionAutomation = $historicalJob(24);
 $protectedKinds = ['running' => 'schedule', 'picked' => 'schedule', 'delivered' => 'automation',
     'refused' => 'schedule', 'operator' => 'operator', 'westy' => 'westy', 'rollback' => 'rollback'];
 $protected = [];
@@ -440,10 +444,10 @@ $check($audit(21) === ["count=1 first_job=$stale last_job=$stale"]
 $check(count($fresh) === 1 && $fresh[0] > $stale && $progress($retry)['run_count'] === 2,
     'The same due tick can queue one fresh job after retirement');
 
-$endedLease = static function (int $jobId, string $kind, int $tenant = 1) use ($sql): void {
-    $sql('INSERT INTO repair_executions (tenant_id, agent_id, job_id, owner_kind, subject_id, expires_at)
-        SELECT a.tenant_id, a.id, j.id, ?, 1, UTC_TIMESTAMP()-INTERVAL 1 MINUTE FROM jobs j
-        JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND j.id=?', [$kind, $tenant, $jobId]);
+$endedLease = static function (int $jobId, string $kind, int $tenant = 1, ?int $subject = 1, ?int $session = null) use ($sql): void {
+    $sql('INSERT INTO repair_executions (tenant_id, agent_id, job_id, owner_kind, subject_id, session_id, expires_at)
+        SELECT a.tenant_id, a.id, j.id, ?, ?, ?, UTC_TIMESTAMP()-INTERVAL 1 MINUTE FROM jobs j
+        JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND j.id=?', [$kind, $subject, $session, $tenant, $jobId]);
 };
 foreach ($batches[22] as $id) $endedLease($id, 'schedule');
 foreach ($batches[23] as $id) $endedLease($id, 'automation');
@@ -466,7 +470,7 @@ try {
 $pdo->exec('INSERT INTO automations VALUES (1,1)');
 $sql('INSERT INTO automation_runs VALUES (1,1,23,?)', [$batches[23][0]]);
 $sql("INSERT INTO automation_run_outcomes (automation_run_id, approval_fingerprint, trigger_rule_key,
-    trigger_metric_key, trigger_instance, verification_timeout_min) VALUES (1,?,'test','test','',5)", [str_repeat('a', 64)]);
+    trigger_metric_key, trigger_instance, verification_timeout_min) VALUES (1,?,'test','test','synthetic',5)", [str_repeat('a', 64)]);
 $check($sweep() === ['expired' => 15, 'computers' => 2], 'All fifteen ended leases retire in one tenant pass');
 foreach ($batches as $device => $ids) {
     $check($audit($device) === ['count=' . count($ids) . ' first_job=' . $ids[0] . ' last_job=' . end($ids)],
@@ -474,6 +478,25 @@ foreach ($batches as $device => $ids) {
 }
 $check($pdo->query('SELECT outcome_state,reason_code FROM automation_run_outcomes WHERE automation_run_id=1')->fetch()
     === ['outcome_state' => 'failed', 'reason_code' => 'job_expired'], 'Retirement reaches the real self-healing completion hook');
+
+$endedLease($firstCleanup, 'schedule');
+$endedLease($failedCleanup, 'schedule');
+$dueDuringFailure = $schedule('cmd', 'cmd', 'echo scheduled', 'device', 22);
+$failedAudit = $audit(23);
+$pdo->exec("CREATE TRIGGER test_schedule_sweep_failure BEFORE INSERT ON audit_log FOR EACH ROW BEGIN
+    IF NEW.action='schedule_jobs_expired' AND NEW.agent_id=23 THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Synthetic sweep failure';
+    END IF;
+END");
+try {
+    $dispatch('fired=1, internal_error=1, expired_unpicked=1', 1);
+} finally { $pdo->exec('DROP TRIGGER test_schedule_sweep_failure'); }
+$check($jobsFor($dueDuringFailure) === [$job(22, 'cmd', 'echo scheduled')] && $progress($dueDuringFailure)['run_count'] === 1,
+    'The due schedule fires even when cleanup fails for another computer in its tenant');
+$check($readJob($firstCleanup)['status'] === 'expired' && in_array("count=1 first_job=$firstCleanup last_job=$firstCleanup", $audit(22), true)
+    && $readJob($failedCleanup)['status'] === 'queued' && $readJob($failedCleanup)['refused_at'] === null && $audit(23) === $failedAudit,
+    'The earlier computer commits and the failed computer rolls back its job, refusal and audit');
+$check($sweep() === ['expired' => 1, 'computers' => 1], 'A later sweep can retry the rolled-back computer');
 
 foreach ($protectedKinds as $case => $kind) $endedLease($protected[$case], $kind);
 $sql("UPDATE jobs j JOIN agents a ON a.id=j.agent_id SET j.status='running',j.picked_at=UTC_TIMESTAMP()
@@ -483,10 +506,18 @@ $sql('UPDATE jobs j JOIN agents a ON a.id=j.agent_id SET j.picked_at=UTC_TIMESTA
 $sql('UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND job_id=?', [$protected['delivered']]);
 $sql('UPDATE repair_executions SET refused_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND job_id=?', [$protected['refused']]);
 $endedLease($foreign, 'schedule', 2);
+$endedLease($customerOperation, 'automation', subject: null);
+$endedLease($sessionAutomation, 'automation', session: 1);
 $untouched = static fn(): array => [array_map($readJob, $protected), $readJob($foreign, 2)];
 $before = $untouched();
 $check($sweep() === ['expired' => 0, 'computers' => 0] && $untouched() === $before,
     'Picked jobs, other owners, delivered or refused receipts and another tenant stay intact');
+foreach ([$customerOperation, $sessionAutomation] as $id) {
+    $row = $readJob($id);
+    $check($row['status'] === 'queued' && $row['picked_at'] === null && $row['refused_at'] === null && $row['finished_at'] === null,
+        'A customer operation or session-owned automation keeps its queued job and unrefused lease');
+}
+$check($audit(24) === [], 'The sweep writes no expiry audit for customer or session-owned operations');
 
 $linkLegacyJobs();
 $check($sweep() === ['expired' => 2, 'computers' => 1] && $waitingIds($legacyQueue) === [$legacyIds[2]],

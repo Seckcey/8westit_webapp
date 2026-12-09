@@ -65,14 +65,19 @@ try {
     $nowTs = strtotime(gmdate('Y-m-d H:i:s') . ' UTC');
     // Phase 7 / Slice B: dispatch runs once per ACTIVE tenant, bound via tenant_scope(). The list
     // read and runnable targets are bounded to that tenant, including for a `global` schedule.
-    $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $nowTs, $bump, &$counts): void {
+    $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $nowTs, $bump, &$counts, &$hadError): void {
     $countedHeld = [];
     $offline = [];
     require_once __DIR__ . '/../lib/repair_execution.php';
-    // Count each committed device even if a later device's transaction fails.
-    schedule_expire_unpicked_jobs($pdo, onExpired: static function (int $count) use (&$counts): void {
-        $counts['expired_unpicked'] += $count;
-    });
+    try {
+        schedule_expire_unpicked_jobs($pdo, onExpired: static function (int $count) use (&$counts): void {
+            $counts['expired_unpicked'] += $count;
+        });
+    } catch (Throwable $e) {
+        // Each earlier device committed independently. Report the failure and continue with due schedules.
+        $bump('internal_error');
+        $hadError = true;
+    }
     // The list read is only a cheap pre-filter; the authoritative subject is re-fetched and LOCKED per schedule.
     $scheds = tenant_query($pdo, 'SELECT * FROM script_schedules WHERE is_enabled=1 AND tenant_id = ? ORDER BY id', [tenant_require()])->fetchAll();
 
