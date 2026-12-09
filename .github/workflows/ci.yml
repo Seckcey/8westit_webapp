@@ -365,6 +365,7 @@ jobs:
           php portal/tests/snmp_network_rules_test.php
           php portal/tests/lan_deploy_test.php
           php portal/tests/lan_install_test.php
+          php portal/tests/file_transfer_test.php
           php portal/tests/lan_install_page_render_test.php
           php portal/tests/logbook_export_test.php
           php portal/tests/central_devices_test.php
@@ -435,6 +436,8 @@ jobs:
           php portal/tests/lan_tenant_scope_mysql_test.php
           php portal/tests/lan_install_migration_mysql_test.php
           php portal/tests/lan_install_mysql_test.php
+          php portal/tests/file_transfer_migration_mysql_test.php
+          php portal/tests/file_transfer_mysql_test.php
           php portal/tests/lan_install_page_mysql_test.php
           php portal/tests/script_dispatch_mysql_test.php
           php portal/tests/script_runs_mysql_test.php

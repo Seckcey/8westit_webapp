@@ -48,8 +48,8 @@ if ($method === 'GET') {
     // legitimately take much longer than a shell command — WUA download+install, a winget
     // upgrade, a hash-verified RustDesk reinstall, or an SMB push + remote MSI install can run
     // tens of minutes — so they get a 90-minute grace; everything else keeps the 15-minute
-    // cutoff. A late but real result is still accepted by the POST branch below even after a
-    // job is marked "expired".
+    // cutoff. File transfers have their own absolute retention deadline and typed result handler.
+    // The existing install result path still accepts a late receipt after ordinary expiry.
     $pdo->prepare(
         script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
          WHERE agent_id=? AND status="running"
@@ -59,7 +59,7 @@ if ($method === 'GET') {
     $pdo->prepare(
         script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
          WHERE agent_id=? AND status="running"
-           AND job_type NOT IN ("patch_install","patch_rollback","winget_install","rustdesk_update","lan_deploy","lan_install")
+           AND job_type NOT IN ("patch_install","patch_rollback","winget_install","rustdesk_update","lan_deploy","lan_install","file_push","file_pull")
            AND picked_at < (NOW() - INTERVAL ' . MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES . ' MINUTE)/*script_run_legacy*/')
     )->execute([$agent['id']]);
 
@@ -70,6 +70,7 @@ if ($method === 'GET') {
     $claimAgent = null;
     $job = null;
     $installRefused = false;
+    $transferRefused = false;
     $refusedCount = 0;
     $selfHealingRefusal = null;
     try {
@@ -132,6 +133,11 @@ if ($method === 'GET') {
         // A platform/capability refusal is also terminal evidence for a linked v2 run. Converge it in
         // this same tenant-first transaction; legacy/manual jobs simply return no_outcome.
         foreach ($refusedJobIds as $refusedJobId) {
+            require_once __DIR__ . '/../../lib/file_transfer.php';
+            if (ft_refuse_unsupported($pdo,(int)$claimAgent['id'],$refusedJobId)) {
+                $transferRefused = true;
+                $refusedCount--;
+            }
             self_healing_v2_job_completion_update(
                 $pdo,
                 $refusedJobId,
@@ -139,7 +145,7 @@ if ($method === 'GET') {
             );
         }
 
-        if ($allowedJobTypes !== []) {
+        if ($allowedJobTypes !== [] && !$transferRefused) {
             $marks = implode(',', array_fill(0, count($allowedJobTypes), '?'));
             $stmt = $pdo->prepare(
                 script_runs_legacy_sql($pdo, 'SELECT id, job_type, payload FROM jobs
@@ -255,6 +261,11 @@ if ($method === 'GET') {
                     require_once __DIR__ . '/../../lib/patch_restart_gate.php';
                     $claimAllowed = patch_restart_claim_allowed($pdo, (int)$claimAgent['id'], $candidate);
                 }
+                if ($claimAllowed && in_array($candidate['job_type'],['file_push','file_pull'],true)) {
+                    require_once __DIR__ . '/../../lib/file_transfer.php';
+                    $claimAllowed = ft_claim_locked($pdo,(int)$claimAgent['id'],(int)$candidate['id']);
+                    $transferRefused = !$claimAllowed;
+                }
                 if ($claimAllowed) {
                     $upd = $pdo->prepare(
                         script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="running", picked_at=NOW() WHERE id=? AND status="queued"/*script_run_legacy*/')
@@ -336,7 +347,7 @@ if ($method === 'GET') {
 
     // Close any governed-tool invocation whose linked job just expired (else it stays 'dispatched').
     tool_close_expired_invocations((int)$claimAgent['id']);
-    if ($installRefused) json_out(['ok' => true, 'job' => null]);
+    if ($installRefused || $transferRefused) json_out(['ok' => true, 'job' => null]);
     if (!is_array($job)) {
         // Ordinary transaction and side effects have finished. A linked claim must
         // start from the tenant/run locks, never inherit the legacy agent/job locks.
@@ -387,6 +398,19 @@ if ($method === 'POST') {
     if ($result === null) json_err('status or exit_code is invalid', 400);
     $status = $result['status'];
     $exit   = $result['exit_code'];
+    // Check the owned type even if its transfer row was lost. Raw receipts never reach a generic writer.
+    try {
+        $typed = $pdo->prepare('SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id
+            WHERE a.tenant_id=? AND j.agent_id=? AND j.id=? AND j.job_type IN ("file_push","file_pull")');
+        $typed->execute([tenant_require(),$agent['id'],$jobId]);
+        if ($typed->fetchColumn()!==false) {
+            require_once __DIR__ . '/../../lib/file_transfer.php';
+            ft_apply_result($pdo,$agent,$jobId,$status,$exit,$in['output'] ?? null);
+            json_out(['ok'=>true]);
+        }
+    } catch (FtRefused $e) { json_err('Transfer unavailable', $e->getCode()); }
+    catch (Throwable) { json_err('Job receipt authority unavailable', 503); }
+
     $output = (string)($in['output'] ?? '');
     if (strlen($output) > 1_000_000) $output = substr($output, 0, 1_000_000) . "\n...[truncated]";
 
@@ -430,6 +454,8 @@ if ($method === 'POST') {
     try {
         endpoint_shell_background_result($pdo,(int)$agent['id'],$jobId,
             static function(string $jobType)use($pdo,$stmt,$status,$exit,&$output,$jobId,$agent,&$installFinal):bool{
+                // Repeat the routing check on the locked row before any generic output writer.
+                if (in_array($jobType,['file_push','file_pull'],true)) throw new DesktopRefused('typed_receipt_required',409);
                 if ($jobType === 'lan_install') {
                     require_once __DIR__ . '/../../lib/lan_install.php';
                     // Only the bounded, redacted result fields may enter jobs.output or downstream hooks.

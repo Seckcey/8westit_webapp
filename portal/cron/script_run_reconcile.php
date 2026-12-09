@@ -27,8 +27,16 @@ try {
                 $result = tenant_scope((int)$id, static fn(): array => script_run_reconcile_tenant($pdo));
                 foreach ($counts as $key => $_) $counts[$key] += $result[$key];
             } catch (Throwable) { $counts['internal_error']++; }
+            try {
+                require_once __DIR__ . '/../lib/file_transfer.php';
+                tenant_scope($after, static fn() => ft_sweep($pdo));
+            } catch (Throwable) { $counts['internal_error']++; }
         }
     } while (count($ids) === 32);
+    try {
+        require_once __DIR__ . '/../lib/file_transfer.php';
+        ft_sweep_removed_tenants($pdo);
+    } catch (Throwable) { $counts['internal_error']++; }
     try {
         require_once __DIR__ . '/../lib/lan_install.php';
         li_sweep($pdo, time());

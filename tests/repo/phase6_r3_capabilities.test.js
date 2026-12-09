@@ -72,7 +72,8 @@ test('the registry is the closed universe: 45 rows, one planned zero-support row
   // to send one; the stored terminal_v2 (kept with the current key id) is what a v2 grant is minted on.
   // S2 adds modules_v1 (43 -> 44), min 32 -> 33: 1.28.0 supports the module store.
   // LAN install v2 adds its own Windows advertisement (44 -> 45). No release floor is allocated yet.
-  assert.equal(rows.length, 45, `registry must hold exactly 45 capability rows (found ${rows.length})`);
+  assert.equal(rows.length, 46, `registry must hold exactly 46 capability rows (found ${rows.length})`);
+  assert.match(LIB, /'file_transfer' => \['label' => 'Administrator file transfer', 'platforms' => \['windows'\], 'min_version' => null\]/);
   assert.match(LIB, /'lan_agent_install_v2'\s+=> \['label' => 'Install over the network \(signed core installer\)', 'platforms' => \['windows'\], 'min_version' => null\]/);
   assert.match(LIB, /'lan_install'\s+=> \['platforms' => \['windows'\], 'capability' => 'lan_agent_install_v2'\]/);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,

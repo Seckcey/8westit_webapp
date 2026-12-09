@@ -194,7 +194,7 @@ $expectedJobs = [
     'lan_scan', 'wol_send', 'lan_deploy', 'host_isolate', 'host_isolate_lift',
     'bitdefender_install',
 ];
-check(array_keys($requirements) === array_merge($expectedJobs, ['linux_operation', 'macos_operation', 'lan_install']), 'F1 every current jobs enum type is covered exactly once');
+check(array_keys($requirements) === array_merge($expectedJobs, ['linux_operation', 'macos_operation', 'lan_install', 'file_push', 'file_pull']), 'F1 every current jobs enum type is covered exactly once');
 $contractShapeOk = true;
 foreach ($requirements as $type => $requirement) {
     $contractShapeOk = $contractShapeOk
@@ -208,13 +208,13 @@ check(($requirements['rustdesk_refresh']['min_agent_version'] ?? null) === '1.21
 $allJobCaps = array_values(array_unique(array_column($requirements, 'capability')));
 $windowsAll = [
     'os_name' => 'Microsoft Windows 11 Pro',
-    // Must satisfy the HIGHEST job floor in the contract (2D installer, 1.25.0), otherwise this
+    // Must satisfy the highest job floor in the contract, otherwise this
     // "has everything" fixture silently stops covering the newest job type.
-    'agent_version' => '1.25.0',
+    'agent_version' => '1.32.0',
     'capabilities_json' => json_encode($allJobCaps),
 ];
 $allAllowed = true;
-foreach ([...$expectedJobs, 'lan_install'] as $jobType) {
+foreach ([...$expectedJobs, 'lan_install', 'file_push', 'file_pull'] as $jobType) {
     $allAllowed = $allAllowed && mp_agent_job_decision($windowsAll, $jobType)['ok'];
 }
 check($allAllowed, 'F3 Windows with every required advertised capability may receive every current job type');

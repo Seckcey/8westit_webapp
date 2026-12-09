@@ -431,6 +431,7 @@ $ddl = [
     // Script-run storage has its own exact-schema MySQL contract; include both owners here.
     "CREATE TABLE script_runs (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE script_run_targets (run_id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
+    "CREATE TABLE file_transfers (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     // Full owner-table catalog: queue schema is verified by its dedicated MySQL contract.
     "CREATE TABLE westy_alert_queues (id CHAR(36) PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",
     "CREATE TABLE westy_alert_queue_items (id INT PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",

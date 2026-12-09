@@ -63,6 +63,15 @@
     "next_slice": "exclude"
   },
   {
+    "file": "portal/lib/file_transfer.php",
+    "context": "ft_write_job",
+    "signature": "49eed567fee1f9c960984f07e0d4320839df63e3831c4af4ebb9bd2e0db9a3c6",
+    "sql": "update jobs j join agents a on a.id=j.agent_id set j.status=?,j.exit_code=?,j.output=?,j.finished_at=utc_timestamp() where j.id=? and j.agent_id=? and a.tenant_id=? and j.job_type in (\"file_push\",\"file_pull\") and j.status=?/*script_run_legacy*/",
+    "alias": "j",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
     "file": "portal/lib/jobs.php",
     "context": "mp_job_active_tenant_effect",
     "signature": "b9ff39ce73e4726da6cb7bdced1857e8005159d437186cbef603b96a1253581e",
@@ -236,8 +245,8 @@
   {
     "file": "portal/public/api/jobs.php",
     "context": "route:GET",
-    "signature": "a50536f82c93bacd8cea66196e858e549acd826de51acfd0867d04075fbf404a",
-    "sql": "update jobs set status=\"expired\", finished_at=now() where agent_id=? and status=\"running\" and job_type not in (\"patch_install\",\"patch_rollback\",\"winget_install\",\"rustdesk_update\",\"lan_deploy\",\"lan_install\") and picked_at < (now() - interval {{mp_short_job_running_timeout_minutes}} minute)/*script_run_legacy*/",
+    "signature": "c2e87d30b8ccdf49b23559abd4060dcd65f6499ecc34859a637c8450ca8a786c",
+    "sql": "update jobs set status=\"expired\", finished_at=now() where agent_id=? and status=\"running\" and job_type not in (\"patch_install\",\"patch_rollback\",\"winget_install\",\"rustdesk_update\",\"lan_deploy\",\"lan_install\",\"file_push\",\"file_pull\") and picked_at < (now() - interval {{mp_short_job_running_timeout_minutes}} minute)/*script_run_legacy*/",
     "alias": "jobs",
     "handling": "exclude",
     "next_slice": "exclude"

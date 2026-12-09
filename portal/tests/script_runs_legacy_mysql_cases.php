@@ -26,6 +26,11 @@ mp_test_execute_sql_file($p, mp_test_migration('2026-07-29_phase6a_script_signal
 $p->exec('DELETE FROM jobs');
 // The service refusal and the reviewed install writer run against the real, post-P1 ENUM.
 li_test_apply_job_enum($p);
+// The legacy-writer matrix also executes the transfer receipt against linked and unlinked jobs.
+$transferSql = file_get_contents(mp_test_migration('2026-12-10_file_transfers.sql'));
+foreach (mp_test_sql_statements($transferSql) as $statement) {
+    if (preg_match('/^ALTER TABLE jobs\b/im',$statement)) $p->exec($statement);
+}
 $p->exec('ALTER TABLE agents ADD COLUMN site_id INT NULL, ADD COLUMN group_id INT NULL');
 $p->exec("ALTER TABLE tenants ADD COLUMN name VARCHAR(80) NOT NULL DEFAULT 'Synthetic tenant'");
 $p->exec('CREATE TABLE automations(id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,is_enabled INT,match_severity VARCHAR(20),scope_type VARCHAR(20),scope_id INT)');
@@ -57,6 +62,7 @@ function sr_writer_matrix(PDO $db, array $inventory, bool $column, bool $storage
         $type = str_contains($sql, 'interval 90 minute') ? 'patch_install' : 'powershell';
         if ($writer['context'] === 'patch_restart_expire') $type = 'restart';
         if (str_contains($where, 'job_type="lan_install"')) $type = 'lan_install';
+        if ($writer['context'] === 'ft_write_job') $type = 'file_pull';
         $reset = static function (?int $link) use ($db, $column, $status, $type): void {
             $db->prepare("UPDATE jobs SET job_type=?,status=?,exit_code=NULL,output=NULL,finished_at=NULL,
                 picked_at=" . ($status === 'queued' ? 'NULL' : "'2001-01-01'") . ",delivered_via='realtime'"

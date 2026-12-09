@@ -14,8 +14,8 @@ $reject = static function (callable $call, string $why) use ($check): void {
     try { $call(); } catch (RuntimeException) { $check(true, $why); return; }
     throw new RuntimeException('Scanner accepted ' . $why);
 };
-$check(count($writers) === 38, 'thirty-four legacy writers plus four canonical settlement/admission writers');
-$check(count(array_unique(array_column($writers, 'file'))) === 17, 'seventeen writer files');
+$check(count($writers) === 39, 'thirty-five legacy writers plus four canonical settlement/admission writers');
+$check(count(array_unique(array_column($writers, 'file'))) === 18, 'eighteen writer files');
 $canonical = array_values(array_filter($manifest, static fn(array $w): bool => $w['handling'] === 'canonical_linked'));
 $check(count($canonical) === 4, 'canonical statements are individually enumerated');
 $canonicalExtra = '<?php function script_run_extra($pdo) { $pdo->exec("UPDATE jobs SET status=1 WHERE id=? AND agent_id=? AND script_run_id=?"); }';

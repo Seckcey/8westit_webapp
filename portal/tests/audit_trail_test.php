@@ -232,6 +232,10 @@ $families = [
         'script_run_settled', 'script_run_late_result'],
 ];
 $computed = [
+    'lib/file_transfer.php' => [
+        '$action' => ['only reviewed transfer events enter the audit trail',
+            'lib/file_transfer.php', "~(?:const FT_AUDIT_ACTIONS\\s*=\\s*\\[|\\G(?!\\A)\\s*,)\\s*'([^']+)'~",
+            ['file_transfer_request','file_transfer_result','file_transfer_download','file_transfer_refused']]],
     // file => [expression => [why, the file it is read back from, a pattern whose captures are every action it can record, those actions]]
     'lib/patch.php' => [
         'PATCH_HOLD_ACTION' => ['a rollout target started or ended a wait',
