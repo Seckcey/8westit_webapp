@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 public enum ChatWindowSize {
     public static func target(visibleFrame: CGRect) -> CGSize {
