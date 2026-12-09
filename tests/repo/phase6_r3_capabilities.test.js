@@ -49,7 +49,7 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 45 rows, one planned zero-support row, exactly 33 recorded minimums', () => {
+test('the registry is the closed universe: 46 rows, one planned zero-support row, exactly 34 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
@@ -72,7 +72,9 @@ test('the registry is the closed universe: 45 rows, one planned zero-support row
   // to send one; the stored terminal_v2 (kept with the current key id) is what a v2 grant is minted on.
   // S2 adds modules_v1 (43 -> 44), min 32 -> 33: 1.28.0 supports the module store.
   // LAN install v2 adds its own Windows advertisement (44 -> 45). No release floor is allocated yet.
-  assert.equal(rows.length, 45, `registry must hold exactly 45 capability rows (found ${rows.length})`);
+  // The Windows inbound watch adds a release-owned version floor.
+  assert.equal(rows.length, 46, `registry must hold exactly 46 capability rows (found ${rows.length})`);
+  assert.match(LIB, /'rustdesk_inbound_watch_v1'\s+=> \[[^\n]*'platforms' => \['windows'\], 'min_version' => MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION\]/);
   assert.match(LIB, /'lan_agent_install_v2'\s+=> \['label' => 'Install over the network \(signed core installer\)', 'platforms' => \['windows'\], 'min_version' => null\]/);
   assert.match(LIB, /'lan_install'\s+=> \['platforms' => \['windows'\], 'capability' => 'lan_agent_install_v2'\]/);
   assert.match(LIB, /'sensor_script_signals' => \['label' => '[^']*\(6\.1, planned\)'/,
@@ -92,8 +94,8 @@ test('the registry is the closed universe: 45 rows, one planned zero-support row
   // capability is now the documented number, per the R3 doctrine (recorded, never invented).
   assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
     'the 6.1c governed-isolation row must ship in the registry');
-  const mins = LIB.match(/'min_version' => '[^']+'/g) || [];
-  assert.equal(mins.length, 33, `exactly the thirty-three code-documented minimums may be recorded (found ${mins.length})`);
+  const mins = LIB.match(/'min_version' => (?:'[^']+'|MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION\b)/g) || [];
+  assert.equal(mins.length, 34, `exactly the thirty-four code-documented minimums may be recorded (found ${mins.length})`);
   for (const key of ['macos_rustdesk_managed_credential', 'macos_rustdesk_attended', 'macos_westy_companion']) {
     assert.match(LIB, new RegExp(`'${key}' => \\[[^\\n]*'platforms' => \\['macos'\\][^\\n]*'min_version' => '0\\.6\\.0'`),
       `${key} is a Mac-only 0.6.0 capability`);

@@ -263,8 +263,8 @@ function json_err(string $msg, int $code = 400): void
     json_out(['ok' => false, 'error' => $msg], $code);
 }
 
-/** Read and decode a JSON request body. */
-function read_json_body(): array
+/** Read a JSON request body. Callers enforcing JSON object/list distinctions can also inspect the original bytes. */
+function read_json_body(?string &$raw = null): array
 {
     // CLI-only test seam: php://input is empty under the CLI SAPI, so the local test
     // harness (portal/tests/run_page.php) injects the body here. Inert on the web.
