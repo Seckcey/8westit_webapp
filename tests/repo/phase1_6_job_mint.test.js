@@ -95,6 +95,7 @@ const ROUTED = {
   'portal/cron/patch_rollout.php':     { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 3, dispatches: 0 },
   'portal/lib/patch_restart_gate.php': { requires: "require_once __DIR__ . '/jobs.php'", mints: 1, dispatches: 0 },
   'portal/lib/lan_install.php':        { requires: "require_once __DIR__ . '/jobs.php'", mints: 1, dispatches: 0 },
+  'portal/lib/file_transfer.php':      { requires: "require_once __DIR__ . '/jobs.php'", mints: 1, dispatches: 0 },
   'portal/lib/job_dispatch.php':       { requires: "require_once __DIR__ . '/jobs.php'", mints: 3, dispatches: 0 },
   'portal/lib/scripts.php':            { requires: "require_once __DIR__ . '/jobs.php'", mints: 2, dispatches: 0 },
 };
@@ -169,6 +170,7 @@ const RAW_INSERT_ALLOWLIST = new Set([
   'portal/tests/bitdefender_deployments_migration_mysql_test.php',
   // Seeds every old job type and the appended type in private migration-test databases.
   'portal/tests/lan_install_migration_mysql_test.php',
+  'portal/tests/file_transfer_migration_mysql_test.php',
   // Slice 1 schema proof seeds legacy/linked rows only in its CI-only, randomly named scratch DBs.
   'portal/tests/script_runs_mysql_test.php',
   // Settlement fixtures seed prior delivery only in a random, guarded CI schema.

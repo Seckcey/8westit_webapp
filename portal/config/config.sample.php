@@ -62,6 +62,13 @@ return [
     // Require HTTPS for all portal + API traffic (leave true in production).
     'force_https' => true,
 
+    // Administrator file transfers default to enabled. Provision the private base directory once.
+    // Disabling transfers still permits expiry and cleanup of existing files.
+    'file_transfer' => [
+        'enabled' => true,
+        'storage_dir' => '/srv/8west/apps/milepost/file-transfers',
+    ],
+
     // Let repeatedly refused legacy Windows agents wait three days between enrollment attempts.
     // Set false to return the ordinary refusal instead. Defaults to true when omitted.
     'enroll_refusals' => ['park_old_agents' => true],

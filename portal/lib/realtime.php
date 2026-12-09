@@ -153,6 +153,7 @@ function rt_dispatch_command(int $agentId, int $jobId, string $jobType, string $
                              int $timeoutSecs = 300, ?string $toolActionId = null,
                              ?int $tenantId = null): array
 {
+    if (in_array($jobType, ['file_push','file_pull'], true)) return ['ok'=>false,'delivered'=>false];
     // T-5 routing discipline: when the caller supplies the device's LINEAGE tenant
     // (mp_agent_tenant_lineage — never the session), the backend refuses delivery to a connection
     // whose verified identity carries a different tenant. Optional end-to-end: an old backend
