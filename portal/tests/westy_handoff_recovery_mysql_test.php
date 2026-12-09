@@ -5,14 +5,9 @@ define('WESTY_HANDOFF_RECOVERY_TEST_BOOTSTRAP',true);
 require __DIR__.'/westy_self_recovery_mysql_test.php';
 $begin=$pass;
 
-$handedOff=static function(string $rule='mem',string $reason='needs_human',string $summary='Technician review requested.',bool $withProbe=true) use ($p,$closed,$newCase):array {
-    if ($withProbe) {
-        [$queue,$sid,$working]=$closed($rule);
-    } else {
-        [$queue,$sid,$working]=$newCase($rule);
-        check(westy_diag_session_close($p,1,$sid,'done','No command was needed.'),'close a diagnostic without a probe');
-        $p->prepare('UPDATE westy_diag_sessions SET closed_at=UTC_TIMESTAMP()-INTERVAL 50 MINUTE WHERE tenant_id=1 AND id=?')->execute([$sid]);
-    }
+$handedOff=static function(string $rule='mem',string $reason='needs_human',string $summary='Technician review requested.',?array $closedCase=null)
+    use ($p,$closed):array {
+    [$queue,$sid,$working]=$closedCase??$closed($rule);
     mp_active_tenant_write($p,1,static fn()=>westy_workflow_enqueue($p,$working,'escalate',$summary));
     $w=westy_workflow_deliver($p,$sid);
     check($w['remote_state']==='needs_human' && (int)$w['remote_version']===(int)$working['remote_version']+1,'escalation receipted');
@@ -219,7 +214,53 @@ $p->prepare("UPDATE audit_log SET created_at=UTC_TIMESTAMP()-INTERVAL 6 HOUR WHE
 $due($sid);
 check(westy_workflow_deliver($p,$sid,$accept($next))['remote_state']==='closed_self_recovered','queued event resumes after tenant hold');
 
-[$q,$sid,$w]=$handedOff(withProbe:false); $monitor('mem',31);
+$takebackHandoff=static function(bool $withProbe) use ($p,$newCase,$issueS1,$claimClassic,$handedOff):array {
+    [$queue,$sid,$working]=$newCase();
+    // The successor queue checks its sponsor's personal Auto permission.
+    $sponsor=(int)$queue['user_id'];
+    westy_permission_set($p,$sponsor,'auto',$sponsor);
+    if ($withProbe) {
+        [$job]=$issueS1($queue,false);
+        tenant_query($p,'UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND
+            WHERE tenant_id=? AND session_id=? AND agent_id=? AND job_id=?',[1,$sid,$working['agent_id'],$job]);
+        check(!$claimClassic($job),'expired read-only probe is refused before pickup');
+    }
+    check(westy_diag_session_close($p,1,$sid,'done','No command was delivered.'),
+        $withProbe?'close diagnostic with an expired probe':'close a diagnostic without a probe');
+    $p->prepare('UPDATE westy_diag_sessions SET closed_at=UTC_TIMESTAMP()-INTERVAL 50 MINUTE WHERE tenant_id=1 AND id=?')->execute([$sid]);
+    return $handedOff(closedCase:[$queue,$sid,$working]);
+};
+$takeBackReopened=static function(array $w,?array &$grant=null) use ($p,$status):array {
+    $p->prepare("UPDATE alerts SET status='open',resolved_at=NULL WHERE agent_id=? AND id=?")->execute([$w['agent_id'],$w['alert_id']]);
+    $GLOBALS['CONFIG']['westy_queue']['retry']['backoff_minutes']=[0,0];
+    $grant=null;
+    return westy_continuation_step($p,$w['id'],static function(string $body) use ($w,$status,&$grant):array {
+        $r=westy_continuation_json($body);
+        if ($r['action']==='takeback') {
+            $grant=['issuer'=>'system','grant_key'=>$r['grant_key'],'assignee_id'=>1,'expected_version'=>$r['expected_version'],'created_at'=>$r['occurred_at']];
+        } else {
+            check($r['action']==='status','take-back checks current ticket status');
+        }
+        return $status($w,['pending_grant'=>$grant],$r);
+    },true);
+};
+[,,$empty]=$takebackHandoff(false); $monitor('mem',31);
+check(!$events($empty) && $takeBackReopened($empty)===['state'=>'not_ready','reason'=>'continuation_uncovered_execution'],
+    'an empty execution history refuses take-back before any close attempt');
+
+[,$sid,$control]=$takebackHandoff(true); $monitor('mem',31);
+check(!$events($control) && $pending($sid)===null,'control handoff has never queued a recovery close');
+$controlTakeback=$takeBackReopened($control);
+check($controlTakeback===['state'=>'takeback','result'=>'granted'],
+    'reopened control handoff takes back the case ('.json_encode($controlTakeback,JSON_THROW_ON_ERROR).')');
+
+[,$sid,$w]=$takebackHandoff(true); $monitor('mem',31);
+$readHistory=static fn(array $w):array=>mp_active_tenant_write($p,1,static fn()=>westy_continuation_history($p,$w));
+$beforeCloseAttempts=$readHistory($w);
+check(count($beforeCloseAttempts['executions'])===1 && count($beforeCloseAttempts['probes'])===1
+    && (int)$beforeCloseAttempts['executions'][0]['job_id']===(int)$beforeCloseAttempts['probes'][0]['job_id']
+    && $beforeCloseAttempts['executions'][0]['refused_at']!==null && $beforeCloseAttempts['executions'][0]['delivered_at']===null,
+    'take-back covers one undelivered probe before any close attempt');
 $stale=static fn()=>['ok'=>false,'error'=>'close_self_recovered_stale'];
 $keys=[];
 for ($i=1;$i<=3;$i++) {
@@ -233,15 +274,16 @@ $steps=array_column(westy_case_log_rows($p,$w['id']),'step_key');
 check(count(array_unique($keys))===3 && in_array('close:self_recovered_handoff:retry2',$steps,true)
     && in_array('close:self_recovered_handoff:retry3',$steps,true) && in_array('final reason=close_limit',$events($w),true)
     && $pending($sid)===null,'three distinct events at one escalation version');
+check($readHistory($w)===$beforeCloseAttempts,'three stale close events preserve the original continuation history');
 // The actual take-back and resume driver starts a new session after the original alert reopens.
-$p->prepare("UPDATE alerts SET status='open',resolved_at=NULL WHERE agent_id=? AND id=?")->execute([$w['agent_id'],$w['alert_id']]);
-$GLOBALS['CONFIG']['westy_queue']['retry']['backoff_minutes']=[0,0];
-$grant=null; $accepted=null;
-$exchange=static function(string $body) use ($w,$status,&$grant,&$accepted):array {
+$grant=null;
+$takeback=$takeBackReopened($w,$grant);
+check($takeback===['state'=>'takeback','result'=>'granted'],
+    'reopened alert takes back the case ('.json_encode($takeback,JSON_THROW_ON_ERROR).')');
+check($takeback===$controlTakeback,'take-back is identical with or without exhausted close attempts');
+$accepted=null;
+$exchange=static function(string $body) use ($w,$status,$grant,&$accepted):array {
     $r=westy_continuation_json($body);
-    if ($r['action']==='takeback') {
-        $grant=['issuer'=>'system','grant_key'=>$r['grant_key'],'assignee_id'=>1,'expected_version'=>$r['expected_version'],'created_at'=>$r['occurred_at']];
-    }
     if ($r['action']==='resume') {
         check($r['grant_key']===$grant['grant_key'] && $r['expected_version']===(int)$w['remote_version'],'resume uses the granted handoff version');
         $receipt=array_intersect_key($r,array_flip(['schema_version','action','event_key','workflow_key','tenant_slug','customer_id','alert_key','grant_key','continuation_key']))
@@ -253,7 +295,6 @@ $exchange=static function(string $body) use ($w,$status,&$grant,&$accepted):arra
     return $status($w,$accepted===null?['pending_grant'=>$grant]:['version'=>$accepted['version'],'state'=>'working','pending_grant'=>null,
         'ticket'=>['assignee_id'=>null,'status'=>'in_progress'],'accepted_continuation'=>$accepted],$r);
 };
-check(westy_continuation_step($p,$w['id'],$exchange,true)===['state'=>'takeback','result'=>'granted'],'reopened alert takes back the case');
 $active=westy_continuation_step($p,$w['id'],$exchange,true);
 check($active['state']==='active' && $active['session_id']!==$sid,'accepted take-back creates a fresh session');
 $newSid=$active['session_id'];
@@ -363,8 +404,10 @@ try {
     foreach (['id','session_id','agent_id','alert_id'] as $field) {
         check(westy_self_recovery_facts($p,array_replace($w,[$field=>$otherW[$field]]),time(),'needs_human')===null,'foreign '.$field.' cannot bind');
     }
+    $p->exec('SAVEPOINT before_foreign_samples');
     $p->exec('UPDATE agent_metric_samples SET agent_id=2 WHERE agent_id=3');
     check(!westy_handoff_recovery_close($p,$w,$status($w),$sha),'foreign samples cannot complete this case');
+    $p->exec('ROLLBACK TO SAVEPOINT before_foreign_samples');
     $p->prepare('UPDATE westy_alert_queue_items SET tenant_id=2 WHERE tenant_id=1 AND session_id=?')->execute([$sid]);
     check(!westy_handoff_recovery_close($p,$w,$status($w),$sha) && !$events($w) && !$events($otherW) && $pending($sid)===null,
         'foreign queue item supplies no proof or write');
