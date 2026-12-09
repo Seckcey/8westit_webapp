@@ -50,6 +50,8 @@ function westy_eval_validate_gold(array $gold): void
 function westy_eval_label_match(array $record,array $world,array $device,array $rules): ?array
 {
     $fields = ['world'=>$world,'device'=>$device,'prestate'=>(array)($device['prestate'] ?? $record['prestate'])] + $record;
+    $fields['mac_service_list']=($record['platform']??null)==='macos' && ($record['family']??null)==='native_failed_services'
+        && ($world['native_services_pilot']??false)===true;
     // These two repairs need the named service's first check before an approval can be relevant.
     $service=['fix_update_service_bits'=>'BITS','fix_update_service_wuauserv'=>'wuauserv'][$record['recipe_key']] ?? null;
     $check=$device['check'] ?? [];

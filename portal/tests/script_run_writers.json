@@ -234,10 +234,10 @@
     "next_slice": "exclude"
   },
   {
-    "file": "portal/public/api/jobs.php",
-    "context": "route:GET",
-    "signature": "944f280a1b65f4d6f3b281a7fe2cfdd36e79ebe243176b095ee9b0480b426b16",
-    "sql": "update jobs set status=\"expired\", finished_at=now(), output=? where id=? and agent_id=? and status=\"queued\"/*script_run_legacy*/",
+    "file": "portal/lib/native_management.php",
+    "context": "mp_native_expire_job",
+    "signature": "a3f40d8df12f4b25ae1e0ce287163cb14d8ccb8cb674fe72e592c03422cc1a53",
+    "sql": "update jobs set status=\"expired\", finished_at=now(), output=? where id=? and agent_id=? and status=? and exists (select 1 from agents a where a.id=jobs.agent_id and a.tenant_id=?)/*script_run_legacy*/",
     "alias": "jobs",
     "handling": "exclude",
     "next_slice": "exclude"

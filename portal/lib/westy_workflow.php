@@ -495,6 +495,26 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null, ?b
         }
         if ($w['pending_payload'] === null || (int)$w['attempts'] >= 10
             || ($w['next_attempt_at'] !== null && $w['next_attempt_at'] > gmdate('Y-m-d H:i:s'))) return $w;
+        // A service list can be frozen before the requester loses authority. Fence the actual send too.
+        if ($request['action']==='escalate' && (str_starts_with($request['summary'],WESTY_MAC_SERVICES_FAILED_PREFIX)
+            || str_starts_with($request['summary'],WESTY_MAC_SERVICES_CLEAR_PREFIX))) {
+            require_once __DIR__.'/westy_diag_driver.php';
+            require_once __DIR__.'/westy_mac_services.php';
+            $item=westy_queue_item_for_session($pdo,$sid);
+            try {
+                if (!westy_queue_mac_services($pdo,$item) || !($queue=westy_queue_get($pdo,$item['queue_id']))) throw new WestyQueueRefused('alert_changed');
+                if ($queue['status']==='paused') return $w;
+                westy_mac_services_assert_review($pdo,$item,$queue);
+            } catch (WestyQueueRefused $e) {
+                tenant_query($pdo,'UPDATE westy_alert_workflows SET pending_payload=NULL WHERE tenant_id=? AND id=? AND pending_payload=?',
+                    [$tid,$w['id'],$w['pending_payload']]);
+                // An attempted event may already have transferred the ticket. Refresh ownership before replacing it.
+                $sent=(int)$w['attempts']>0;
+                if (!westy_workflow_enqueue($pdo,$w,$sent?'status':'escalate',$sent?'Check current ticket ownership.':westy_workflow_closed_summary($pdo,$w)))
+                    throw new RuntimeException('Mac services handoff changed');
+                return westy_workflow_for_session($pdo,$sid);
+            }
+        }
         // Check the baseline hold before self-recovery can replace a frozen resolution.
         if ($request['action']==='resolve' && str_starts_with($alert['rule_key']??'','baseline:')) {
             require_once __DIR__.'/westy_alert_queue.php';

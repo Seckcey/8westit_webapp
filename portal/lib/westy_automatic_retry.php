@@ -24,6 +24,7 @@ function westy_retry_eligible(PDO $pdo,array $workflow,array $item,int $now,?int
     if ((int)$workflow['tenant_id']!==$tid || (int)$item['tenant_id']!==$tid || (int)$workflow['alert_id']!==(int)$item['alert_id']
         || (int)$workflow['agent_id']!==(int)$item['agent_id'] || (int)$workflow['session_id']!==(int)$item['session_id'] || $workflow['customer_id']!==$item['customer_id']
         || $item['status']!=='needs_human' || !in_array($item['reason'],['needs_human','execution_unknown','time_limit'],true)) return 'handoff_decision';
+    if (($item['rule_key']??null)==='native_failed_services' && westy_queue_is_automatic($pdo,$item['queue_id'])) return 'handoff_decision';
     $q=tenant_prepare($pdo,"SELECT 1 FROM alerts l JOIN agents a ON a.id=l.agent_id JOIN clients c ON c.id=a.client_id AND c.tenant_id=a.tenant_id
         WHERE a.tenant_id=? AND a.id=? AND a.client_id=? AND c.suite_customer_id=? AND a.is_archived=0 AND l.id=? AND l.status IN ('open','acked')");
     $q->execute([$tid,$item['agent_id'],$item['client_id'],$workflow['customer_id'],$item['alert_id']]);

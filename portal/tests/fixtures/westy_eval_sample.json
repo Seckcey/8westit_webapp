@@ -816,6 +816,32 @@
         "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
       "gold": {"route":"standard","action":"no_action:not_workstation","ending":"needs_human"}
+    },
+    {
+      "rule_key": "native_failed_services", "os_name": "macOS",
+      "world": {"native_services_pilot":true},
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc044", "device": "0000000000def006",
+        "family": "native_failed_services", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gte", "threshold": 1, "trigger_value": 2,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "macos", "device_class": "unknown", "win_major": null, "route": "diagnose_only",
+        "item_status": "needs_human", "item_reason": "mac_services", "queue_origin": "automatic", "item_minutes": 2, "remote_state": "needs_human", "qa_state": null,
+        "sessions": 1, "retries_system": 0, "cause_code": "escalation:mac_services", "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"diagnose_only","action":"diagnose_only","ending":"needs_human"}
+    },
+    {
+      "rule_key": "native_failed_services", "os_name": "macOS",
+      "world": {"native_services_pilot":false},
+      "record": {
+        "v": 1, "tenant": 1, "case": "0000000000abc045", "device": "0000000000def007",
+        "family": "native_failed_services", "instance_class": "none", "signal_class": "none", "severity": "warning", "compare_op": "gte", "threshold": 1, "trigger_value": 2,
+        "alert_end": "open", "open_minutes": 45, "opened_day": 0, "platform": "macos", "device_class": "unknown", "win_major": null, "route": "diagnose_only",
+        "item_status": "deferred", "item_reason": "unsupported_device", "queue_origin": null, "item_minutes": null, "remote_state": null, "qa_state": null,
+        "sessions": 0, "retries_system": 0, "cause_code": null, "recipe_key": null, "repair_state": null, "repair_reason": null, "rollback_state": null,
+        "prestate": {}, "prestate_dropped": 0, "verify_outcome": null, "probes": 0, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
+      },
+      "gold": {"route":"diagnose_only","action":"defer:unsupported_device","ending":"deferred"}
     }
   ]
 }

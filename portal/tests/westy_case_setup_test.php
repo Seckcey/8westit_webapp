@@ -283,6 +283,37 @@ $ticket = westy_workflow_reconcile($p, $session(), static function (string $body
 });
 wa_check($ticket['remote_state'] === 'needs_human' && $ticket['pending_payload'] === null,
     'the ordinary ticket workflow receives the technician handoff');
+wa_check(!function_exists('westy_mac_services_cancel'), 'the Windows handoff does not load Mac services');
+
+// A broken optional route lookup must not undo a Windows close or log the database message.
+$reset();
+$logPath = $root.'/close-lookup.log';
+$previousLog = ini_set('error_log',$logPath);
+$p->beginTransaction();
+try {
+    $p->exec('ALTER TABLE westy_alert_queue_items RENAME COLUMN rule_key TO unavailable_rule_key');
+    wa_check(westy_diag_session_close($p,1,21,'aborted',null) && $session()['status'] === 'aborted',
+        'an unavailable automatic route lookup preserves the Windows close');
+    $log = file_get_contents($logPath);
+    wa_check(substr_count($log,'[milepost] westy_mac_services_close_lookup_error') === 1
+        && !str_contains($log,'rule_key') && !function_exists('westy_mac_services_cancel'),
+        'the Windows close logs only the fixed lookup code without loading Mac services');
+} finally {
+    $p->rollBack();
+    ini_set('error_log',$previousLog);
+    if (is_file($logPath)) unlink($logPath);
+}
+$p->exec('ALTER TABLE westy_alert_queue_items RENAME TO fixture_queue_items');
+try {
+    $p->exec("UPDATE tenants SET status='suspended' WHERE id=1");
+    $p->beforeTransaction = static function (): void { throw new LogicException('Pre-queue close opened a transaction'); };
+    wa_check(westy_diag_session_close($p,1,21,'aborted',null) && $session()['status'] === 'aborted',
+        'a pre-queue Windows case closes directly for a suspended tenant');
+} finally {
+    $p->beforeTransaction = null;
+    $p->exec("UPDATE tenants SET status='active' WHERE id=1");
+    $p->exec('ALTER TABLE fixture_queue_items RENAME TO westy_alert_queue_items');
+}
 $reset();
 $setRule('cpu');
 $p->exec("UPDATE alerts SET metric_key='mem',instance=''");

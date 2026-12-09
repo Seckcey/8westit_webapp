@@ -88,9 +88,11 @@ test('S3 T27/T28 fixtures use the migrated roster and every catch preserves retr
     assert.doesNotMatch(source.slice(0, source.indexOf('function ')), /require[^;]*ai_staff/);
   }
 });
-test('S3 T30 canonical staff job allowlist contains only existing diagnostic transports', () => {
+test('S3 T30 staff job allowlist pins the single argument-free Mac diagnostic', () => {
   const jobs = read('portal/lib/jobs.php');
-  assert.match(jobs, /if\(!in_array\(\$jobType,\['powershell','cmd'\],true\)\|\|isset\(\$opts\['script_run_id'\]\)\)throw new AiStaffRefused\('ai_job_type'\)/);
+  assert.match(jobs, /\$macServices\s*=\s*\$jobType\s*===\s*'macos_operation'\s*&&\s*\$payload\s*===\s*MP_NATIVE_MAC_SERVICES_PAYLOAD\s*&&\s*!array_key_exists\('script_run_id',\s*\$opts\);/);
+  assert.match(read('portal/lib/native_contract.php'), /const MP_NATIVE_MAC_SERVICES_PAYLOAD = '\{"schema":"milepost\.native_job\.v1","operation":"services","args":\{\},"timeout_seconds":30\}';/);
+  assert.match(jobs, /if\s*\(\(!in_array\(\$jobType,\s*\['powershell',\s*'cmd'\],\s*true\)\s*&&\s*!\$macServices\)\s*\|\|\s*isset\(\$opts\['script_run_id'\]\)\)\s*throw new AiStaffRefused\('ai_job_type'\)/);
   // The staff library names no isolation job at all; the closed allowlist above is the only way in.
   assert.doesNotMatch(staff, /isolat/i);
   assert.match(jobs, /\$cols\[\]='created_by_ai_staff_id'/);

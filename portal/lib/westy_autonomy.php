@@ -154,9 +154,21 @@ function westy_autonomy_session_diagnose_only(PDO $pdo,array $session):bool
     if($rules===[])return false;
     require_once __DIR__.'/westy_routes.php';
     $diagnoseOnly=false;
+    $nativePlatform=null;
     foreach($rules as $rule){
         if(!is_string($rule)||$rule==='')throw new RuntimeException('Linked alert rule unavailable');
-        $diagnoseOnly=$diagnoseOnly||westy_route_diagnose_only($rule);
+        if ($rule==='native_failed_services' && $nativePlatform===null) {
+            if (($item['rule_key']??null)===$rule && westy_queue_is_automatic($pdo,$item['queue_id'])) {
+                $nativePlatform='macos'; // A later platform change cannot lift an admitted case's ceiling.
+            } else {
+                require_once __DIR__.'/capabilities.php';
+                $agent=tenant_query($pdo,'SELECT a.* FROM westy_diag_sessions s JOIN agents a ON a.id=s.agent_id AND a.tenant_id=s.tenant_id
+                    WHERE s.tenant_id=? AND s.id=?',[$tenant,$sid])->fetch(PDO::FETCH_ASSOC);
+                if (!$agent) throw new RuntimeException('Linked computer unavailable');
+                $nativePlatform=mp_agent_platform($agent);
+            }
+        }
+        $diagnoseOnly=$diagnoseOnly||westy_route_diagnose_only($rule,$nativePlatform??'windows');
     }
     return $diagnoseOnly;
 }

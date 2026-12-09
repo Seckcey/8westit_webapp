@@ -483,11 +483,12 @@ function westy_diag_session_create(PDO $pdo, int $tenantId, int $uid, int $agent
 }
 
 /** The tenant-scoped session row, or null. This fetch is the tenancy gate for every probe query. */
-function westy_diag_session_get(PDO $pdo, int $tenantId, int $sessionId): ?array
+function westy_diag_session_get(PDO $pdo, int $tenantId, int $sessionId, bool $forShare = false): ?array
 {
+    $lock = $forShare && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR SHARE' : '';
     $st = tenant_prepare($pdo,
         'SELECT *
-           FROM westy_diag_sessions WHERE id = ? AND tenant_id = ?', $tenantId);
+           FROM westy_diag_sessions WHERE id = ? AND tenant_id = ?' . $lock, $tenantId);
     $st->execute([$sessionId, $tenantId]);
     $row = $st->fetch();
     return is_array($row) ? $row : null;
@@ -509,6 +510,65 @@ function westy_diag_session_set_open(PDO $pdo, int $tenantId, int $sessionId, st
     return $st->rowCount() === 1;
 }
 
+/** The queue rule is fixed at admission, even if the device later reports a different OS. */
+function westy_diag_close_with_receipt(PDO $pdo, int $tenantId, int $sessionId, callable $close): bool
+{
+    $inTransaction = $pdo->inTransaction();
+    $mysqlTransaction = $inTransaction && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+    if ($mysqlTransaction && $tenantId > 0) {
+        // Match the queue tick's lock order even when the caller opened a raw transaction.
+        // A legacy diagnostic may still close after its tenant has been suspended.
+        $tenant = $pdo->prepare('SELECT id FROM tenants WHERE id=? FOR UPDATE');
+        $tenant->execute([$tenantId]);
+        if ($tenant->fetchColumn() === false) return false;
+    }
+    // A caller's repeatable-read snapshot can predate the case and its receipt.
+    $session = westy_diag_session_get($pdo, $tenantId, $sessionId, $mysqlTransaction);
+    if (empty($session['workflow_key'])) return $close();
+    try {
+        $lock = $mysqlTransaction ? ' FOR SHARE' : '';
+        $item = tenant_query($pdo, "SELECT i.id,i.session_id,i.agent_id,i.queue_id FROM westy_alert_queue_items i
+            WHERE i.tenant_id=? AND i.session_id=? AND i.agent_id=? AND i.rule_key='native_failed_services'" . $lock,
+            [$tenantId, $sessionId, $session['agent_id']], $tenantId)->fetch(PDO::FETCH_ASSOC);
+        if ($item && tenant_query($pdo, 'SELECT queue_id FROM westy_automatic_queue_origins WHERE tenant_id=? AND queue_id=?' . $lock,
+            [$tenantId, $item['queue_id']], $tenantId)->fetchColumn() === false) {
+            $item = false;
+        }
+    } catch (Throwable $error) {
+        $missingTable = static fn(Throwable $e): bool => $e instanceof PDOException
+            && ((int)($e->errorInfo[1] ?? 0) === 1146
+                || ((int)($e->errorInfo[1] ?? 0) === 1 && str_contains($e->getMessage(), 'no such table:')));
+        $tableAbsent = $missingTable($error);
+        $lockWait = $error instanceof PDOException && (int)($error->errorInfo[1] ?? 0) === 1205;
+        if (!$tableAbsent && !$lockWait) error_log('[milepost] westy_mac_services_close_lookup_error');
+        if (($inTransaction && !$pdo->inTransaction()) || $error instanceof TenantScopeMissing || $error instanceof TenantNotScoped) throw $error;
+        if ($tableAbsent) return $close();
+        // Serialize with mint and check the independent receipt before closing an unidentified case.
+        return mp_active_tenant_write($pdo, $tenantId, static function () use ($pdo, $tenantId, $session, $close, $error, $missingTable): bool {
+            try {
+                $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+                $job = tenant_query($pdo, "SELECT j.id FROM native_job_requests r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+                    WHERE r.tenant_id=? AND r.agent_id=? AND r.requested_by=? AND r.request_key=? AND r.operation='services'
+                    AND j.job_type='macos_operation' AND j.status IN ('queued','running')" . $lock,
+                    [$tenantId, $session['agent_id'], $session['user_id'], str_replace('-', '', $session['workflow_key'])], $tenantId)->fetchColumn();
+            } catch (PDOException $receiptError) {
+                if (!$missingTable($receiptError)) throw $receiptError;
+                $job = false;
+            }
+            if ($job !== false) throw $error;
+            return $close();
+        });
+    }
+    if (!$item) return $close();
+    if (tenant_require() !== $tenantId) throw new TenantScopeMissing('Mac case ownership changed');
+    require_once __DIR__.'/westy_mac_services.php';
+    return mp_active_tenant_write($pdo, $tenantId, static function () use ($pdo, $item, $close): bool {
+        if (!$close()) return false;
+        westy_mac_services_cancel($pdo, $item);
+        return true;
+    });
+}
+
 /**
  * Close an OPEN session (done|aborted|error), stamping closed_at and — for done — the final
  * report. Guarded: only an open session closes, once; a second close is a no-op false, never a
@@ -519,13 +579,20 @@ function westy_diag_session_close(PDO $pdo, int $tenantId, int $sessionId, strin
     if (!in_array($status, ['done', 'aborted', 'error'], true)) {
         throw new InvalidArgumentException('westy_diag_session_close: not a terminal status');
     }
-    $close=static function()use($pdo,$tenantId,$sessionId,$status,$report):bool{
+    if ($cause!==null) {
+        require_once __DIR__.'/westy_workflow_policy.php';
+        if ($status==='done' ? !in_array($cause,['closed:seen_no_action','closed:alert_cleared'],true) : !westy_workflow_escalation_valid($cause))
+            throw new InvalidArgumentException('invalid_escalation_cause');
+    }
+    $writeClose=static function()use($pdo,$tenantId,$sessionId,$status,$report):bool{
         $st = tenant_prepare($pdo,
             "UPDATE westy_diag_sessions SET status = ?, report = ?, closed_at = NOW()
               WHERE id = ? AND tenant_id = ? AND status IN ('active','awaiting_approval')", $tenantId);
         $st->execute([$status, $status === 'done' ? $report : null, $sessionId, $tenantId]);
         return $st->rowCount() === 1;
     };
+    // A case can also be closed by takeover or an operator, outside the queue tick.
+    $close=static fn()=>westy_diag_close_with_receipt($pdo,$tenantId,$sessionId,$writeClose);
     if($cause===null) {
         if ($status!=='done' || !defined('WESTY_SELF_RECOVERY_RELEASE_REPORT') || $report!==WESTY_SELF_RECOVERY_RELEASE_REPORT
             || tenant_effective()!==$tenantId || !is_file(__DIR__.'/westy_case_log.php')) return $close();
@@ -542,8 +609,6 @@ function westy_diag_session_close(PDO $pdo, int $tenantId, int $sessionId, strin
             return true;
         });
     }
-    require_once __DIR__.'/westy_workflow_policy.php';
-    if($status==='done' ? !in_array($cause,['closed:seen_no_action','closed:alert_cleared'],true) : !westy_workflow_escalation_valid($cause))throw new InvalidArgumentException('invalid_escalation_cause');
     return mp_active_tenant_write($pdo,$tenantId,static function()use($pdo,$tenantId,$sessionId,$cause,$close):bool{
         if(!$close())return false;
         $agent=tenant_query($pdo,'SELECT agent_id FROM westy_diag_sessions WHERE tenant_id=? AND id=?',[$tenantId,$sessionId],$tenantId)->fetchColumn();

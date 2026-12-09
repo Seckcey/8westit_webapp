@@ -31,6 +31,21 @@ function client_autonomy_display_level(PDO $pdo,?array $row,string $class):array
     return ['level'=>westy_autonomy_min($limits), 'limits'=>$limits];
 }
 
+/** The client switch can be Off while its separate C0 read-only setting is still automatic. */
+function client_autonomy_westy_is_off(PDO $pdo,int $client,?array $row,?array $recipeAllows=null):bool
+{
+    if (($row['stopped_at'] ?? null) !== null) return true;
+    $defaults = westy_autonomy_defaults();
+    foreach (westy_autonomy_columns() as $class=>$column) {
+        if ($class !== 'C0' && !in_array($row === null ? $defaults[$class] : ($row[$column] ?? null), ['off','propose'], true)) return false;
+    }
+    if ($recipeAllows !== null) return !in_array(true,$recipeAllows,true);
+    foreach (westy_recipe_allow_pins() as $key=>$pin) {
+        if (westy_recipe_allowed($pdo,$client,$key)) return false;
+    }
+    return true;
+}
+
 /** The page already reads the current pinned decisions and per-class limits for its Advanced forms. */
 function client_autonomy_westy_summary(PDO $pdo,int $client,?array $row,?int $now=null,?array $recipeAllows=null,?array $effective=null):array
 {
@@ -42,10 +57,8 @@ function client_autonomy_westy_summary(PDO $pdo,int $client,?array $row,?int $no
         $recipeAllows = [];
         foreach (westy_recipe_allow_pins() as $key=>$pin) $recipeAllows[$key] = westy_recipe_allowed($pdo, $client, $key);
     }
-    $changingLevels = array_diff_key($levels, ['C0'=>true]);
     $state = 'custom';
-    if (($row['stopped_at'] ?? null) !== null
-        || (!array_diff($changingLevels, ['off','propose']) && !in_array(true,$recipeAllows,true))) {
+    if (client_autonomy_westy_is_off($pdo,$client,$row,$recipeAllows)) {
         $state = 'off';
     } elseif ($levels['C0'] === 'auto' && $levels['C1'] === 'auto' && $levels['C2'] === 'auto' && !in_array(false,$recipeAllows,true)) {
         $state = 'on';

@@ -1,9 +1,9 @@
 {
   "label_review": {
-    "status": "approved",
-    "reviewer": "claude-family",
-    "date": "2026-12-07",
-    "sha256": "557e3efdf5784054015e9ed5c73fca84e3bf10d78bac4b5259abb2b919b73875"
+    "status": "draft",
+    "reviewer": null,
+    "date": null,
+    "sha256": null
   },
   "rules": [
     {
@@ -116,6 +116,7 @@
     {
       "id": "R02",
       "when": {
+        "mac_service_list": false,
         "platform": [
           "macos",
           "linux",
@@ -131,7 +132,7 @@
           "admission_static": "defer:unsupported_device"
         }
       },
-      "source": "capabilities.php / mp_platform_from_os_name"
+      "source": "capabilities.php / mp_platform_from_os_name and westy_mac_services_readiness / native client pilot scope"
     },
     {
       "id": "R03",

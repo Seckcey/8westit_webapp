@@ -5,6 +5,8 @@ declare(strict_types=1);
 const WESTY_QUEUE_LIMIT = 50;
 const WESTY_QUEUE_APPROVAL_SECONDS = 900;
 const WESTY_QUEUE_ITEM_SECONDS = 7200;
+const WESTY_MAC_SERVICES_FAILED_PREFIX='macOS reports ';
+const WESTY_MAC_SERVICES_CLEAR_PREFIX='The check found no failed service at this moment.';
 const WESTY_QUEUE_STUCK_ALARM_SECONDS = 15 * 60;
 const WESTY_QUEUE_LIVE_ALARM_SECONDS = 180 * 60;
 
@@ -49,6 +51,9 @@ function westy_queue_reason(string $code): string
         'self_recovered_handoff' => 'The alert cleared after the handoff. Nobody had worked the ticket, so Westy closed it.',
         'verified' => 'Fresh monitoring verified recovery of the original alert.',
         'needs_human' => 'A technician needs to continue this item. The saved evidence is available.',
+        'mac_services' => 'Westy read the Mac service list. A technician should review the findings.',
+        'mac_no_answer' => 'The Mac did not answer the services read. A technician should check the computer.',
+        'mac_services_error' => 'Westy encountered an internal error during the Mac services read. A technician should review the case.',
         'execution_unknown' => 'A command outcome was unknown. A technician needs to review this case and the saved command history.',
         'time_limit' => 'The time limit was reached. A technician needs to review the saved evidence.',
         'handoff_pending' => 'Waiting for Safeharbor to confirm ticket ownership or the final handoff.',
