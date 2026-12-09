@@ -28,10 +28,16 @@ namespace EightWest.Agent
         public static readonly SemaphoreSlim ExecGate = new SemaphoreSlim(1, 1);
 
         public static JobResult Execute(string type, string payload)
+            => Execute(type, payload, RecycleCleanup.Run, RunPowerShell);
+
+        internal static JobResult Execute(string type, string payload, Func<char, JobResult> runCleanup,
+            Func<string, JobResult> runPowerShell)
         {
             switch ((type ?? "").ToLowerInvariant())
             {
-                case "powershell": return RunPowerShell(payload);
+                case "powershell":
+                    if (RecycleCleanup.TryMatch(payload, out char letter)) return runCleanup(letter);
+                    return runPowerShell(payload);
                 case "cmd":        return RunShell("cmd.exe", "/Q /C \"" + EscapeForCmd(payload) + "\"", null);
                 case "restart":    return Restart(payload);
                 case "message":    return ShowMessage(payload);

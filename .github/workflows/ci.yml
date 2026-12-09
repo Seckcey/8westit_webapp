@@ -43,7 +43,7 @@ jobs:
   recipe-windows:
     name: Recipe pre-state (Windows PowerShell 5.1)
     runs-on: windows-2022
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
@@ -94,6 +94,12 @@ jobs:
       - name: Exercise the data-drive Recycle Bin cleanup on a temporary drive
         shell: powershell
         run: ./portal/tests/repair_data_drive_test.ps1
+      - name: Compare native cleanup with the reviewed catalog on identical NTFS fixtures
+        shell: powershell
+        run: |
+          dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'Agent test build failed.' }
+          ./agent/EightWestAgent.Tests/RecycleCleanup.Parity.ps1
       - name: Exercise the scheduled print check with synthetic jobs
         shell: powershell
         run: ./portal/tests/repair_print_check_test.ps1
