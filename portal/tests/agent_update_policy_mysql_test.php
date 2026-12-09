@@ -208,4 +208,36 @@ au_check(au_agent(210)['rustdesk_pass']===$managedPass&&!isset($r['rustdesk_cred
 $p->exec("UPDATE agents SET rustdesk_pass='' WHERE id=210");
 $r=$macHeartbeat('','agent_managed');
 au_check(($r['rustdesk_credential']['digest']??null)==='','after an administrator reset the agent receives an empty digest and rotates');
+
+// Exercise the authenticated heartbeat decoder and its storage replacement semantics with actual JSON object/list types.
+require_once $root.'/lib/remote_readiness.php';
+$watch = ['contract'=>'inbound_watch_v1','watch_age_secs'=>600,'truncated'=>false,'intervals'=>[]];
+$watchBody = ['agent_version'=>MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION,'capabilities'=>['inventory','rustdesk_inbound_watch_v1'],
+    'rustdesk_status'=>['installed'=>true,'service'=>'running','inbound'=>$watch]];
+$postWatch = static function (int $agent, array $body): array {
+    au_page('api/heartbeat.php',['method'=>'POST','auth'=>'synthetic-token-'.$agent],$body);
+    return json_decode(au_agent($agent)['rustdesk_status_json'], true, 512, JSON_THROW_ON_ERROR);
+};
+$status = $postWatch(4, $watchBody);
+au_check(($status['inbound']['intervals'] ?? null) === [] && $status['inbound']['received_at'] === $status['status_received_at']
+    && mp_agent_supports_capability(au_agent(4),'rustdesk_inbound_watch_v1'), 'Windows heartbeat stores a genuine empty watch and its advertisement');
+foreach ([(object)[], (object)[['kind'=>'session','start_age_secs'=>1,'end_age_secs'=>0]]] as $object) {
+    $bad = $watchBody;
+    $bad['rustdesk_status']['inbound']['intervals'] = $object;
+    $status = $postWatch(4, $bad);
+    au_check(!array_key_exists('inbound',$status) && $status['service'] === 'running', 'a JSON object cannot impersonate an interval list');
+}
+foreach ([9,17] as $nonWindows) {
+    $status = $postWatch($nonWindows,$watchBody);
+    au_check(!array_key_exists('inbound',$status) && $status['service'] === 'running', 'the authenticated platform limits ingestion');
+}
+foreach ([null, (object)$watchBody['capabilities']] as $missingList) {
+    $postWatch(4, $watchBody);
+    $body = $watchBody;
+    if ($missingList === null) unset($body['capabilities']);
+    else $body['capabilities'] = $missingList;
+    $status = $postWatch(4,$body);
+    au_check(isset($status['inbound']) && !mp_agent_supports_capability(au_agent(4),'rustdesk_inbound_watch_v1')
+        && mp_agent_has_capability(au_agent(4),'inventory'), 'a missing watch advertisement is cleared while existing inventory survives');
+}
 echo "Agent update policy MySQL: $checks checks passed\n";

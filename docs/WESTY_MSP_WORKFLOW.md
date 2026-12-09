@@ -260,9 +260,30 @@ Milepost saves the release decision in the case log and audit log when it ends t
 
 Milepost checks portal and Companion shell and terminal actions, interactive desktop sessions, retained actions and events, and technician terminal and remote-access audits for the computer. A terminal opened before the alert can still overlap it.
 
-A computer that has ever reported a RustDesk ID or version never qualifies for the self-recovered close, even after RustDesk is uninstalled. A viewer can reconnect without leaving a Milepost receipt. Windows agents normally install RustDesk, so this rules out most Windows computers. Windows and macOS also need a fresh heartbeat confirming RustDesk is absent. Until agents report inbound sessions across the alert window, a diagnostic released on a RustDesk computer goes to a technician. An ordinary completed diagnostic can still resolve a verified repair, and an ordinary error follows its usual handoff.
+A direct RustDesk connection can happen outside Milepost. A Windows computer with RustDesk can still qualify if its agent reports a clear inbound watch covering the whole alert. On older Windows agents and on macOS, Milepost still needs a fresh heartbeat confirming RustDesk is absent and no previously reported RustDesk ID or version. If neither source proves the alert window was clear, a released diagnostic goes to a technician. An ordinary completed diagnostic can still resolve a verified repair, and an ordinary error follows its usual handoff.
 
 The manual **Mark resolved** action updates the alert before it writes the tenant’s `alert_resolve` audit row. If that write fails, the manual resolution can be indistinguishable from a monitoring resolution.
+
+### Windows RustDesk inbound watch
+
+Windows agents that support the watch advertise `rustdesk_inbound_watch_v1` and send an `inbound` member inside the heartbeat’s `rustdesk_status` object.
+
+```json
+{
+  "inbound": {
+    "contract": "inbound_watch_v1",
+    "watch_age_secs": 7200,
+    "truncated": false,
+    "intervals": [
+      {"kind": "session", "start_age_secs": 600, "end_age_secs": 300}
+    ]
+  }
+}
+```
+
+All ages are whole seconds before the agent builds the heartbeat, from 0 to 2678400. `watch_age_secs` gives the length of the watch. The list holds up to 20 intervals, newest start first. A `session` records an incoming connection, a `gap` records time without a watcher, and `unknown` records a failed check or clock jump. A start age is at least as large as its end age. A null end means the interval is still open. The report contains only kinds and times. Milepost anchors the ages to its UTC receipt time and drops the entire watch if any field is invalid.
+
+For a self-recovered close, the watch must start by the time the alert opened. Milepost must receive it between resolution and the decision, within 2.5 heartbeat periods of the decision (using at least 30 seconds per period). An interval touching any part of the alert, including either endpoint, or any still-open interval sends a released case to a technician. If `truncated` is true, older entries fell off the list, so the oldest retained start must reach back to the alert opening.
 
 ### Safeharbor receiver contract
 

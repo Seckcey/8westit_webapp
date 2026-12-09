@@ -689,4 +689,32 @@ foreach (['approval','pending_probe','running','observing','other_rule','disable
     $resolve(10); $s=westy_diag_session_get($p,1,$sid);
     check(!westy_self_recovery_release($p,$s,$w) && westy_diag_session_get($p,1,$sid)['status']===$s['status'],'release blocked by '.$blocker);
 }
+// Follow a released case through the real queue and outbox with RustDesk installed.
+require_once $root.'/lib/remote_readiness.php';
+foreach (['clear watch', 'session', 'old agent without advertisement', 'portal receipt'] as $scenario) {
+    [$q,$sid,$w]=$newCase(); $monitor('mem',31); $receive();
+    $agent=westy_queue_alert($p,(int)$w['alert_id'])['agent'];
+    $caps=array_values(array_diff(mp_capabilities_from_stored($agent['capabilities_json']),['rustdesk_inbound_watch_v1']));
+    $version=$agent['agent_version'];
+    if ($scenario!=='old agent without advertisement') {
+        $caps[]='rustdesk_inbound_watch_v1';
+        $version=MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION;
+    }
+    $intervals=$scenario==='session'?[['kind'=>'session','start_age_secs'=>2700,'end_age_secs'=>2400]]:[];
+    $status=mp_remote_status_sanitize(['installed'=>true,'service'=>'running','inbound'=>[
+        'contract'=>'inbound_watch_v1','watch_age_secs'=>7200,'truncated'=>false,'intervals'=>$intervals]],
+        '',time(),false,mp_agent_platform($agent));
+    $p->prepare('UPDATE agents SET agent_version=?,capabilities_json=?,rustdesk_status_json=? WHERE tenant_id=? AND id=?')
+        ->execute([$version,json_encode($caps,JSON_THROW_ON_ERROR),$status,$w['tenant_id'],$w['agent_id']]);
+    if ($scenario==='portal receipt') $remoteReceipt('remote_open',(int)$w['tenant_id'],(int)$w['agent_id']);
+    westy_queue_tick($p);
+    check(westy_self_recovery_was_released($p,$w),'diagnostic released for '.$scenario);
+    westy_queue_tick($p);
+    $clear=$scenario==='clear watch';
+    $item=queue_item($q);
+    check(count($actions('close_self_recovered'))===($clear?1:0) && count($actions('escalate'))===($clear?0:1)
+        && !$actions('resolve') && ($clear?($item['status']==='seen' && $item['reason']==='self_recovered'):$item['status']==='needs_human')
+        && westy_workflow_for_session($p,$sid)['remote_state']===($clear?'closed_self_recovered':'needs_human'),
+        'released diagnostic disposition with '.$scenario);
+}
 printf("Westy self-recovery MySQL: %d checks passed.\n",$pass-$selfRecoveryStartPass);

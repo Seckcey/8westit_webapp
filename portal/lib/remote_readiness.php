@@ -19,7 +19,12 @@ const MP_REMOTE_MAC_MANAGED_CREDENTIAL_CAPABILITY = 'macos_rustdesk_managed_cred
 const MP_REMOTE_MAC_ATTENDED_CAPABILITY = 'macos_rustdesk_attended';
 const MP_REMOTE_RECEIPT_ACTION = 'remote_verification_receipt';
 const MP_REMOTE_REPORT_MAX_BYTES = 2048;
+// Budget for the existing inventory and readiness fields. The inbound watch has its own fixed limits.
 const MP_REMOTE_STATUS_MAX_BYTES = 4000;
+const MP_REMOTE_INBOUND_CONTRACT = 'inbound_watch_v1';
+const MP_REMOTE_INBOUND_MAX_AGE_SECS = 2678400;
+const MP_REMOTE_INBOUND_MAX_INTERVALS = 20;
+const MP_REMOTE_INBOUND_KINDS = ['session', 'gap', 'unknown'];
 // Founder decision 2026-10-18: a matching success stays valid until the endpoint generation changes,
 // for at most 30 days. Configuration may shorten (never extend) it; see mp_remote_receipt_ttl_seconds().
 const MP_REMOTE_RECEIPT_TTL_SECONDS = 2592000;
@@ -304,6 +309,33 @@ function mp_remote_report_sanitize($value, string $rustdeskId, ?int $receivedAt 
     return is_string($canonical) && strlen($canonical) <= MP_REMOTE_REPORT_MAX_BYTES ? $clean : null;
 }
 
+/** Convert a complete wire ledger to server UTC seconds. A partial ledger cannot prove coverage. */
+function mp_remote_inbound_sanitize(mixed $value, int $receivedAt): ?array
+{
+    if (!is_array($value) || !mp_remote_exact_keys($value, ['contract', 'watch_age_secs', 'truncated', 'intervals'])
+        || $value['contract'] !== MP_REMOTE_INBOUND_CONTRACT || !is_bool($value['truncated'])
+        || !is_array($value['intervals']) || !array_is_list($value['intervals'])
+        || count($value['intervals']) > MP_REMOTE_INBOUND_MAX_INTERVALS) return null;
+
+    $validAge = static fn($age): bool => is_int($age) && $age >= 0 && $age <= MP_REMOTE_INBOUND_MAX_AGE_SECS;
+    if (!$validAge($value['watch_age_secs']) || $receivedAt < 0) return null;
+    $stamp = static fn(int $age): string => gmdate('Y-m-d\TH:i:s\Z', $receivedAt - $age);
+    $intervals = [];
+    $previousAge = 0;
+    foreach ($value['intervals'] as $item) {
+        if (!is_array($item) || !mp_remote_exact_keys($item, ['kind', 'start_age_secs', 'end_age_secs'])
+            || !in_array($item['kind'], MP_REMOTE_INBOUND_KINDS, true)) return null;
+        $start = $item['start_age_secs'];
+        $end = $item['end_age_secs'];
+        if (!$validAge($start) || $start < $previousAge
+            || ($end !== null && (!$validAge($end) || $end > $start))) return null;
+        $intervals[] = ['kind' => $item['kind'], 'start_at' => $stamp($start), 'end_at' => $end === null ? null : $stamp($end)];
+        $previousAge = $start;
+    }
+    return ['contract' => MP_REMOTE_INBOUND_CONTRACT, 'received_at' => $stamp(0),
+        'watch_started_at' => $stamp($value['watch_age_secs']), 'truncated' => $value['truncated'], 'intervals' => $intervals];
+}
+
 /**
  * Canonicalize a present rustdesk_status heartbeat root.
  *
@@ -317,7 +349,8 @@ function mp_remote_status_sanitize(
     $value,
     string $rustdeskId,
     ?int $receivedAt = null,
-    bool $currentHeartbeatCredentialPresent = false
+    bool $currentHeartbeatCredentialPresent = false,
+    string $platform = 'unknown'
 ): string
 {
     $status = is_array($value) && !array_is_list($value) ? $value : [];
@@ -369,22 +402,28 @@ function mp_remote_status_sanitize(
 
     $flags = JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE;
     $encoded = json_encode($clean, $flags);
-    if (is_string($encoded) && strlen($encoded) <= MP_REMOTE_STATUS_MAX_BYTES) return $encoded;
-
-    // The legacy root is independently bounded. If the nested contract tips the whole status over
-    // the existing storage limit, omit it and close access rather than preserving an old report.
-    unset($clean['remote']);
-    $encoded = json_encode($clean, $flags);
-    if (is_string($encoded) && strlen($encoded) <= MP_REMOTE_STATUS_MAX_BYTES) return $encoded;
-
-    // Defensive fail-closed fallback; all copied fields above are bounded, so this is unreachable
-    // unless the runtime JSON encoder itself fails.
-    return '{"installed":false,"exe_path":"","service":"","readiness_contract":"","provision_status":"",'
-        . '"provision_detail":"","provision_at":"","update_status":"",'
-        . '"update_detail":"","update_at":"","credential_status":"","credential_detail":"",'
-        . '"credential_at":"","config_warnings":[],'
-        . '"status_received_at":"","id_present":false,"device_id_binding":"",'
-        . '"credential_present_current_heartbeat":false}';
+    if (!is_string($encoded) || strlen($encoded) > MP_REMOTE_STATUS_MAX_BYTES) {
+        unset($clean['remote']);
+        $encoded = json_encode($clean, $flags);
+        if (!is_string($encoded) || strlen($encoded) > MP_REMOTE_STATUS_MAX_BYTES) {
+            // Even escaped legacy strings can exceed their budget. Preserve the non-ready fallback.
+            $encoded = '{"installed":false,"exe_path":"","service":"","readiness_contract":"","provision_status":"",'
+                . '"provision_detail":"","provision_at":"","update_status":"",'
+                . '"update_detail":"","update_at":"","credential_status":"","credential_detail":"",'
+                . '"credential_at":"","config_warnings":[],'
+                . '"status_received_at":"","id_present":false,"device_id_binding":"",'
+                . '"credential_present_current_heartbeat":false}';
+            $clean = json_decode($encoded, true, 512, JSON_THROW_ON_ERROR);
+        }
+    }
+    if ($platform === 'windows' && isset($status['inbound'])) {
+        $inbound = mp_remote_inbound_sanitize($status['inbound'], $receivedAt);
+        if ($inbound !== null) {
+            $clean['inbound'] = $inbound;
+            return json_encode($clean, $flags | JSON_THROW_ON_ERROR);
+        }
+    }
+    return $encoded;
 }
 
 /** @param mixed $value @return array<string, mixed>|null */
