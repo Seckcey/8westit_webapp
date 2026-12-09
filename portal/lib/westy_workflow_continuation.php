@@ -629,6 +629,8 @@ function westy_continuation_step_scoped(PDO $pdo,string $workflow,?callable $sen
         if($intent===null){
             if($grant===null){
                 if($candidates)return ['state'=>'unresolved','continuation_key'=>$candidates[0]['continuation_key']];
+                $recovery=westy_handoff_recovery_step($pdo,$w,$status);
+                if($recovery!==null)return $recovery;
                 if($allowTakeback)return westy_takeback_step($pdo,$w,$status,$sender);
                 return ['state'=>'ineligible'];
             }

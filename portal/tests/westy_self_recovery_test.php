@@ -9,7 +9,7 @@ function cfg(string $key, mixed $default=null): mixed { return $GLOBALS['sr_conf
 function sr_check(bool $ok, string $name): void { if (!$ok) throw new RuntimeException($name); }
 
 $policy=westy_self_recovery_policy();
-sr_check($policy===['enabled'=>true,'window_min'=>30,'max_wait_min'=>60,'repeat_limit'=>3],'default policy');
+sr_check($policy===['enabled'=>true,'window_min'=>30,'max_wait_min'=>60,'repeat_limit'=>3,'after_handoff'=>true],'default policy');
 foreach ([false, null, 'on', ['enabled'=>false], ['enabled'=>1], ['window_min'=>'30'], ['max_wait_min'=>null],
     ['repeat_limit'=>3.5], ['unexpected'=>true]] as $bad) {
     $GLOBALS['sr_config']['westy_workflow']=['self_recovered'=>$bad];
@@ -17,7 +17,7 @@ foreach ([false, null, 'on', ['enabled'=>false], ['enabled'=>1], ['window_min'=>
 }
 foreach ([[1,0,1,15,30,2],[300,1000,25,240,480,10],[240,60,3,240,255,3]] as [$win,$wait,$limit,$a,$b,$c]) {
     $GLOBALS['sr_config']['westy_workflow']=['self_recovered'=>['window_min'=>$win,'max_wait_min'=>$wait,'repeat_limit'=>$limit]];
-    sr_check(array_values(westy_self_recovery_policy())===[true,$a,$b,$c],'policy clamps');
+    sr_check(array_values(westy_self_recovery_policy())===[true,$a,$b,$c,true],'policy clamps');
 }
 $now=1800000000;
 $ago=static fn(int $seconds): string => gmdate('Y-m-d H:i:s',$now-$seconds);
@@ -45,6 +45,8 @@ $facts=['workflow_id'=>'77358d12-845d-4703-bf0b-4e920d8b4203','tenant_id'=>1,'ag
     'compare_op'=>'gt','threshold'=>90,'competing_alert'=>false,'sample_count'=>3,'sample_at'=>$ago(30),
     'previous_closes'=>2,'recurring_handoff'=>false,'queued_count'=>0];
 $decide=static fn(array $changes=[],array $p=[]) => westy_self_recovery_decide(array_replace($facts,$changes),array_replace($policy,$p),$now)['decision'];
+sr_check(westy_self_recovery_ineligible($facts,$now)===null && westy_self_recovery_ineligible($facts,$now,'working')===null,
+    'the original working fixture still qualifies with the default entry state');
 sr_check($decide()==='close' && $decide(['session_status'=>'error'])==='close','eligible closed session');
 sr_check($decide([],['enabled'=>false])==='none','disabled falls through');
 foreach (['remote_state'=>'needs_human','pending_payload'=>'{}','attempts'=>10,'binding_ok'=>false,'context_ok'=>false,
