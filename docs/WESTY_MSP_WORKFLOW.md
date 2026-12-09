@@ -264,6 +264,18 @@ A direct RustDesk connection can happen outside Milepost. A Windows computer wit
 
 The manual **Mark resolved** action updates the alert before it writes the tenant’s `alert_resolve` audit row. If that write fails, the manual resolution can be indistinguishable from a monitoring resolution.
 
+A standing **Ignore for this computer** or **Ignore for this client** also clears matching alerts. Both self-recovery paths check whether the exact rule was ignored when the alert cleared. An ignore created later or restored before the alert cleared allows the monitoring evidence to qualify.
+
+### When the ticket is already with a technician
+
+Westy can close an open, untouched handoff if the original workstation CPU or memory alert cleared **after** the handoff. The same rule, device, intervention and fresh-sample checks apply. The default clear window is 30 minutes. A clearance older than 24 hours, a Stop, a paused client, a hardware outcome, or an unknown command result keeps the ticket with the technician. At the weekly repeat limit, the ticket also stays open. Earlier working and after-handoff closes both count.
+
+Safeharbor checks the ticket under lock at the version returned by the escalation. A staff or customer reply, a note, a ticket edit, a merge, a time entry or a pending grant prevents closure. On acceptance Safeharbor preserves the assignee and adds the monitoring summary. Milepost records the queue item as `seen` with reason `self_recovered_handoff`. To reopen the ticket, open it in Safeharbor and change its status to open. The Westy workflow keeps its recorded closure.
+
+This behavior is enabled by default. Set `westy_workflow.self_recovered.after_handoff` to `false` to leave handed-off tickets with the technician. Set `westy_workflow.self_recovered.enabled` to `false` to disable both self-recovery paths.
+
+Milepost sends `alert_self_recovery_after_handoff` with the escalation version, a digest bound to that handoff, and null job and assignee fields. A version conflict triggers a fresh status check, with at most three distinct close events per handoff. A definite refusal ends that attempt with the technician. An older receiver returning the unsupported-method response pauses new closes for that tenant for six hours. A timeout or HTTP 503 retries the same event and body, up to five sends. If the reply was lost, a status receipt can still confirm the close even if the alert subsequently reopened. The `westy_handoff_recovery` audit distinguishes a requested close from a confirmed one.
+
 ### Windows RustDesk inbound watch
 
 Windows agents that support the watch advertise `rustdesk_inbound_watch_v1` and send an `inbound` member inside the heartbeat’s `rustdesk_status` object.
@@ -285,7 +297,7 @@ All ages are whole seconds before the agent builds the heartbeat, from 0 to 2678
 
 For a self-recovered close, the watch must start by the time the alert opened. Milepost must receive it between resolution and the decision, within 2.5 heartbeat periods of the decision (using at least 30 seconds per period). An interval touching any part of the alert, including either endpoint, or any still-open interval sends a released case to a technician. If `truncated` is true, older entries fell off the list, so the oldest retained start must reach back to the alert opening.
 
-### Safeharbor receiver contract
+### Safeharbor receiver contract for a working ticket
 
 `close_self_recovered` uses the signed v1 workflow endpoint and the existing 16-field envelope. The method is `alert_self_recovery`. The SHA-256 digest binds the workflow, tenant, computer, alert, rule, resolution time, verification basis, newest sample time and monitoring window. Both job fields and the assignee are null. The UTC resolution time must be 15 minutes to 24 hours before the event. Match the workflow, tenant, customer, alert and positive working version together. Accept only an active binding and an unresolved, unmerged ticket with no human assignee. Apply the take-back check from the claim time, including human notes, messages, assignments and status changes.
 

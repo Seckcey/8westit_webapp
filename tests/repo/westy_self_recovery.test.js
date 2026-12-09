@@ -85,3 +85,26 @@ test('both audit actions used for self-recovery have staff-readable labels', () 
     assert.match(labels, new RegExp(`'${action}'\\s*=>\\s*'[A-Z][^']+ [^']+'`));
   }
 });
+
+test('a handed-off close is bound to its own state and precedes optional take-back', () => {
+  const workflow = read('westy_workflow.php');
+  const payload = workflow.split('function westy_workflow_payload(')[1].split('\nfunction ')[0];
+  assert.match(payload, /'needs_human'\s*=>\s*WESTY_HANDOFF_RECOVERY_METHOD/);
+  const driver = read('westy_workflow_continuation.php').split('function westy_continuation_step_scoped(')[1].split('\nfunction ')[0];
+  const hook = driver.indexOf('westy_handoff_recovery_step(');
+  assert.ok(hook > driver.indexOf('if($candidates)return'));
+  assert.ok(hook < driver.indexOf('if($allowTakeback)'));
+});
+
+test('after-handoff send and failure handlers keep the ticket with its technician', () => {
+  const delivery = read('westy_workflow.php').split('function westy_workflow_deliver(')[1].split('\nfunction ')[0];
+  const branches = [...delivery.matchAll(/(?:if|elseif)\s*\(\$afterHandoff\b[^\n]*\)\s*\{([\s\S]*?)\n        \}/g)];
+  assert.ok(branches.length >= 2);
+  for (const [, branch] of branches) assert.doesNotMatch(branch, /'escalate'|westy_self_recovery_review\(/);
+  const recovery = read('westy_self_recovery.php');
+  for (const name of ['can_send', 'delivery_failure', 'clear', 'settle']) {
+    const body = recovery.split('function westy_handoff_recovery_' + name + '(')[1].split('\nfunction ')[0];
+    assert.doesNotMatch(body, /'escalate'|westy_self_recovery_review\(/);
+  }
+  assert.match(read('audit_trail.php'), /'westy_handoff_recovery'\s*=>\s*'[A-Z][^']+ [^']+'/);
+});

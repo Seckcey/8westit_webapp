@@ -2,7 +2,8 @@
 declare(strict_types=1);
 
 // Review a catalog body change and its literal SHA-256 here in the same commit.
-// Imports do not depend on these pins. Only standing approval uses them.
+// The portal uses these pins for standing approval. Imports do not depend on them.
+// Agents 1.31.0+ run the five exact D-H Recycle Bin bodies natively. Update their compiled hashes with the pins below.
 const MP_SCRIPT_CATALOG_PINS = [
     'diag_eventlog_system_services' => '307d55ebb4fa2e990f2b9ecf68bff3bfb7cfa1ca4f22a63b773888cdd91074a4',
     'diag_update_service_wuauserv' => '8bc5a6f834b869305750d4e64a3ccbe48496f6ea3325c074ec438fd35fbec020',

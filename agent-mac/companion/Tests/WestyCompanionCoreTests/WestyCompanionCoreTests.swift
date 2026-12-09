@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import XCTest
 @testable import WestyCompanionCore
 
@@ -13,6 +16,48 @@ final class WestyCompanionCoreTests: XCTestCase {
     }
 
     func json(_ object: Any) -> Data { try! JSONSerialization.data(withJSONObject: object) }
+
+    func testChatTargetFollowsTheVisibleFrame() {
+        func check(_ width: CGFloat, _ height: CGFloat, _ expectedWidth: CGFloat, _ expectedHeight: CGFloat) {
+            let frame = CGRect(x: 0, y: 0, width: width, height: height)
+            XCTAssertEqual(ChatWindowSize.target(visibleFrame: frame), CGSize(width: expectedWidth, height: expectedHeight), "\(frame)")
+        }
+        check(1920, 1040, 576, 884)
+        check(1366, 728, 480, 640)
+        check(2560, 1400, 640, 900)
+        check(800, 600, 480, 568)
+        check(400, 300, 368, 268)
+        check(24, 16, 1, 1)
+    }
+
+    func testChatGrowthKeepsLargerDimensions() {
+        let visible = CGRect(x: 0, y: 0, width: 1920, height: 1040)
+        let target = CGSize(width: 576, height: 884)
+        let large = CGRect(x: 120, y: 40, width: 700, height: 950)
+        XCTAssertEqual(ChatWindowSize.grow(window: large, target: target, visibleFrame: visible), large)
+        let wide = CGRect(x: 900, y: 350, width: 700, height: 600)
+        XCTAssertEqual(ChatWindowSize.grow(window: wide, target: target, visibleFrame: visible),
+                       CGRect(x: 900, y: 66, width: 700, height: 884))
+    }
+
+    func testChatGrowthKeepsTheTopEdgeAndHorizontalCentre() {
+        let visible = CGRect(x: -1920, y: 40, width: 1920, height: 1040)
+        let welcome = CGRect(x: -1180, y: 280, width: 440, height: 680)
+        let target = CGSize(width: 576, height: 884)
+        let chat = ChatWindowSize.grow(window: welcome, target: target, visibleFrame: visible)
+        XCTAssertEqual(chat.size, target)
+        XCTAssertEqual(chat.maxY, welcome.maxY)
+        XCTAssertEqual(chat.midX, welcome.midX)
+    }
+
+    func testChatGrowthFitsInsideAnOffsetDisplay() {
+        let visible = CGRect(x: -1600, y: 80, width: 800, height: 600)
+        let welcome = CGRect(x: -1590, y: 90, width: 400, height: 300)
+        let target = CGSize(width: 480, height: 568)
+        XCTAssertEqual(ChatWindowSize.grow(window: welcome, target: target, visibleFrame: visible),
+                       CGRect(origin: visible.origin, size: target))
+        XCTAssertEqual(ChatWindowSize.grow(window: welcome, target: CGSize(width: 1800, height: 1200), visibleFrame: visible), visible)
+    }
 
     func testBrokerRequestsAreExactLines() {
         XCTAssertEqual(String(data: BrokerAction.pair.requestLine, encoding: .utf8),
