@@ -59,7 +59,16 @@ if (tenant_mode() === 'pool') {
 // The tenant derives from the AUTHENTICATED device — never from anything in the request body.
 // Placed before any early return so every scoped read below this line is in scope.
 tenant_bind(tenant_of_agent($agent));
-$in = read_json_body();
+$in = read_json_body($heartbeatJson);
+$heartbeatPlatform = mp_agent_platform($agent);
+$watchWithoutCapabilityList = false;
+if ($heartbeatPlatform === 'windows' && isset($in['rustdesk_status']['inbound'])) {
+    $wire = json_decode($heartbeatJson);
+    // Associative decoding turns {} and {"0": ...} into PHP lists. Only a JSON list can prove coverage.
+    if (!is_array($wire->rustdesk_status->inbound->intervals ?? null)) unset($in['rustdesk_status']['inbound']);
+    else $watchWithoutCapabilityList = !is_array($wire->capabilities ?? null);
+}
+unset($heartbeatJson, $wire);
 $modulesJson = array_key_exists('modules', $in)
     ? json_encode(mp_agent_modules_sanitize($in['modules']), JSON_THROW_ON_ERROR) : null;
 
@@ -74,7 +83,7 @@ $publicIp = client_ip(); // trust the connection's source IP, not the body
 // Mac credentials enter only through remote.php's locked, CSRF-protected admin workflow, or through
 // the exact Mac 0.6.0 managed-credential contract evaluated below with this heartbeat's own
 // readiness report. Every other Mac value is discarded here. Windows keeps its legacy path.
-$macHeartbeat = mp_agent_platform($agent) === 'macos';
+$macHeartbeat = $heartbeatPlatform === 'macos';
 $macReportedPass = $macHeartbeat ? $rdPass : '';
 if ($macHeartbeat) $rdPass = '';
 
@@ -167,7 +176,8 @@ if ($rdStatusReported || $windowsV3Heartbeat) {
         $rdStatusReported ? $in['rustdesk_status'] : [],
         $rdId,
         $heartbeatReceivedAt,
-        $rdPass !== ''
+        $rdPass !== '',
+        $heartbeatPlatform
     );
 }
 
@@ -181,7 +191,7 @@ try {
         $heartbeatTenantId,
         static function (PDO $transactionPdo) use (
             $agent, $heartbeatTenantId, $lastUser, $publicIp, $localIp, $ver,
-            $rdId, $rdPass, $rdVer, $rdStatus, $iso, $isoEvent, $macManagedCredential, $modulesJson,
+            $rdId, $rdPass, $rdVer, $rdStatus, $iso, $isoEvent, $macManagedCredential, $modulesJson, $watchWithoutCapabilityList,
             &$macStoredCredential, &$termKeyToSend, &$rotated, &$capJson
         ): void {
             // The same locked ownership read supplies the prior stored credential (Mac 0.6.0 rotation audit)
@@ -205,6 +215,15 @@ try {
             if ($rotated && !mp_heartbeat_rotated(is_string($lockedCaps) ? $lockedCaps : null, $ver)) {
                 $rotated = false;
                 $termKeyToSend = '';
+            }
+            // A new watch without a capability list cannot inherit its advertisement from an older heartbeat.
+            // Read under the agent lock so every other retained capability and the rotation marker survive.
+            if ($watchWithoutCapabilityList) {
+                $caps = json_decode($capJson !== '' ? $capJson : (string)$lockedCaps);
+                if (is_array($caps)) {
+                    $others = array_filter($caps, static fn($key): bool => $key !== 'rustdesk_inbound_watch_v1');
+                    if (count($others) !== count($caps)) $capJson = json_encode(array_values($others), JSON_THROW_ON_ERROR);
+                }
             }
             // $capJson is captured by reference: the list decided here is also the one the pending-job
             // count and the SNMP health snapshot below work from, never the one computed before the lock.

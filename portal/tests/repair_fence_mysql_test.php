@@ -347,6 +347,19 @@ if ($group === 'poll' || $group === 'legacy_poll') {
             if ($source === 'schedule_without_links') $p->exec('RENAME TABLE script_dispatch_links TO fence_fixture_hidden_links');
             check(str_contains($dispatch(),'fired=1'),'the due schedule mints while the earlier pickup still says running');
             $id = (int)$p->query("SELECT id FROM jobs WHERE agent_id=1 AND status='queued'")->fetchColumn();
+            if ($coordinated) {
+                $stale = $id;
+                intake_sql($p, 'UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND
+                    WHERE tenant_id=1 AND agent_id=1 AND job_id=?', [$stale]);
+                $p->exec('UPDATE script_schedules SET last_run_at=NULL WHERE tenant_id=1 AND id=1');
+                $summary = $dispatch();
+                $waiting = intake_sql($p,"SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id
+                    WHERE a.tenant_id=? AND a.id=? AND j.status='queued' AND j.picked_at IS NULL",[1,1])->fetchAll(PDO::FETCH_COLUMN);
+                check(str_contains($summary,'fired=1') && str_contains($summary,'expired_unpicked=1')
+                    && $job($stale)['status']==='expired' && $receipt($stale)['delivered_at']===null
+                    && count($waiting)===1 && $waiting[0]>$stale, 'one fresh job replaces the unpicked lease before the authenticated poll');
+                $id = (int)$waiting[0];
+            }
             if ($source === 'schedule_without_links') {
                 $p->exec('RENAME TABLE fence_fixture_hidden_links TO script_dispatch_links');
                 check((bool)intake_sql($p,"SELECT 1 FROM audit_log WHERE tenant_id=1 AND agent_id=1 AND action='unattended_script_queued' AND detail=?",['job='.$id.' schedule=1'])->fetchColumn(),
@@ -409,7 +422,28 @@ if ($group === 'poll' || $group === 'legacy_poll') {
             'a held script at the front of the queue lets unrelated inventory through');
         queue_finish_job($inventory);
         fence_window_expiry($p,$old,-1);
-        $sent = fence_agent_poll($root,$token);
+        if ($coordinated && $isSchedule) {
+            // The sweep sees an ended lease in its snapshot. A poll that claimed while its lease
+            // was live commits before the sweep takes the device lock. Only the sweep clock is advanced.
+            intake_sql($p,'SET timestamp=UNIX_TIMESTAMP(?) + 1',[$lease['expires_at']]);
+            $p->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+            $p->beginTransaction();
+            try {
+                $auditCount = static fn(): int => (int)$p->query("SELECT COUNT(*) FROM audit_log
+                    WHERE tenant_id=1 AND agent_id=1 AND action='schedule_jobs_expired'")->fetchColumn();
+                $prior = $auditCount();
+                $candidates = schedule_unpicked_candidates($p,true,true,500);
+                check(in_array($id,array_column($candidates,'job_id'),true),'discovery sees the unpicked job before the poll commits');
+                $sent = fence_agent_poll($root,$token);
+                schedule_expire_unpicked_jobs($p);
+                check($auditCount()===$prior,'the locking recheck drops the job claimed by the competing poll');
+            } finally {
+                $p->rollBack();
+                $p->exec('SET timestamp=DEFAULT');
+            }
+        } else {
+            $sent = fence_agent_poll($root,$token);
+        }
         check((int)($sent['id'] ?? 0)===$id && $sent['payload']===$before['payload'] && $job($id)['status']==='running'
             && (!$coordinated || ($receipt($id)['delivered_at']!==null && $receipt($id)['expires_at']===$lease['expires_at'])),
             'the first eligible poll delivers the same bytes and job once, on its original authority');

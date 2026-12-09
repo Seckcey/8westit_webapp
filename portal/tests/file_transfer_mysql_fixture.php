@@ -7,9 +7,22 @@ require_once __DIR__ . '/sql_file.php';
 require_once __DIR__ . '/agent_update_core_fixture.php';
 require_once __DIR__ . '/lan_install_mysql_fixture.php';
 
+function ft_same(mixed $expected, mixed $actual, string $label): void
+{
+    if ($expected === $actual) return;
+    $flags=JSON_UNESCAPED_SLASHES|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR;
+    $describe=static function (mixed $value) use ($flags): string {
+        if (is_string($value) && (preg_match('//u',$value)!==1 || preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/',$value))) {
+            return strlen($value).' bytes, SHA-256 '.hash('sha256',$value);
+        }
+        return json_encode($value,$flags);
+    };
+    throw new RuntimeException($label.': expected '.$describe($expected).', actual '.$describe($actual));
+}
+
 function ft_check(bool $ok, string $label): void
 {
-    if (!$ok) throw new RuntimeException($label);
+    ft_same(true,$ok,$label);
 }
 
 function ft_test_database(): array
@@ -62,34 +75,16 @@ function ft_test_tick(string $app): array
     fclose($pipes[0]);
     $out=stream_get_contents($pipes[1]); fclose($pipes[1]);
     $err=stream_get_contents($pipes[2]); fclose($pipes[2]);
-    ft_check(proc_close($p)===0 && $err==='' && str_starts_with($out,'script_run_reconcile '),'reconcile tick exits successfully');
+    ft_same(0,proc_close($p),'reconcile tick exit code');
+    ft_same('',$err,'reconcile tick stderr');
+    ft_same('script_run_reconcile ',substr($out,0,strlen('script_run_reconcile ')),'reconcile tick output prefix');
     return json_decode(substr($out,strlen('script_run_reconcile ')),true,8,JSON_THROW_ON_ERROR);
 }
 
 function ft_test_errors(string $app): array
 {
     $lines=is_file("$app/php-errors")?file("$app/php-errors",FILE_IGNORE_NEW_LINES):[];
-    return array_map(static fn(string $line): string=>str_replace($app,'<fixture>',
-        preg_replace('/^\[[^\]]+\] /','',$line)),$lines);
-}
-
-/** Compare the candidate with the exact pre-transfer main checkout. Only public source is extracted. */
-function ft_test_baseline(string $root): string
-{
-    $provided=getenv('MILEPOST_TEST_FT_BASE_PORTAL');
-    if ($provided) return $provided;
-    $archive="$root/base.tar";
-    $p=proc_open(['git','-C',dirname(__DIR__,2),'archive','--format=tar','--output='.$archive,
-        'b3770cd1dfbd035c9bd1a062d6adc572524ac060','portal/lib','portal/public/api/jobs.php','portal/cron/script_run_reconcile.php'],
-        [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
-    foreach ($pipes as $pipe) fclose($pipe);
-    ft_check(proc_close($p)===0,'provide the pre-transfer base checkout with MILEPOST_TEST_FT_BASE_PORTAL or local Git history');
-    mkdir("$root/base",0700);
-    $p=proc_open(['tar','-xf',$archive,'-C',"$root/base"],
-        [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
-    foreach ($pipes as $pipe) fclose($pipe);
-    ft_check(proc_close($p)===0,'extract the pre-transfer main source');
-    return "$root/base/portal";
+    return array_map(static fn(string $line): string=>preg_replace('/^\[[^\]]+\] /','',$line),$lines);
 }
 
 function ft_test_http(string $route, int $agent = 1, ?string $body = null, array $headers = []): array

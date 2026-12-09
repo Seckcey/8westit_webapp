@@ -136,7 +136,7 @@
   },
   {
     "file": "portal/lib/repair_execution.php",
-    "context": "repair_execution_poll_deferred",
+    "context": "repair_execution_expire_unpicked_job",
     "signature": "0a50359781d800a66942af6ef6c53e0a9c0fd31abb4a3f529c3545b1fd50fed4",
     "sql": "update jobs j join agents a on a.id=j.agent_id set j.status='expired', j.finished_at=utc_timestamp(), j.output=? where a.tenant_id=? and a.id=? and j.id=? and j.status='queued' and j.picked_at is null/*script_run_legacy*/",
     "alias": "j",

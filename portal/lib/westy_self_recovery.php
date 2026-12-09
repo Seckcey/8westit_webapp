@@ -249,6 +249,47 @@ function westy_self_recovery_rustdesk_absent(array $agent,int $resolved,int $now
     };
 }
 
+/** A supported Windows watch must account for the entire closed alert interval. */
+function westy_self_recovery_inbound_clear(array $agent, int $opened, int $resolved, int $now): bool
+{
+    $raw = $agent['rustdesk_status_json'] ?? null;
+    if ($opened > $resolved || $resolved > $now || !is_string($raw)) return false;
+    // Keep JSON objects distinct from lists, including an empty object in place of intervals.
+    $watch = json_decode($raw)->inbound ?? null;
+    $capabilities = $agent['capabilities_json'] ?? null;
+    if (!$watch instanceof stdClass || !is_string($agent['agent_version'] ?? null)
+        || !is_string($capabilities) || !is_array(json_decode($capabilities))) return false;
+
+    require_once __DIR__ . '/remote_readiness.php';
+    if (!mp_agent_supports_capability($agent, 'rustdesk_inbound_watch_v1')
+        || !mp_remote_exact_keys((array)$watch, ['contract', 'received_at', 'watch_started_at', 'truncated', 'intervals'])
+        || $watch->contract !== MP_REMOTE_INBOUND_CONTRACT || !is_bool($watch->truncated)
+        || !is_array($watch->intervals) || count($watch->intervals) > MP_REMOTE_INBOUND_MAX_INTERVALS) return false;
+
+    $cadence = $agent['heartbeat_secs'] ?? null;
+    if (!is_int($cadence) && !is_string($cadence)) return false;
+    $cadence = filter_var($cadence, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+    $received = mp_remote_rfc3339_parse($watch->received_at);
+    $watchStart = mp_remote_rfc3339_parse($watch->watch_started_at);
+    if ($cadence === false || $received === null || $received < $resolved || $received > $now
+        || $now - $received > max(30, $cadence) * 2.5
+        || $watchStart === null || $watchStart > $opened || $watchStart < $received - MP_REMOTE_INBOUND_MAX_AGE_SECS) return false;
+
+    $oldestStart = null;
+    foreach ($watch->intervals as $interval) {
+        if (!$interval instanceof stdClass || !mp_remote_exact_keys((array)$interval, ['kind', 'start_at', 'end_at'])
+            || !in_array($interval->kind, MP_REMOTE_INBOUND_KINDS, true)) return false;
+        $start = mp_remote_rfc3339_parse($interval->start_at);
+        $end = mp_remote_rfc3339_parse($interval->end_at);
+        // A null end means still open, even when the session started after resolution.
+        if ($start === null || $end === null || $start > ($oldestStart ?? $received)
+            || $start < $received - MP_REMOTE_INBOUND_MAX_AGE_SECS || $end < $start || $end > $received
+            || ($start <= $resolved && $end >= $opened)) return false;
+        $oldestStart = $start;
+    }
+    return !$watch->truncated || ($oldestStart !== null && $oldestStart <= $opened);
+}
+
 /** A session or command may straddle either end of the alert interval. */
 function westy_self_recovery_remote_work_clear(PDO $pdo,array $w,array $agent,array $alert,int $now): bool
 {
@@ -262,7 +303,8 @@ function westy_self_recovery_remote_work_clear(PDO $pdo,array $w,array $agent,ar
     $oldestCompleteWindow=$now-90*86400+30*86400+8*3600;
     if ($opened===null || $resolved===null || $opened>$resolved || $resolved>$now
         || $opened<=$oldestCompleteWindow
-        || !westy_self_recovery_rustdesk_absent($agent,$resolved,$now)) return false;
+        || (!westy_self_recovery_rustdesk_absent($agent,$resolved,$now)
+            && !westy_self_recovery_inbound_clear($agent,$opened,$resolved,$now))) return false;
 
     // The agent lock used by shell and desktop writers is already held. The event ledgers survive pairing cleanup.
     $query=tenant_query($pdo,"WITH case_shell AS (
