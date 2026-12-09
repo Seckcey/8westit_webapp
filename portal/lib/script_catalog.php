@@ -1926,18 +1926,25 @@ PS),
             'key' => 'diag_pending_reboot', 'category' => 'diagnostics',
             'name' => 'Diagnostics — Pending reboot check',
             'language' => 'powershell', 'risk_level' => 'low',
-            'description' => 'Read-only: checks the standard registry indicators (CBS RebootPending, Windows Update RebootRequired, pending file renames, pending computer rename) and reports whether a reboot is pending. Reads only; never reboots. When run on a schedule, a pending reboot prints the MP-ALERT: marker, which opens an alert (and via Phase 8.1 a Safeharbor ticket) until a clean run resolves it.',
+            'description' => 'This read-only registry check prints MP-ALERT: when Component Based Servicing (RebootPending), Windows Update (RebootRequired), or a pending computer rename requires a restart. Pending file renames alone are informational. On a schedule, the marker opens an alert and can open a Safeharbor ticket. A successful run without the marker resolves the alert. The check never restarts the computer.',
             'body' => <<<'PS'
 $ErrorActionPreference = 'SilentlyContinue'
 $reasons = @()
 if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') { $reasons += 'Component Based Servicing' }
 if (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') { $reasons += 'Windows Update' }
-if (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations) { $reasons += 'Pending file renames' }
+$pendingFileRenames = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager' -Name PendingFileRenameOperations).PendingFileRenameOperations
 $an = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ActiveComputerName').ComputerName
 $cn = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName').ComputerName
 if ($an -and $cn -and $an -ne $cn) { $reasons += "Computer rename ($an -> $cn)" }
-if ($reasons) { "REBOOT PENDING. Reasons: $($reasons -join '; ')"; "MP-ALERT: Reboot pending — $($reasons -join '; ')"; exit 0 }
-"No reboot pending."
+if ($reasons) {
+    $reasonText = $reasons -join '; '
+    "REBOOT PENDING. Reasons: $reasonText"
+    "MP-ALERT: Reboot pending — $reasonText"
+} elseif ($pendingFileRenames) {
+    'Pending file renames were found. They do not require a restart on their own.'
+} else {
+    'No reboot pending.'
+}
 exit 0
 PS,
         ],

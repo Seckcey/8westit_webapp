@@ -131,14 +131,17 @@ t('N: a repeat finding only REFRESHES the open alert (no insert/enqueue/svc; no 
     && $upd['params'] === ['Reboot pending — CBS; Windows Update', 1.0, 42]);
 
 /* ── 4. A clean run resolves an open alert with the full resolve choreography. ──────────────── */
-$pdo = $reset();
-$pdo->fetchQueue = [['schedule_id' => 7, 'script_id' => 13]];
-$pdo->columnQueue = ['42'];
-script_signal_handle_completion($pdo, 12, 5, 'done', 'No reboot pending.');
-$c = $GLOBALS['calls'];
-t('O: a clean run resolves with resolve → enqueue(resolve) → svc(resolved)',
-    ($c[0] ?? null) === ['resolve', 42, 0.0] && ($c[1] ?? null) === ['enqueue', 42, 'resolve']
-    && ($c[2] ?? null) === ['svc', 42, 'resolved'] && count($c) === 3);
+$fileRenamesOnly = 'Pending file renames were found. They do not require a restart on their own.';
+t('O1: file renames alone yield no finding', script_signal_eval($fileRenamesOnly) === null);
+foreach (['clean' => 'No reboot pending.', 'file-renames-only' => $fileRenamesOnly] as $case => $output) {
+    $pdo = $reset();
+    $pdo->fetchQueue = [['schedule_id' => 7, 'script_id' => 13]];
+    $pdo->columnQueue = ['42'];
+    script_signal_handle_completion($pdo, 12, 5, 'done', $output);
+    t("O: a $case run resolves with resolve → enqueue(resolve) → svc(resolved)", $GLOBALS['calls'] === [
+        ['resolve', 42, 0.0], ['enqueue', 42, 'resolve'], ['svc', 42, 'resolved'],
+    ]);
+}
 
 $pdo = $reset();
 $pdo->fetchQueue = [['schedule_id' => 7, 'script_id' => 13]];
