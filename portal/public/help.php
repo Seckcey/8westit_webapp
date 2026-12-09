@@ -107,6 +107,14 @@ mp_page_head('Help', ['summary' => 'Step-by-step guides for Milepost, the Safeha
     <h4><?= e($article['title']) ?></h4>
     <?php endif; ?>
     <?php if ($section === 'customer'): ?><p class="muted"><?= e(mp_help_customer_audience($article['audience'])) ?></p><?php endif; ?>
+    <?php if ($section === 'milepost' && $article['id'] === 'mp-autonomy'): ?>
+    <p>Open <strong>Autonomy</strong> for the client. Under <strong>Westy fixes alerts automatically</strong>,
+      an administrator can choose <strong>Turn on</strong> when the server's automatic-fixes master switch is on and an active sponsor has accepted responsibility.
+      This clears a client Stop and allows tested fixes. Windows updates and commands Westy writes keep their saved levels.</p>
+    <p>Administrators and technicians can choose <strong>Turn off</strong> to require approval for changes and cancel tested fixes waiting to start.
+      Read-only checks keep their saved level. The card shows how many alerts Westy fixed this week and which handoffs still need a person.</p>
+    <p>Open <strong>Advanced</strong> for the individual settings described below. <strong>Custom</strong> means those settings differ from both switch positions.</p>
+    <?php endif; ?>
     <?= mp_help_body_html($article['body']) ?>
     <?php if ($votes !== null): $vote = $votes[$article['id']] ?? null; ?>
     <fieldset class="mp-help-vote">

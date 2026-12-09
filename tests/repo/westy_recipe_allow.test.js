@@ -53,6 +53,14 @@ test('client_recipe_allow has exactly one writer file', () => {
 test('only the Autonomy page calls client_autonomy_recipe_allow', () => {
   assert.deepEqual(owners(/\bclient_autonomy_recipe_allow\s*\(/), ['lib/client_autonomy.php', 'public/client_autonomy.php']);
 });
+test('only the explicit Turn on action calls the client switch writer', () => {
+  assert.deepEqual(owners(/(?<!function )\bclient_autonomy_westy_on\s*\(/), ['public/client_autonomy.php']);
+  const page = sources.get('public/client_autonomy.php');
+  assert.equal((page.match(/\bclient_autonomy_westy_on\s*\(/g) || []).length, 1);
+  const action = page.match(/\bcase\s+['"]westy_on['"]\s*:([\s\S]*?)(?=\bcase\s+['"]|\bdefault\s*:)/);
+  assert.ok(action);
+  assert.match(action[1], /\bclient_autonomy_westy_on\s*\(/);
+});
 test('person_act is set only at the three human entry points', () => {
   const setters = owners(/['"]person_act['"]\s*=>|\[['"]person_act['"]\]\s*=(?!=)/);
   assert.deepEqual(setters.filter(f => f !== 'lib/job_dispatch.php' && f !== 'lib/jobs.php'),

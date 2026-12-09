@@ -11,7 +11,7 @@ if(!in_array($user['role']??null,['admin','tech'],true)){http_response_code(403)
 $clientId=client_autonomy_requested_id($_GET,$_SERVER['QUERY_STRING']??null);
 $client=$clientId===null?null:client_autonomy_find(db(),$clientId);
 if(!$client){http_response_code(404);layout_header('Client unavailable',$user);echo '<p>Client unavailable.</p>';layout_footer();exit;}
-$admin=$user['role']==='admin';$error=null;
+$admin=$user['role']==='admin';$error=null;$advancedPostError=false;
 $text=static function(string $key,string $default=''):string{
     $value=$_POST[$key]??$default;
     if(!is_string($value))throw new DomainException('Reload the form and try again.');
@@ -19,10 +19,21 @@ $text=static function(string $key,string $default=''):string{
 };
 if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
     csrf_check();
+    $action='';
     try{
-        $revision=filter_var($text('revision','0'),FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
-        if($revision===false)throw new DomainException('Reload the form before saving.');
-        switch($text('action')){
+        $action=$text('action');
+        if($action!=='westy_off'){
+            $revision=filter_var($text('revision',$action==='westy_on'?'':'0'),FILTER_VALIDATE_INT,['options'=>['min_range'=>0]]);
+            if($revision===false)throw new DomainException('Reload the form before saving.');
+        }
+        $message='Client settings saved.';
+        switch($action){
+            case 'westy_on':
+                client_autonomy_westy_on(db(),$clientId,$revision);
+                $message='Westy is on for this client.';break;
+            case 'westy_off':
+                client_autonomy_westy_off(db(),$clientId);
+                $message='Westy is off for this client.';break;
             case 'recipe_allow':client_autonomy_recipe_allow(db(),$clientId,$revision,$text('catalog_key'),$text('reason'));break;
             case 'recipe_stop':client_autonomy_recipe_stop(db(),$clientId,$revision,$text('catalog_key'),$text('reason'));break;
             case 'levels':
@@ -47,18 +58,17 @@ if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
                 client_autonomy_consent_revoke(db(),$clientId,$consent);break;
             default:throw new DomainException('Choose a listed action.');
         }
-        $_SESSION['mp_flash']=['ok','Client settings saved.'];
+        $_SESSION['mp_flash']=['ok',$message];
         header('Location: client_autonomy.php?id='.$clientId);exit;
     }catch(DomainException $e){if($e->getCode()===404)http_response_code(404);$error=$e->getMessage();}
     catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;$error='These settings could not be saved. Reload and try again.';}
+    $advancedPostError=!in_array($action,['westy_on','westy_off'],true);
 }
 $flash=$_SESSION['mp_flash']??null;unset($_SESSION['mp_flash']);
 $available=true;$installed=false;$row=null;$sponsor=null;$sponsorName='';$evidence=[];$effective=[];
-$recipeRows=[];
+$recipeRows=[];$recipeAllows=[];$summary=null;
 $levelLabels=client_autonomy_level_labels();
-$limitLabels=['sponsor'=>'No active sponsor','capability'=>'The MSP setting is off',
-    'client'=>'The saved client level','recipe'=>'The supported recipe limit','stop'=>'Work is stopped or paused',
-    'allow'=>'An administrator has not allowed this fix yet','storage'=>'The saved settings need review','unavailable'=>'Settings could not be read'];
+$limitLabels=CLIENT_AUTONOMY_LIMIT_LABELS;
 try{
     $read=westy_client_policy_row(db(),$clientId);$installed=$read['installed'];$row=$read['row'];
     if($installed){
@@ -70,6 +80,7 @@ try{
             $key=$entry['key'];
             if (!in_array($key,WESTY_ALLOW_RECIPES,true) || !isset(MP_SCRIPT_CATALOG_PINS[$key])) continue;
             $decision=westy_recipe_allow_decision(db(),$clientId,$key);
+            $recipeAllows[$key]=$decision['state']==='allowed';
             $state='Not allowed';
             if ($decision['state']==='changed') $state='Needs a new decision: this fix changed';
             if ($decision['state']==='allowed') {
@@ -81,12 +92,9 @@ try{
         }
         $evidence=client_autonomy_consents(db(),$clientId);
         foreach(westy_autonomy_classes() as $class){
-            // The same inputs the gate uses, apart from the one that belongs to a single case
-            // (whose case it is), so the page shows what unattended work will be allowed.
-            $limits=westy_autonomy_client_limits($row,$class)+westy_autonomy_tenant_limits(db(),$class);
-            if(westy_stop_config())$limits['stop']='off';
-            $effective[$class]=['level'=>westy_autonomy_min($limits),'limits'=>$limits];
+            $effective[$class]=client_autonomy_display_level(db(),$row,$class);
         }
+        $summary=client_autonomy_westy_summary(db(),$clientId,$row,recipeAllows:$recipeAllows,effective:$effective);
     }
 }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;$available=false;$error='These settings could not be read. Reload and try again.';}
 $autonomyReady = $available && $installed;
@@ -121,6 +129,7 @@ if ($autonomyReady && $zoneInstalled && $showPreview) {
     }
 }
 $revision=(int)($row['revision']??0);
+$advancedOpen=$advancedPostError || array_key_exists('preview_zone',$_GET) || ($summary['state']??null)==='custom';
 layout_header('Autonomy',$user);
 ?>
 <?= client_dashboard_lead($user, $client, 'client_autonomy.php?id=' . $clientId) ?>
@@ -128,9 +137,31 @@ layout_header('Autonomy',$user);
     'summary' => 'Choose how much Westy may do for this client without a person approving each action.',
     'actions' => mp_help_link_action(mp_help_link($user, 'mp-autonomy')),
 ]); ?>
+<section class="card"><h2>Westy fixes alerts automatically</h2>
+<?php if ($autonomyReady): ?>
+<p><strong><?= e(ucfirst($summary['state'])) ?></strong></p>
+<?php if ($summary['fixed'] !== null): ?>
+<p>Fixed <?= e((string)$summary['fixed']) ?> this week; <?php if ($summary['need'] === 0): ?>nothing needs you.<?php else: ?><?= e((string)$summary['need']) ?> <?= $summary['need'] === 1 ? 'needs' : 'need' ?> you because <?= e($summary['reason']) ?>.<?php endif; ?></p>
+<?php endif; ?>
+<?php if ($summary['held'] !== null): ?><p>On, but automatic fixes are limited: <?= e($summary['held']) ?>.</p><?php endif; ?>
+<?php if ($admin || $summary['state'] !== 'off'): ?>
+<form method="post"><input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
+<?php if ($admin && $summary['state'] !== 'on'): ?>
+<input type="hidden" name="revision" value="<?= e((string)$revision) ?>">
+<button type="submit" class="btn-primary" name="action" value="westy_on" data-confirm="Turn Westy on?"
+ data-confirm-body="Westy will run every tested fix on this client's computers without asking first, and record each one. Windows updates and commands Westy writes itself stay as set under Advanced.">Turn on</button>
+<?php endif; ?>
+<?php if ($summary['state'] !== 'off'): ?>
+<button type="submit" name="action" value="westy_off" data-confirm="Turn Westy off?"
+ data-confirm-body="Westy will ask a person before any change on this client's computers, including updates and its own commands. Fixes waiting to start are cancelled. Checks that only read still run.">Turn off</button>
+<?php endif; ?></form>
+<?php endif; ?>
+<?php elseif ($available): ?><p>Autonomy settings are not installed yet. Westy continues to use the existing settings.</p>
+<?php else: ?><p>The switch is unavailable until this client's settings can be read.</p><?php endif; ?>
+</section>
 <?php if($error): ?><div class="alert" role="alert"><?= e($error) ?></div><?php endif; ?>
 <?php if($flash): ?><div class="alert alert-ok" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
-<?php if($available&&!$installed): ?><section class="card"><p>Autonomy settings are not installed yet. Westy continues to use the existing settings.</p></section><?php endif; ?>
+<details<?= $advancedOpen ? ' open' : '' ?>><summary>Advanced</summary>
 <?php if ($autonomyReady): ?>
 <section class="card"><h2>Responsibility</h2>
 <?php if($sponsor): ?><p>Active sponsor: <?= e($sponsorName) ?>. Responsibility accepted <?= e($sponsor['accepted_at']) ?> UTC.</p>
@@ -251,4 +282,6 @@ layout_header('Autonomy',$user);
 <label for="effective">Start date and time (UTC)</label><input id="effective" name="effective" type="datetime-local" required>
 <label for="expires">End date and time (UTC, optional)</label><input id="expires" name="expires" type="datetime-local">
 <button type="submit">Record consent evidence</button></form><?php endif; ?></section>
-<?php endif; layout_footer(); ?>
+<?php endif; ?>
+</details>
+<?php layout_footer(); ?>
