@@ -542,7 +542,8 @@ foreach ([201=>'offline',202=>'updates_paused'] as $id=>$reason) {
 }
 $seedEvent(2, 202, ['reason'=>'install_open'] + $event);
 $q("INSERT INTO patch_rollout_targets(rollout_id,agent_id,ring,state) VALUES(?,2,'canary','pending')", [$holdPlan]);
-$holds = static fn(string $actor): array => json_decode($run("holds-$actor-$holdPlan"), true, 512, JSON_THROW_ON_ERROR);
+$holds = static fn(string $actor, ?string $errorLog = null): array =>
+    json_decode($run("holds-$actor-$holdPlan", errorLog:$errorLog), true, 512, JSON_THROW_ON_ERROR);
 [$http,$foreign] = $holds('2');
 check($http === 404 && $foreign['ok'] === false && !str_contains(json_encode($foreign), 'Lab PC'), 'a foreign rollout returns 404 without names');
 [$http,$guest] = $holds('guest');
@@ -555,6 +556,32 @@ check($http === 200 && $detail['ok'] && $detail['more'] === 0 && count($rows) ==
     && $rows[203]['hold']['code'] === 'stage_waiting' && $rows[203]['stage'] === 'broad', 'three owned computers include the later stage and actual deadlines');
 foreach ($rows as $row) check($row['hold']['reason'] !== '' && $row['hold']['release'] !== '', 'every waiting computer has a reason and a release');
 $labTarget = (int)$q('SELECT id FROM patch_rollout_targets WHERE rollout_id=? AND agent_id=201', [$holdPlan])->fetchColumn();
+$holdLog = $root.'/hold-evidence.log';
+file_put_contents($holdLog, '');
+$unreadable = 'synthetic-unreadable-detail';
+foreach ([1,2] as $n) {
+    mp_audit_write($p, 1, null, 201, PATCH_HOLD_ACTION, "rollout#$holdPlan $unreadable-$n", '', true);
+}
+$newestCorrupt = (int)$p->lastInsertId();
+[, $fallback] = $holds('1', $holdLog);
+$lines = file($holdLog, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+check($fallback === $detail && count($lines) === 1 && str_contains($lines[0], '[milepost] ')
+    && str_contains($lines[0], "rollout=$holdPlan ") && str_contains($lines[0], 'rejected=2 ')
+    && str_ends_with($lines[0], "newest_audit_id=$newestCorrupt") && !str_contains($lines[0], $unreadable),
+    'two unreadable observations yield the older valid row and one diagnostic with the count and newest audit id');
+
+file_put_contents($holdLog, '');
+$before = $audit(PATCH_HOLD_ACTION);
+$previousLog = ini_set('error_log', $holdLog);
+try {
+    patch_rollout_hold_observe($p, patch_rollout_get($holdPlan), $target($holdPlan, 201), null,
+        ['reason'=>'earlier_command', 'until'=>$unreadable], $observed);
+} finally { ini_set('error_log', $previousLog); }
+$lines = file($holdLog, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+check($audit(PATCH_HOLD_ACTION) === $before && count($lines) === 1 && str_contains($lines[0], '[milepost] ')
+    && str_ends_with($lines[0], "rollout=$holdPlan target=$labTarget") && !str_contains($lines[0], $unreadable),
+    'an invalid observation is logged once with its rollout and target and writes no audit row');
+
 require_once $root.'/lib/repair_execution.php';
 repair_test_seed_unknown_job($p, 61000, 201, 'synthetic past delivery');
 $fence = repair_execution_expired_hold($p, 201, null, null, false);
@@ -592,6 +619,79 @@ $released = array_column($detail['computers'], null, 'agent_id')[202];
 check($released['hold'] === null && $released['resumed']['result'] === 'install started' && $released['resumed']['at'] === $until,
     'an installing computer retains the recorded resume result');
 check(array_column($detail['computers'], 'agent_id') === [201,203,202], 'enrolled and future-stage waits both precede release history');
+
+$seedEvent(1, 201, ['state'=>'resumed', 'observed_at'=>$until, 'result'=>'restart sent'] + $graceEvent);
+[, $detail] = $holds('1');
+$sent = array_column($detail['computers'], null, 'agent_id')[201];
+check($sent['hold'] === null && $sent['resumed']['result'] === 'restart sent', 'a sent restart initially appears in history');
+$tag = json_encode(['patch_rollout_target_id'=>$labTarget], JSON_THROW_ON_ERROR);
+$otherTarget = (int)$target($holdPlan, 202)['id'];
+$otherTag = json_encode(['patch_rollout_target_id'=>$otherTarget], JSON_THROW_ON_ERROR);
+$foreignTarget = (int)$target($holdPlan, 2)['id'];
+$foreignTag = json_encode(['patch_rollout_target_id'=>$foreignTarget], JSON_THROW_ON_ERROR);
+$finished = '2026-12-09 08:05:00';
+$finishJobSql = 'UPDATE jobs SET status=?,output=?,finished_at=? WHERE id=?';
+foreach ([
+    ['restart','expired',PATCH_RESTART_HELD,$otherTag,$finished],
+    ['restart','expired',PATCH_RESTART_HELD,$tag,$observed],
+    ['restart','expired',PATCH_RESTART_HELD,'',$finished],
+    ['restart','expired',PATCH_RESTART_HELD,'plain text',$finished],
+    ['restart','expired',strtolower(PATCH_RESTART_HELD),$tag,$finished],
+    ['restart','done',PATCH_RESTART_HELD,$tag,$finished],
+    ['message','expired',PATCH_RESTART_HELD,$tag,$finished],
+] as [$type,$status,$output,$payload,$at]) {
+    $job = mp_job_insert($p, 201, null, $type, $payload);
+    $q($finishJobSql, [$status,$output,$at,$job]);
+}
+check($holds('1')[1] === $detail, 'old, unrelated and untagged jobs leave the entire response unchanged');
+
+$heldJob = mp_job_insert($p, 201, null, 'restart', $tag);
+$q($finishJobSql, ['expired',PATCH_RESTART_HELD,$finished,$heldJob]);
+[, $detail] = $holds('1');
+$heldRow = array_column($detail['computers'], null, 'agent_id')[201];
+check(array_column($detail['computers'], 'agent_id') === [201,203,202]
+    && $heldRow['hold'] === ['code'=>'restart_window'] + patch_hold_text(patch_hold_make('restart_window'), ['has_window'=>false])
+        + ['until'=>null, 'since'=>$finished]
+    && $heldRow['resumed'] === array_replace($sent['resumed'], [
+        'result'=>'restart sent, then held: the maintenance window had closed before the computer picked it up',
+    ]),
+    'a claim outside the window puts the computer back among waiting rows with the applicable window instructions');
+$candidate = ['target_id'=>$labTarget, 'agent_id'=>201, 'since'=>$until];
+check(patch_rollout_restart_expiries($p, $holdPlan, [$candidate]) === [201=>['kind'=>'held', 'finished_at'=>$finished]],
+    'the reader returns the matching agent and finish time');
+check(patch_rollout_restart_expiries($p, $holdPlan, [
+    ['since'=>'2026-12-09 08:10:00'] + $candidate, ['target_id'=>$otherTarget, 'agent_id'=>202, 'since'=>$observed],
+]) === [], 'each candidate in the batch uses its own resume time');
+tenant_unbind();
+try {
+    tenant_scope(2, static function () use ($p, $q, $holdPlan, $candidate, $tag, $foreignTag, $finished, $finishJobSql): void {
+        foreach ([$tag,$foreignTag] as $payload) {
+            $job = mp_job_insert($p, 2, null, 'restart', $payload);
+            $q($finishJobSql, ['expired',PATCH_RESTART_ALREADY_DONE,$finished,$job]);
+        }
+        check(patch_rollout_restart_expiries($p, $holdPlan, [$candidate]) === [], 'another tenant cannot read the expiry');
+    });
+} finally { tenant_bind(1); }
+check($holds('2') === [404,$foreign] && $holds('1')[1] === $detail && patch_rollout_restart_expiries($p, $holdPlan, [
+    ['target_id'=>$foreignTarget, 'agent_id'=>2, 'since'=>$until], ['agent_id'=>2] + $candidate,
+]) === [], 'foreign jobs cannot change the panel or supply an expiry for a mismatched target or agent');
+
+$linkedJob = mp_job_insert($p, 201, null, 'restart', $tag);
+$q('UPDATE patch_rollout_targets SET reboot_job_id=? WHERE id=?', [$linkedJob,$labTarget]);
+check(array_column($holds('1')[1]['computers'], null, 'agent_id')[201] === $sent,
+    'a currently linked restart keeps the recorded resume unchanged');
+$q('UPDATE patch_rollout_targets SET reboot_job_id=NULL WHERE id=?', [$labTarget]);
+$q($finishJobSql, ['expired',PATCH_RESTART_ALREADY_DONE,$finished,$linkedJob]);
+$earlierJob = mp_job_insert($p, 201, null, 'restart', $tag);
+$q($finishJobSql, ['expired',PATCH_RESTART_HELD,$until,$earlierJob]);
+[, $detail] = $holds('1');
+$done = array_column($detail['computers'], null, 'agent_id')[201];
+$expected = $sent;
+$expected['resumed']['result'] = 'restart not needed: this computer was already restarted after the updates';
+check($done === $expected && $detail['computers'][0]['agent_id'] === 203,
+    'the newest expiry by finish time and then job id changes only the result of a restart already completed');
+
+$q($finishJobSql, ['expired',PATCH_RESTART_HELD,$finished,$earlierJob]);
 check($post(['action'=>'rollout_status','id'=>$holdPlan,'to'=>'paused'])[0] === 200, 'staff pause accepted');
 [, $detail] = $holds('1');
 check($detail['plan_hold']['code'] === 'plan_paused' && str_contains($detail['plan_hold']['reason'], 'Pat West')
@@ -617,6 +717,18 @@ foreach (range(401,600) as $id) {
 [, $detail] = $holds('1');
 check(count($detail['computers']) === 200 && $detail['more'] === 2 && array_column($detail['computers'], 'agent_id') === range(401,600),
     'all 200 waiting computers take precedence over the two earlier finished computers with release history');
+
+$q("UPDATE patch_rollout_targets SET state='verified' WHERE rollout_id=? AND agent_id BETWEEN 401 AND 599", [$holdPlan]);
+$q("INSERT INTO patch_rollout_targets(rollout_id,agent_id,ring,state) VALUES(?,203,'broad','verified')", [$holdPlan]);
+$historyTargets = $q('SELECT id,agent_id FROM patch_rollout_targets WHERE rollout_id=? AND (agent_id=203 OR agent_id BETWEEN 401 AND 599)', [$holdPlan]);
+foreach ($historyTargets->fetchAll(PDO::FETCH_ASSOC) as $t) {
+    $at = in_array((int)$t['agent_id'], [203,599], true) ? '2026-12-09 10:00:00' : '2026-12-09 09:00:00';
+    $seedEvent(1, (int)$t['agent_id'], ['state'=>'resumed', 'target'=>(int)$t['id'], 'observed_at'=>$at,
+        'result'=>'nothing left to install'] + $event);
+}
+[, $detail] = $holds('1');
+check(array_column($detail['computers'], 'agent_id') === [600,599,203,...range(401,597)] && $detail['more'] === 3,
+    'the wait comes first and the cap keeps the newest resumes, breaking ties by ascending target id');
 
 $q('UPDATE patch_rollout_schedules SET is_enabled=1 WHERE tenant_id=1 AND id=?', [$first]);
 $legacySlot = '2027-03-03 18:00:00';

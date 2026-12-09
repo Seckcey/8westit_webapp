@@ -591,20 +591,60 @@ function patch_rollout_health_view(PDO $pdo, array $rollout, int $nowTs): array
 function patch_rollout_hold_latest(PDO $pdo, int $rolloutId): array
 {
     $tenantId = tenant_require();
-    $st = tenant_query($pdo, 'SELECT l.agent_id, l.detail FROM patch_rollouts r
+    $st = tenant_query($pdo, 'SELECT l.id, l.agent_id, l.detail FROM patch_rollouts r
         JOIN patch_rollout_targets t ON t.rollout_id=r.id
         JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
         JOIN audit_log l ON l.agent_id=t.agent_id AND l.created_at>=r.created_at
         WHERE r.tenant_id=? AND r.id=? AND l.tenant_id=? AND l.action=? AND l.detail LIKE ? ORDER BY l.id DESC',
         [$tenantId, $rolloutId, $tenantId, PATCH_HOLD_ACTION, "rollout#$rolloutId %"]);
     $latest = [];
+    $rejected = 0;
+    $newestRejectedId = null;
     foreach ($st as $row) {
         $id = (int)$row['agent_id'];
         if (isset($latest[$id])) continue;
         $event = patch_hold_event_decode($rolloutId, (string)$row['detail']);
-        if ($event !== null) $latest[$id] = $event;
+        if ($event === null) {
+            ++$rejected;
+            $newestRejectedId ??= (int)$row['id'];
+            continue;
+        }
+        $latest[$id] = $event;
+    }
+    if ($rejected > 0) {
+        error_log("[milepost] Unreadable patch hold records rollout=$rolloutId rejected=$rejected newest_audit_id=$newestRejectedId");
     }
     return $latest;
+}
+
+/** Newest tagged claim expiry since each candidate's resume, read only for this rollout's own agents. */
+function patch_rollout_restart_expiries(PDO $pdo, int $rolloutId, array $candidates): array
+{
+    if (!$candidates) return [];
+    $sinceByTarget = [];
+    foreach ($candidates as ['target_id'=>$targetId, 'agent_id'=>$agentId, 'since'=>$since]) {
+        $sinceByTarget[$targetId][$agentId] = min($sinceByTarget[$targetId][$agentId] ?? $since, $since);
+    }
+    $jobs = tenant_query($pdo, 'SELECT t.id AS target_id, t.agent_id, j.payload, j.output, j.finished_at
+        FROM patch_rollouts r JOIN patch_rollout_targets t ON t.rollout_id=r.id
+        JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id JOIN jobs j ON j.agent_id=a.id
+        WHERE r.tenant_id=? AND r.id=? AND t.id IN (' . implode(',', array_fill(0, count($sinceByTarget), '?')) . ')
+          AND j.job_type=? AND j.status=? AND CAST(j.output AS BINARY) IN (?,?) AND j.finished_at>=?
+        ORDER BY j.finished_at DESC, j.id DESC',
+        [tenant_require(), $rolloutId, ...array_keys($sinceByTarget), 'restart', 'expired',
+         PATCH_RESTART_HELD, PATCH_RESTART_ALREADY_DONE, min(array_column($candidates, 'since'))]);
+    $expiries = [];
+    foreach ($jobs as $job) {
+        $agentId = (int)$job['agent_id'];
+        $targetId = (int)$job['target_id'];
+        $since = $sinceByTarget[$targetId][$agentId] ?? null;
+        if (isset($expiries[$agentId]) || $since === null || $job['finished_at'] < $since) continue;
+        $payload = json_decode((string)$job['payload'], true);
+        if (($payload['patch_rollout_target_id'] ?? null) !== $targetId) continue;
+        $expiries[$agentId] = ['kind'=>$job['output'] === PATCH_RESTART_HELD ? 'held' : 'already_done',
+            'finished_at'=>$job['finished_at']];
+    }
+    return $expiries;
 }
 
 /** Audit outages must not change rollout decisions. Tenant refusals and lost transactions still propagate. */
@@ -646,7 +686,10 @@ function patch_rollout_hold_observe(PDO $pdo, array $rollout, array $target, ?ar
         $event = patch_hold_event_next($previous, $targetId, $hold, $observedAt, $result);
         if ($event === null) return;
         $detail = "rollout#$rolloutId " . json_encode($event, PATCH_HOLD_JSON);
-        if (patch_hold_event_decode($rolloutId, $detail) !== $event) return;
+        if (patch_hold_event_decode($rolloutId, $detail) !== $event) {
+            error_log("[milepost] Patch hold event failed round-trip validation rollout=$rolloutId target=$targetId");
+            return;
+        }
         mp_audit_write($pdo, tenant_require(), null, $agentId, PATCH_HOLD_ACTION, $detail, '', true);
     } catch (Throwable $e) { patch_rollout_hold_error($pdo, $e); }
 }

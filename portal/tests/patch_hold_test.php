@@ -47,6 +47,31 @@ $unknown = patch_hold_event_next($offline, 7, null, $end, '');
 hold_check(patch_hold_event_decode(42, $detail($unknown)) === $unknown && $unknown['result'] === 'no result recorded',
     'an unavailable outcome remains readable without inventing success');
 
+$sent = ['result'=>'restart sent'] + $resumed;
+$finished = '2026-12-07 14:00:01';
+$expired = ['kind'=>'held', 'finished_at'=>$finished];
+hold_check(patch_hold_restart_outcome($sent, 'installed', false, $expired) === [
+    'waiting'=>true, 'hold'=>patch_hold_make('restart_window') + ['since'=>$finished],
+    'result'=>'restart sent, then held: the maintenance window had closed before the computer picked it up',
+], 'a claim after the window closes starts a new wait at expiry');
+hold_check(patch_hold_restart_outcome($sent, 'installed', false, ['kind'=>'already_done', 'finished_at'=>$end]) === [
+    'waiting'=>false, 'hold'=>null, 'result'=>'restart not needed: this computer was already restarted after the updates',
+], 'a restart found unnecessary in the same second as the resume stays in history');
+foreach ([
+    'missing event'=>[null, 'installed', false, $expired],
+    'held event'=>[['state'=>'held'] + $sent, 'installed', false, $expired],
+    'another result'=>[$resumed, 'installed', false, $expired],
+    'invalid resume time'=>[['observed_at'=>'invalid'] + $sent, 'installed', false, $expired],
+    'another target state'=>[$sent, 'verified', false, $expired],
+    'linked restart'=>[$sent, 'installed', true, $expired],
+    'no expiry'=>[$sent, 'installed', false, null],
+    'unknown expiry kind'=>[$sent, 'installed', false, ['kind'=>'other'] + $expired],
+    'invalid expiry time'=>[$sent, 'installed', false, ['finished_at'=>'2026-02-30 00:00:00'] + $expired],
+    'expiry before resume'=>[$sent, 'installed', false, ['finished_at'=>$next] + $expired],
+] as $case=>$args) {
+    hold_check(patch_hold_restart_outcome(...$args) === null, "$case leaves the recorded result alone");
+}
+
 foreach ([['installing','',false,'install started'], ['verified','',false,'nothing left to install'],
           ['installed','',true,'restart sent'], ['installed','',false,'installed, waiting for scan'],
           ['failed','scan timed out',false,'failed: scan timed out']] as [$state,$error,$queued,$expected]) {
