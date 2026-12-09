@@ -645,6 +645,7 @@ foreach ([
 }
 check($holds('1')[1] === $detail, 'old, unrelated and untagged jobs leave the entire response unchanged');
 
+$seedEvent(1, 202, ['state'=>'resumed', 'observed_at'=>$finished, 'result'=>'install started'] + $event);
 $heldJob = mp_job_insert($p, 201, null, 'restart', $tag);
 $q($finishJobSql, ['expired',PATCH_RESTART_HELD,$finished,$heldJob]);
 [, $detail] = $holds('1');
@@ -656,6 +657,16 @@ check(array_column($detail['computers'], 'agent_id') === [201,203,202]
         'result'=>'restart sent, then held: the maintenance window had closed before the computer picked it up',
     ]),
     'a claim outside the window puts the computer back among waiting rows with the applicable window instructions');
+$setPlanStatus = 'UPDATE patch_rollouts SET status=? WHERE tenant_id=1 AND id=?';
+foreach (['completed','draft'] as $inactiveStatus) {
+    $q($setPlanStatus, [$inactiveStatus,$holdPlan]);
+    [$http,$inactive] = $holds('1');
+    check($http === 200 && $inactive['rollout']['status'] === $inactiveStatus
+        && array_column($inactive['computers'], 'agent_id') === [202,201]
+        && $inactive['computers'][1] === array_replace($heldRow, ['hold'=>null]),
+        "a $inactiveStatus plan shows the held restart in history with its corrected result and no active hold");
+}
+$q($setPlanStatus, ['running',$holdPlan]);
 $candidate = ['target_id'=>$labTarget, 'agent_id'=>201, 'since'=>$until];
 check(patch_rollout_restart_expiries($p, $holdPlan, [$candidate]) === [201=>['kind'=>'held', 'finished_at'=>$finished]],
     'the reader returns the matching agent and finish time');

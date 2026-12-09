@@ -62,11 +62,12 @@ function patch_rollout_hold_details(PDO $pdo, int $tenantId, array $rollout, int
         $resumed = ($event['state'] ?? null) === 'resumed';
         $outcome = patch_hold_restart_outcome($event, $state, (int)$target['reboot_job_id'] > 0, $expiries[$agentId] ?? null);
         if ($outcome !== null) $event['result'] = $outcome['result'];
+        $waitingForRestart = $status === 'running' && ($outcome['waiting'] ?? false);
         $waiting = ($override && in_array($state, ['pending','installing','installed'], true))
-            || (!$resumed && in_array($state, ['pending','installed'], true)) || ($outcome['waiting'] ?? false);
+            || (!$resumed && in_array($state, ['pending','installed'], true)) || $waitingForRestart;
         if (!$waiting && !$resumed) continue;
         ++$total;
-        $row = ['stage'=>$target['ring'], 'state'=>$state, 'event'=>$event, 'restart_hold'=>$outcome['hold'] ?? null];
+        $row = ['stage'=>$target['ring'], 'state'=>$state, 'event'=>$event, 'restart_hold'=>$waitingForRestart ? $outcome['hold'] : null];
         if ($waiting) {
             if (count($rows) < 200) $rows[$agentId] = $row;
         } else {
