@@ -99,6 +99,48 @@ foreach (['<html>OK</html>','{"ok":false,"error":"close_self_recovered_refused"}
 }
 $GLOBALS['wf_http']=[200,json_encode($contract['receipt'])];
 wf_check(westy_workflow_send(json_encode($sr))===$contract['receipt'],'valid 200 close receipt');
+$handoff=$contract['after_handoff'];
+$hr=$handoff['request'];
+$hw=array_replace($srWorkflow,['remote_state'=>'needs_human','remote_version'=>$hr['expected_version']]);
+$hp=array_intersect_key($hr,$srProof);
+$hp['alert_resolved_at']=$srProof['alert_resolved_at'];
+$made=westy_workflow_payload($hw,$hr['action'],$hr['summary'],$hp);
+wf_check(count($made)===16 && array_replace($made,array_intersect_key($hr,array_flip(['event_key','occurred_at','alert_resolved_at'])))===$hr,
+    'after-handoff envelope freezes the escalation version and three JSON nulls');
+foreach ([[$srWorkflow,$hp],[$hw,$srProof],[$hw,array_diff_key($hp,['verification_method'=>true])],
+    [$hw,array_replace($hp,['alert_resolved_at'=>'2026-12-06T12:00:00.000Z'])]] as [$workflow,$proof]) {
+    try { westy_workflow_payload($workflow,$hr['action'],$hr['summary'],$proof); $threw=false; }
+    catch (InvalidArgumentException) { $threw=true; }
+    wf_check($threw,'crossed state/method, missing method or fractional timestamp refused');
+}
+$hrBody=json_encode($hr,JSON_THROW_ON_ERROR);
+$accepted=$handoff['receipt']+array_intersect_key($contract['receipt'],array_flip($handoff['receipt_inherits']));
+foreach ([false,true] as $replayed) {
+    $accepted['replayed']=$replayed;
+    $GLOBALS['wf_http']=[200,json_encode($accepted)];
+    wf_check(westy_workflow_send($hrBody)===$accepted,'accept exact after-handoff receipt or replay');
+}
+$GLOBALS['wf_http']=[200,json_encode(array_diff_key($accepted,['replayed'=>true]))];
+wf_check(westy_workflow_send($hrBody)===['ok'=>false,'error'=>'handoff_http_200'],'an incomplete handoff receipt cannot settle a ticket');
+foreach ($handoff['refusals'] as $example) {
+    $code=$example['body']['error'];
+    $GLOBALS['wf_http']=[$example['status'],json_encode($example['body'])];
+    $want=$code==='version_conflict'?['error'=>'close_self_recovered_stale']:['error'=>'close_self_recovered_refused','code'=>$code];
+    wf_check(westy_workflow_send($hrBody)===['ok'=>false]+$want,'after-handoff 409 '.$code);
+}
+foreach ([$handoff['older_receiver'],$contract['old_receiver']] as $older) {
+    $GLOBALS['wf_http']=[$older['status'],json_encode($older['body'])];
+    wf_check(westy_workflow_send($hrBody)===['ok'=>false,'error'=>'close_after_handoff_unsupported'],'older receiver holds the tenant');
+}
+foreach ([[409,'{"ok":false,"error":"not_working"}'],[404,'unknown'],[422,'{"ok":false,"error":"invalid_request","extra":1}'],
+    [409,'{"ok":true,"ok":false,"error":"version_conflict"}']] as [$code,$body]) {
+    $GLOBALS['wf_http']=[$code,$body];
+    wf_check(westy_workflow_send($hrBody)===['ok'=>false,'error'=>'close_self_recovered_refused','code'=>'other'],'bounded refusal code');
+}
+foreach ([0,401,403,408,429,500,$handoff['unavailable']['status']] as $code) {
+    $GLOBALS['wf_http']=[$code,$code===0?false:'{"ok":false,"error":"ticket_touched"}'];
+    wf_check(westy_workflow_send($hrBody)===['ok'=>false,'error'=>'handoff_http_'.$code],'retry frozen handoff event for '.$code);
+}
 $checks = westy_workflow_checks();
 foreach ($checks as $script) {
     wf_check(wf_gate('ask', $script) === 'prompt', 'ask requires each check');

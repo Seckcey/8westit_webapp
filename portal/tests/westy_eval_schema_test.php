@@ -17,6 +17,8 @@ $line=json_encode($record,JSON_THROW_ON_ERROR);
 eval_check(westy_eval_validate($record)===null && westy_eval_validate_line($line)===null,'canonical valid line');
 eval_check(westy_eval_validate(array_replace($record,['remote_state'=>'closed_self_recovered','item_status'=>'seen','item_reason'=>'self_recovered']))===null,
     'self-recovery disposition and reason');
+eval_check(westy_eval_validate(array_replace($record,['remote_state'=>'closed_self_recovered','item_status'=>'seen','item_reason'=>'self_recovered_handoff']))===null,
+    'handed-off ticket closed by monitoring');
 $empty=str_replace('"prestate":{"candidate_files":2}','"prestate":{}',$line);
 eval_check(westy_eval_validate_line($empty)===null,'canonical empty prestate object');
 foreach (['[]','[0]','null','{"candidate_files":{"private":"SENSITIVE"}}'] as $badPrestate) {

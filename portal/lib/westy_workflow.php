@@ -7,6 +7,7 @@ require_once __DIR__ . '/westy_workflow_learning.php';
 require_once __DIR__ . '/westy_queue_policy.php';
 require_once __DIR__ . '/westy_capability_policy.php';
 require_once __DIR__ . '/westy_workflow_continuation.php';
+require_once __DIR__ . '/westy_self_recovery.php';
 
 function westy_workflow_config(): array
 {
@@ -275,12 +276,15 @@ function westy_workflow_payload(array $w, string $action, string $summary, array
     $now = time();
     if ($action === 'close_self_recovered') {
         $version=$w['remote_version']??null;
-        $workingVersion=(is_int($version) || is_string($version)) && (int)$version>0 && (string)(int)$version===(string)$version;
+        $validVersion=(is_int($version) || is_string($version)) && (int)$version>0 && (string)(int)$version===(string)$version;
         $stamp=$proof['alert_resolved_at']??null;
         $resolved=is_string($stamp) && preg_match('/\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\z/',$stamp)
             ? westy_workflow_utc(str_replace(['T','Z'],[' ',''],$stamp)) : null;
-        if (($w['remote_state']??null)!=='working' || !$workingVersion || trim(mb_substr($summary,0,2000))===''
-            || ($proof['verification_method']??null)!=='alert_self_recovery' || !array_key_exists('job_id',$proof) || $proof['job_id']!==null
+        $method=match ($w['remote_state']??null) {
+            'working'=>'alert_self_recovery', 'needs_human'=>WESTY_HANDOFF_RECOVERY_METHOD, default=>null,
+        };
+        if ($method===null || ($proof['verification_method']??null)!==$method || !$validVersion || trim(mb_substr($summary,0,2000))===''
+            || !array_key_exists('job_id',$proof) || $proof['job_id']!==null
             || !array_key_exists('job_completed_at',$proof) || $proof['job_completed_at']!==null
             || !is_string($proof['evidence_sha256']??null) || !preg_match('/\A[0-9a-f]{64}\z/',$proof['evidence_sha256'])
             || $resolved===null || $resolved>$now-900 || $resolved<$now-86400) throw new InvalidArgumentException('Invalid self-recovery evidence');
@@ -395,12 +399,19 @@ function westy_workflow_send(string $body): array
     $v2=($request['schema_version']??null)>=2;
     $closeValidationError=($request['action']??'')==='close_no_action' && $code===422;
     if (($request['action']??null)==='close_self_recovered') {
-        $receipt=in_array($code,[200,409],true) && is_string($response) ? westy_continuation_json($response) : null;
-        if ($code===409 && is_array($receipt) && count($receipt)===2
-            && ($receipt['ok']??null)===false && ($receipt['error']??null)==='version_conflict')
+        $afterHandoff=($request['verification_method']??null)===WESTY_HANDOFF_RECOVERY_METHOD;
+        $receipt=is_string($response) && (in_array($code,[200,409],true) || ($afterHandoff && $code>=400 && $code<500))
+            ? westy_continuation_json($response) : null;
+        $error=is_array($receipt) && count($receipt)===2 && ($receipt['ok']??null)===false ? ($receipt['error']??null) : null;
+        if ($code===409 && $error==='version_conflict')
             return ['ok'=>false,'error'=>'close_self_recovered_stale'];
-        if ($code>=400 && $code<500 && !in_array($code,[401,403,408,429],true))
+        if ($afterHandoff && $code===422 && in_array($error,['invalid_request','invalid_action'],true))
+            return ['ok'=>false,'error'=>'close_after_handoff_unsupported'];
+        if ($code>=400 && $code<500 && !in_array($code,[401,403,408,429],true)) {
+            if ($afterHandoff) return ['ok'=>false,'error'=>'close_self_recovered_refused',
+                'code'=>in_array($error,WESTY_HANDOFF_RECOVERY_REFUSALS,true)?$error:'other'];
             return ['ok'=>false,'error'=>'close_self_recovered_refused'];
+        }
         return $code===200 && is_array($receipt) && westy_workflow_receipt_valid($request,$receipt)
             ? $receipt : ['ok'=>false,'error'=>'handoff_http_'.$code];
     }
@@ -435,6 +446,7 @@ function westy_workflow_receipt_valid(array $request, array $r): bool
         && ($r['alert_key'] ?? '') === $request['alert_key']
         && ($r['workflow_key'] ?? '') === $request['workflow_key']
         && ($r['action'] ?? '') === $request['action']
+        && (!westy_handoff_recovery_request($request) || is_bool($r['replayed']??null))
         && array_key_exists('receipt_id', $r)
         && $r['receipt_id'] === ($request['action'] === 'status' ? null : $request['event_key'])
         && is_int($r['version'] ?? null) && $r['version'] >= (int)$request['expected_version']
@@ -475,12 +487,14 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null, ?b
         $s->execute([$tid, $sid]);
         $w = $s->fetch(PDO::FETCH_ASSOC);
         if (!$w) return null;
-        if (!westy_workflow_delivery_binding($pdo,$w,$alert)) {
+        $bound=westy_workflow_delivery_binding($pdo,$w,$alert);
+        $request=$w['pending_payload']===null?null:json_decode($w['pending_payload'],true,32,JSON_THROW_ON_ERROR);
+        $afterHandoff=westy_handoff_recovery_request($request);
+        if (!$bound && !$afterHandoff) {
             throw new RuntimeException('Workflow ownership or authorization changed.');
         }
         if ($w['pending_payload'] === null || (int)$w['attempts'] >= 10
             || ($w['next_attempt_at'] !== null && $w['next_attempt_at'] > gmdate('Y-m-d H:i:s'))) return $w;
-        $request = json_decode($w['pending_payload'], true, 32, JSON_THROW_ON_ERROR);
         // Check the baseline hold before self-recovery can replace a frozen resolution.
         if ($request['action']==='resolve' && str_starts_with($alert['rule_key']??'','baseline:')) {
             require_once __DIR__.'/westy_alert_queue.php';
@@ -495,7 +509,21 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null, ?b
                 } elseif ($item['status']!=='active' || (westy_queue_get($pdo,$item['queue_id'])['status']??null)!=='running') return $w;
             }
         }
-        if (in_array($request['action'],['resolve','close_self_recovered'],true)) {
+        if ($afterHandoff) {
+            $waitForMonitoring=false;
+            $canSend=$bound && westy_handoff_recovery_can_send($pdo,$w,$waitForMonitoring);
+            if (!$canSend && !$waitForMonitoring) {
+                westy_handoff_recovery_clear($pdo,$w,'discarded');
+                return westy_workflow_for_session($pdo,$sid);
+            }
+            $holdUntil=westy_handoff_recovery_hold_until($pdo,time());
+            if ($holdUntil!==null || $waitForMonitoring) {
+                // A temporary gap in samples delays a frozen replay without changing its identity or retry count.
+                tenant_query($pdo,'UPDATE westy_alert_workflows SET next_attempt_at=? WHERE tenant_id=? AND id=? AND pending_payload=?',
+                    [$holdUntil??gmdate('Y-m-d H:i:s',time()+60),$tid,$w['id'],$w['pending_payload']]);
+                return westy_workflow_for_session($pdo,$sid);
+            }
+        } elseif (in_array($request['action'],['resolve','close_self_recovered'],true)) {
             require_once __DIR__.'/westy_self_recovery.php';
             if (!westy_self_recovery_can_send($pdo,$w,$request['action'])) {
                 $cleared=tenant_query($pdo,'UPDATE westy_alert_workflows SET pending_payload=NULL WHERE tenant_id=? AND id=? AND pending_payload=?',
@@ -525,6 +553,12 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null, ?b
             $s = tenant_prepare($pdo, 'UPDATE westy_alert_workflows SET remote_version=?,remote_state=?,ticket_id=?,ticket_url=?,pending_payload=NULL,attempts=0,last_error=NULL,updated_at=? WHERE id=? AND tenant_id=?');
             $s->execute([$r['version'], $r['state'], $r['ticket_id'], $r['ticket_url'], gmdate('Y-m-d H:i:s'), $w['id'], $tid]);
             westy_workflow_log($pdo,'received',$w,$r);
+            if ($afterHandoff || ($request['action']==='status' && $w['remote_state']==='needs_human'
+                && $r['state']==='closed_self_recovered' && $r['version']===(int)$w['remote_version']+1)) {
+                westy_handoff_recovery_settle($pdo,$w);
+            }
+        } elseif ($afterHandoff && westy_handoff_recovery_delivery_failure($pdo,$w,$r)) {
+            return westy_workflow_for_session($pdo,$sid);
         } elseif ($request['action'] === 'close_no_action' && ($r['ok'] ?? null) === false
             && ($r['error']??null)==='close_no_action_refused') {
             // Atomically replace the refused event. A lost reply to this handoff retries the same escalation UUID.
@@ -533,7 +567,7 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null, ?b
             westy_workflow_enqueue($pdo,$w,'escalate','The ticket system declined the read-only closure. A technician must review the service alert.');
             tenant_query($pdo,"UPDATE westy_alert_queue_items SET status='needs_human',reason='needs_human'
                 WHERE tenant_id=? AND session_id=? AND agent_id=? AND status='seen'",[$tid,$sid,$w['agent_id']]);
-        } elseif ($request['action']==='close_self_recovered' && ($r['ok']??null)===false
+        } elseif (!$afterHandoff && $request['action']==='close_self_recovered' && ($r['ok']??null)===false
             && in_array($r['error']??null,['close_self_recovered_refused','close_self_recovered_stale'],true)) {
             require_once __DIR__.'/westy_self_recovery.php';
             $cleared=tenant_query($pdo,'UPDATE westy_alert_workflows SET pending_payload=NULL WHERE tenant_id=? AND id=? AND pending_payload=?',
@@ -790,12 +824,14 @@ function westy_workflow_reconcile(PDO $pdo, array $session,?callable $sender=nul
     $w = westy_workflow_for_session($pdo, $sid);
     if ($w) westy_workflow_log($pdo,'sync',$w);
     if (!$w || !westy_workflow_enabled() || (int)$w['attempts'] >= 10) return $w;
-    if(is_file(__DIR__.'/westy_hardware.php')){
+    $pending=$w['pending_payload']===null?null:json_decode($w['pending_payload'],true);
+    // A newly recorded hardware outcome must invalidate a pending handoff close in the ordinary outbox.
+    if(!westy_handoff_recovery_request($pending) && is_file(__DIR__.'/westy_hardware.php')){
         require_once __DIR__.'/westy_hardware.php';
         if(mp_hw_workflow_outcome($pdo,$w['id'])){mp_hw_tick($pdo);mp_hw_refresh_workflow($pdo,$w['id']);return westy_workflow_for_session($pdo,$sid);}
     }
     if ($w['pending_payload'] !== null) {
-        $pendingClose=(json_decode($w['pending_payload'],true)['action']??null)==='close_self_recovered';
+        $pendingClose=($pending['action']??null)==='close_self_recovered';
         $w=westy_workflow_deliver($pdo,$sid,$sender,$discardedUnsentClose);
         $selfRecoveryHandled=$pendingClose && !$discardedUnsentClose;
         if ($selfRecoveryHandled) return $w;

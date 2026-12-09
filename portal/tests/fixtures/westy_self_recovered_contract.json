@@ -33,5 +33,49 @@
   },
   "old_receiver": {"status": 422, "body": {"ok": false, "error": "invalid_action"}},
   "refusal": {"status": 409, "body": {"ok": false, "error": "ticket_touched"}},
-  "version_conflict": {"status": 409, "body": {"ok": false, "error": "version_conflict"}}
+  "version_conflict": {"status": 409, "body": {"ok": false, "error": "version_conflict"}},
+  "after_handoff": {
+    "request": {
+      "schema_version": 1,
+      "event_key": "00000003-aaaa-4000-8000-000000000003",
+      "workflow_key": "77358d12-845d-4703-bf0b-4e920d8b4203",
+      "tenant_slug": "fixture",
+      "customer_id": "820057ef-2b4e-4769-8a3c-067cd782741b",
+      "alert_key": "alert:6",
+      "action": "close_self_recovered",
+      "expected_version": 2,
+      "summary": "The alert cleared after Westy handed this ticket to a technician. Westy changed nothing on the computer. Monitoring has stayed clear for 30 minutes. Nobody had worked on the ticket since the handoff, so Westy closed it.",
+      "occurred_at": "2026-12-06T12:30:00Z",
+      "evidence_sha256": "d528f7383b62dfedd914b1b0f0ecdaabf7f14957cca3ff8d64eac86fe34d793d",
+      "verification_method": "alert_self_recovery_after_handoff",
+      "job_id": null,
+      "job_completed_at": null,
+      "alert_resolved_at": "2026-12-06T12:00:00Z",
+      "assignee_id": null
+    },
+    "receipt_inherits": ["ticket_url"],
+    "receipt": {
+      "ok": true,
+      "action": "close_self_recovered",
+      "ticket_id": 10,
+      "workflow_key": "77358d12-845d-4703-bf0b-4e920d8b4203",
+      "version": 3,
+      "state": "closed_self_recovered",
+      "receipt_id": "00000003-aaaa-4000-8000-000000000003",
+      "replayed": false,
+      "event_key": "00000003-aaaa-4000-8000-000000000003",
+      "tenant_slug": "fixture",
+      "customer_id": "820057ef-2b4e-4769-8a3c-067cd782741b",
+      "alert_key": "alert:6"
+    },
+    "refusals": [
+      {"status": 409, "body": {"ok": false, "error": "binding_changed"}},
+      {"status": 409, "body": {"ok": false, "error": "ticket_touched"}},
+      {"status": 409, "body": {"ok": false, "error": "not_needs_human"}},
+      {"status": 409, "body": {"ok": false, "error": "version_conflict"}},
+      {"status": 409, "body": {"ok": false, "error": "recovered_before_handoff"}}
+    ],
+    "older_receiver": {"status": 422, "body": {"ok": false, "error": "invalid_request"}},
+    "unavailable": {"status": 503}
+  }
 }

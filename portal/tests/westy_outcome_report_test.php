@@ -66,4 +66,8 @@ $p->exec("INSERT INTO westy_alert_queue_items VALUES(8,1,1,16,1,10,NULL,'mem','s
 $cleared=westy_outcome_funnel($p,1)['mem'];
 funnel_check($cleared['seen']===1 && $cleared['seen.self_recovered']===1 && empty($cleared['verified']),
     'self-recovery appears under seen without counting as a verified repair');
+$p->exec("INSERT INTO westy_alert_queue_items VALUES(9,1,1,17,1,10,NULL,'mem','seen','self_recovered_handoff')");
+$cleared=westy_outcome_funnel($p,1)['mem'];
+funnel_check($cleared['seen']===2 && $cleared['seen.self_recovered']===1 && $cleared['seen.self_recovered_handoff']===1 && empty($cleared['verified']),
+    'handed-off and working closures count separately under seen');
 echo "Westy outcome funnel cases passed.\n";
