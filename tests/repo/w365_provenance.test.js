@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -117,14 +117,14 @@ test('local verification requires the manifest version to match the lock tag', a
 });
 
 // Only the command boundary is faked. The verifier reads and hashes actual files.
-function remoteFixture(t) {
+function remoteFixture(t, asset = Buffer.from([0x50, 0x4b, 0x00, 0xff, 0x80])) {
   const repoRoot = copyRelease(t);
   const workDir = tempDir(t);
   const lock = readLock(repoRoot);
   const upstream = {
     ref: { type: 'commit', sha: lock.commit },
     tags: new Map(),
-    asset: Buffer.from([0x50, 0x4b, 0x00, 0xff, 0x80]),
+    asset,
     manifest: fs.readFileSync(path.join(repoRoot, vendorDir, manifestFile)),
   };
   lock.asset.bytes = upstream.asset.length;
@@ -152,7 +152,7 @@ function remoteFixture(t) {
     }
     if (command === 'unzip' || command === 'tar') {
       const flag = command === 'unzip' ? '-p' : '-xOf';
-      assert.deepEqual(args, [flag, archive, 'w365/' + manifestFile]);
+      assert.deepEqual(args, [flag, archive, manifestFile]);
       return upstream.manifest;
     }
     assert.fail('unexpected command or endpoint: ' + [command, ...args].join(' '));
@@ -211,6 +211,48 @@ test('remote verification falls back to tar when unzip is unavailable', async t 
   assert.deepEqual(verifyRemote({ ...fixture, run }), []);
 });
 
+test('installed archive readers verify a ZIP packed from inside the package directory', async t => {
+  const { verifyRemote } = await verifier();
+  const dir = path.join(REPO_ROOT, vendorDir);
+  const archive = path.join(tempDir(t), 'release.zip');
+  const windowsTar = process.platform === 'win32' && process.env.SystemRoot
+    && path.join(process.env.SystemRoot, 'System32', 'tar.exe');
+  const nativeTar = windowsTar && fs.existsSync(windowsTar);
+  const options = { cwd: dir, encoding: 'utf8' };
+  // Pack the contents of the release directory, with the manifest at the archive root.
+  const packed = nativeTar
+    ? spawnSync(windowsTar, ['-acf', archive, ...fs.readdirSync(dir)], options)
+    : spawnSync('zip', ['-q', '-r', '-X', archive, '.'], options);
+  if (packed.error?.code === 'ENOENT') return t.skip('ZIP writer unavailable');
+  assert.ifError(packed.error);
+  assert.equal(packed.status, 0, packed.stderr);
+  const asset = fs.readFileSync(archive);
+
+  for (const reader of ['unzip', 'tar']) {
+    await t.test(reader, t => {
+      const executable = reader === 'tar' && nativeTar ? windowsTar : reader;
+      const version = spawnSync(executable, reader === 'tar' ? ['--version'] : ['-v'], { encoding: 'utf8' });
+      if (version.error?.code === 'ENOENT') return t.skip(reader + ' unavailable');
+      assert.ifError(version.error);
+      assert.equal(version.status, 0, version.stderr);
+      if (reader === 'tar' && version.stdout.includes('GNU tar')) return t.skip('GNU tar cannot read ZIP files');
+
+      const fixture = remoteFixture(t, asset);
+      let reads = 0;
+      function run(command, args) {
+        if (command === 'gh') return fixture.run(command, args);
+        if (command === 'unzip' && reader === 'tar') throw missingTool();
+        assert.equal(command, reader);
+        const bytes = execFileSync(executable, args, { stdio: 'pipe' });
+        reads++;
+        return bytes;
+      }
+      assert.deepEqual(verifyRemote({ ...fixture, run }), []);
+      assert.equal(reads, 1);
+    });
+  }
+});
+
 test('remote verification identifies missing archive readers', async t => {
   const { verifyRemote } = await verifier();
   const fixture = remoteFixture(t);
@@ -265,17 +307,46 @@ test('a failed download cleans up its private temporary directory', async t => {
 });
 
 const cliFile = 'tools/w365/verify-suite-ui-release.mjs';
-function cli(root, ...args) {
-  const result = spawnSync(process.execPath, [path.join(root, cliFile), ...args], { encoding: 'utf8' });
+const cliPath = path.join(REPO_ROOT, cliFile);
+function cli(script, args = [], cwd = REPO_ROOT) {
+  const result = spawnSync(process.execPath, [script, ...args], { cwd, encoding: 'utf8' });
   assert.ifError(result.error);
   return result;
 }
 
-test('the local CLI prints one success line', () => {
-  const result = cli(REPO_ROOT);
+function assertLocalSuccess(result) {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stderr, '');
-  assert.match(result.stdout.trim(), /^[^\r\n]*w365[^\r\n]*$/i);
+  assert.equal(result.stdout.trimEnd(), 'Verified the w365 manifest and all vendored payloads against the lock.');
+}
+
+test('the local CLI prints one success line', () => {
+  assertLocalSuccess(cli(cliPath));
+});
+
+test('the CLI verifies through a relative path to a linked checkout from another directory', t => {
+  const root = copyRelease(t);
+  fs.copyFileSync(cliPath, path.join(root, cliFile));
+  const cwd = tempDir(t);
+  fs.symlinkSync(root, path.join(cwd, 'checkout'), process.platform === 'win32' ? 'junction' : 'dir');
+  assertLocalSuccess(cli(path.join('checkout', cliFile), [], cwd));
+});
+
+test('the Windows CLI verifies with the drive letter in the other case', { skip: process.platform !== 'win32' }, t => {
+  if (!/^[a-z]:/i.test(cliPath)) return t.skip('checkout has no drive letter');
+  const drive = cliPath[0];
+  const other = drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase();
+  assertLocalSuccess(cli(other + cliPath.slice(1)));
+});
+
+test('importing the verifier from standard input leaves the CLI idle', () => {
+  const result = spawnSync(process.execPath, ['--input-type=module', '-'], {
+    cwd: REPO_ROOT, encoding: 'utf8', input: "await import('./tools/w365/verify-suite-ui-release.mjs');",
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
 });
 
 test('the CLI exits 1 and prints each lock problem on its own line', t => {
@@ -285,7 +356,7 @@ test('the CLI exits 1 and prints each lock problem on its own line', t => {
   lock.commit = '';
   lock.dest = '';
   writeJson(path.join(root, lockFile), lock);
-  const result = cli(root);
+  const result = cli(path.join(root, cliFile));
   assert.equal(result.status, 1);
   const lines = result.stderr.trim().split(/\r?\n/);
   assert.equal(lines.length, 2);
@@ -294,7 +365,7 @@ test('the CLI exits 1 and prints each lock problem on its own line', t => {
 });
 
 test('the CLI exits 2 on bad usage', () => {
-  const result = cli(REPO_ROOT, '--unknown');
+  const result = cli(cliPath, ['--unknown']);
   assert.equal(result.status, 2);
   assert.match(result.stderr, /usage/i);
 });

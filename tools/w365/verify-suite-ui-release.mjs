@@ -3,8 +3,9 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
+const scriptPath = fs.realpathSync.native(fileURLToPath(import.meta.url));
 const lockFile = 'tools/w365/w365.lock.json';
 const vendorDir = 'portal/public/assets/w365';
 const manifestFile = 'w365-manifest.json';
@@ -125,18 +126,17 @@ function resolveTag(lock, gh) {
 }
 
 function readArchivedManifest(run, archive) {
-  const member = 'w365/' + manifestFile;
   let unzipMissing;
   try {
-    return run('unzip', ['-p', archive, member]);
+    return run('unzip', ['-p', archive, manifestFile]);
   } catch (error) {
     unzipMissing = error.code === 'ENOENT';
   }
   try {
-    return run('tar', ['-xOf', archive, member]);
+    return run('tar', ['-xOf', archive, manifestFile]);
   } catch (error) {
     if (unzipMissing && error.code === 'ENOENT') throw new Error('missing tool: unzip or tar');
-    throw new Error(`cannot read archived manifest ${member} with unzip or tar`);
+    throw new Error(`cannot read archived manifest ${manifestFile} with unzip or tar`);
   }
 }
 
@@ -214,7 +214,7 @@ function main(args) {
     console.error('Usage: node tools/w365/verify-suite-ui-release.mjs [--remote]');
     return 2;
   }
-  const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
+  const repoRoot = path.resolve(path.dirname(scriptPath), '..', '..');
   const remote = args.length === 1;
   const problems = remote ? verifyRemote({ repoRoot, run: runCommand }) : verifyLocal({ repoRoot });
   if (problems.length) {
@@ -227,6 +227,7 @@ function main(args) {
   return 0;
 }
 
-if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+const entryPath = process.argv[1];
+if (entryPath && fs.existsSync(entryPath) && fs.realpathSync.native(entryPath) === scriptPath) {
   process.exitCode = main(process.argv.slice(2));
 }
