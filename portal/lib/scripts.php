@@ -376,15 +376,18 @@ function schedule_eligible_agents(array $agentRows, string $language): array
  * Resolve this tenant's runnable targets for an approved script snapshot before the schedule is claimed.
  * The scope resolver is shared with the UI. Apply delivery and device Stop checks only for dispatch.
  */
-function schedule_runnable_agents(PDO $pdo, array $agentIds, array $script): array
+function schedule_runnable_agents(PDO $pdo, array $agentIds, array $script, ?array &$lastSeen = null): array
 {
     $ids = array_values(array_filter(array_map('intval', $agentIds), static fn($i) => $i > 0));
+    $lastSeen = [];
     if ($ids === []) return [];
-    $in = implode(',', $ids);   // ints only, built above — never caller text
-    $st = $pdo->prepare("SELECT id, os_name, capabilities_json, agent_version FROM agents
+    $in = implode(',', array_fill(0, count($ids), '?'));
+    $st = $pdo->prepare("SELECT id, os_name, capabilities_json, agent_version, last_seen_at FROM agents
                          WHERE id IN ($in) AND tenant_id = ? AND is_archived = 0 ORDER BY id");
-    $st->execute([tenant_require()]);
-    $eligible = schedule_eligible_agents($st->fetchAll(), (string)$script['language']);
+    $st->execute([...$ids, tenant_require()]);
+    $rows = $st->fetchAll();
+    $lastSeen = array_column($rows, 'last_seen_at', 'id');
+    $eligible = schedule_eligible_agents($rows, (string)$script['language']);
 
     require_once __DIR__ . '/westy_cleanup_stop.php';
     $payload = (string)$script['body'];
@@ -393,6 +396,22 @@ function schedule_runnable_agents(PDO $pdo, array $agentIds, array $script): arr
         if (!mp_cleanup_payload_stopped($pdo, $id, $payload)) $runnable[] = $id;
     }
     return $runnable;
+}
+
+/** The caller holds this tenant's schedule lock. Older schemas have no dispatch links. */
+function schedule_waiting_agents(PDO $pdo, int $scheduleId): array
+{
+    try {
+        $q = tenant_query($pdo, "SELECT DISTINCT j.agent_id FROM script_dispatch_links l
+            JOIN jobs j ON j.id=l.job_id AND j.agent_id=l.agent_id
+            JOIN agents a ON a.id=j.agent_id
+            JOIN script_schedules s ON s.id=l.schedule_id AND s.tenant_id=a.tenant_id
+            WHERE a.tenant_id=? AND l.schedule_id=? AND j.status='queued' AND j.picked_at IS NULL", [tenant_require(), $scheduleId]);
+        return $q->fetchAll(PDO::FETCH_COLUMN);
+    } catch (PDOException $e) {
+        if (($e->errorInfo[1] ?? null) !== 1146) throw $e;
+        return [];
+    }
 }
 
 /**
