@@ -1,6 +1,7 @@
 <?php
 /** Protected applier/verifier for the inert Phase 7.3 SNMP health-monitoring schema. CLI only. */
 declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 const MP_MIG_ID = 'phase7_3_snmp_health_monitoring';
 const MP_MIG_TABLE = 'network_poll_runs';
