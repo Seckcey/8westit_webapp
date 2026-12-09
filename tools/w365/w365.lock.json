@@ -1,0 +1,13 @@
+{
+  "package": "w365",
+  "repo": "Seckcey/8_west_suite_ui",
+  "tag": "v0.5.1",
+  "commit": "7b5600ddd41a03ae78fe0845b6bc2c348016222e",
+  "asset": {
+    "name": "w365-v0.5.1.zip",
+    "bytes": 161410,
+    "sha256": "c9d97ed74f6ed02ad1b15e85589317d53c8fcafda86c9d83ed1db4c9eb392b26"
+  },
+  "manifest_sha256": "6e53239e4b4973a7adc0385724b8f3ccc02c88adf3eaa2772907bce129dd74cf",
+  "dest": "portal/public/assets/w365"
+}

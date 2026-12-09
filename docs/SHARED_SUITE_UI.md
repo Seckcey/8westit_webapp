@@ -25,14 +25,25 @@ to same-origin file names, and leaves the current app out of its own drawer.
 
 ## Taking a new package version
 
-```sh
-bash tools/w365/sync-suite-ui.sh --tag vX.Y.Z --dest portal/public/assets/w365
-```
+`tools/w365/w365.lock.json` is the provenance record for the vendored package.
 
-(or `tools/w365/sync-suite-ui.ps1 -Tag vX.Y.Z -Dest portal/public/assets/w365`). The script
-downloads the release, checks every file against its manifest and swaps the folder in one step.
-Then bump `MP_ASSET_VER` in `portal/lib/asset_version.php` so browsers fetch the new files, and commit.
-Never hand-edit anything under `assets/w365/`.
+1. Set the lock from the reviewed release. Record the tag, reviewed commit, zip name, byte count,
+   zip SHA-256 and manifest SHA-256. Put the same values in **Current package release** below.
+2. Run the sync script with the locked tag in place of `vX.Y.Z`.
+
+   ```sh
+   bash tools/w365/sync-suite-ui.sh --tag vX.Y.Z --dest portal/public/assets/w365
+   ```
+
+   In PowerShell, run `tools/w365/sync-suite-ui.ps1 -Tag vX.Y.Z -Dest portal/public/assets/w365`.
+3. Run `node tools/w365/verify-suite-ui-release.mjs --remote`. It checks the vendored files,
+   the commit behind the tag, the published zip and the manifest inside it. Continue only if it passes.
+4. Bump `MP_ASSET_VER` in `portal/lib/asset_version.php` so browsers fetch the new files.
+   Commit the lock, the vendored files, this guide and the version bump together.
+
+CI checks the lock against the vendored files offline. The person doing the sync runs the remote check.
+Use `--from` only to try an unreleased build locally. Never merge a `--from` build.
+Never hand-edit files under `portal/public/assets/w365/`.
 
 ## Tests
 
