@@ -44,12 +44,17 @@ test('the powershell job checks the built-in before calling the existing script 
   assert.match(arm, /if \(RecycleCleanup\.TryMatch\(payload, out (?:var|char) letter\)\)\s*return runCleanup\(letter\);\s*return runPowerShell\(payload\);/);
 });
 
-test('Windows parity reuses the built harness and runs for agent, catalog and pin changes', () => {
+test('Windows parity reuses the built harness and runs for agent, catalog and pin changes', async () => {
+  const { classify } = await import('../../tools/ci/windows-agent-scope.mjs');
   const windows = read('.github/workflows/windows-agent.yml').replace(/\r\n/g, '\n');
   const pr = windows.split('  pull_request:\n')[1].split('  push:\n')[0];
-  for (const path of ['agent/**', 'portal/lib/script_catalog.php', 'portal/lib/script_catalog_pins.php'])
+  const catalogs = ['portal/lib/script_catalog.php', 'portal/lib/script_catalog_pins.php'];
+  for (const path of ['agent/**', ...catalogs])
     assert.ok(pr.includes('      - ' + path + '\n'), 'pull request path ' + path);
+  for (const file of ['agent/EightWestAgent/RecycleCleanup.cs', 'agent/EightWestAgent/JobRunner.cs', ...catalogs])
+    assert.equal(classify([file]).harness, true, 'harness scope for ' + file);
   const job = windows.split('\n  agent-windows:\n')[1].split(/\n  [\w-]+:\n/)[0];
+  assert.match(job, /^    if: .*needs\.changes\.outputs\.harness == 'true'/m);
   const build = job.indexOf('dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj');
   const parity = job.indexOf('./agent/EightWestAgent.Tests/RecycleCleanup.Parity.ps1');
   assert.ok(build >= 0 && parity > build && job.includes('EightWestAgent.Tests.exe'), 'parity follows the harness build');

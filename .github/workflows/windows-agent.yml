@@ -29,6 +29,7 @@ on:
       - portal/resources/views/setup_not_showing.php
       - portal/tests/ImmutableInstallerBootstrap.Tests.ps1
       - portal/lib/script_catalog.php
+      - portal/lib/script_catalog_pins.php
       - portal/lib/customer_device_recipes.php
       - portal/resources/customer_system_temp.ps1
       - portal/tests/system_temp_recipe_test.ps1
