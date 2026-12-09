@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <None Update="fixtures/signer/*.pem" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../portal/lib/script_catalog.php" Link="fixtures/script_catalog.php" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="..\EightWestAgent\EightWestAgent.csproj" />
     <Reference Include="System.Web.Extensions" />
     <Reference Include="System.Management" />

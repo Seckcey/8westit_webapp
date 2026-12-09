@@ -341,6 +341,15 @@ namespace EightWest.Agent.Tests
 
         private static int RunAll(string[] args)
         {
+            if (args.Length == 0 || (args.Length == 1 && args[0] == "--recycle-cleanup-only"))
+            {
+                RecycleCleanupTests.Run(Assert);
+                if (args.Length != 0)
+                {
+                    Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
+                    return _failed == 0 ? 0 : 1;
+                }
+            }
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--install-intake-only"))
             {
                 InstallIntakeTests.Run(Assert);
@@ -3136,7 +3145,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.30.0", "the agent reports candidate version 1.30.0 (LAN install)");
+            Assert(Worker.Version == "1.31.0", "the agent reports candidate version 1.31.0 (LAN install)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
