@@ -222,6 +222,40 @@ check_alert(count_alert($p,"id IN (501,503,505,506,507) AND status='open'")===5 
 check_alert((int)$p->query('SELECT COUNT(*) FROM alert_deliveries')->fetchColumn()===$deliveriesBefore
     && $GLOBALS['test_svc_events']===$eventsBefore,'housekeeping enqueues no delivery and emits no service event');
 check_alert(alerts_sweep_offline($p,gmdate('Y-m-d H:i:s'))===['opened'=>0,'resolved'=>0],'another sweep leaves ignored and closed occurrences alone');
+
+require_once $root . '/lib/baseline_repair.php';
+$p->exec("INSERT INTO agents(id,tenant_id,client_id,hostname,is_archived) VALUES
+    (10,1,80,'baseline-open',0),(11,1,80,'baseline-device-ignore',0),(12,1,81,'baseline-client-ignore',0),
+    (13,1,80,'baseline-archived',1),(14,2,82,'baseline-transferred',0);
+    INSERT INTO alert_ignores(id,tenant_id,scope,agent_id,client_id,rule_key) VALUES
+    (10,1,'device',11,NULL,'baseline:cpu'),(11,1,'client',NULL,81,'baseline:cpu'),(12,2,'device',14,NULL,'baseline:cpu');
+    UPDATE agents SET tenant_id=1,client_id=80 WHERE id=14 AND tenant_id=2");
+$at = gmdate('Y-m-d H:i:s');
+$openBaseline = static fn(int $agentId): bool => mp_baseline_alert_open($p, [
+    'agent_id' => $agentId, 'metric' => 'cpu', 'current' => 92.5, 'expected' => 35.0,
+    'band_lo' => 20.0, 'band_hi' => 50.0, 'sigma' => 6.0,
+], 'warning', $at);
+$eventOffset = count($GLOBALS['test_svc_events']);
+check_alert($openBaseline(10), 'an unblocked baseline anomaly opens an incident');
+check_alert(!$openBaseline(10), 'a second baseline decision finds the already-open incident');
+check_alert(!$openBaseline(11), 'a device ignore on the baseline rule blocks opening');
+check_alert(!$openBaseline(12), 'a client ignore on the baseline rule blocks opening');
+check_alert(!$openBaseline(13), 'an archived computer cannot open a baseline incident');
+check_alert($openBaseline(14), "the previous tenant's ignore cannot block a baseline alert after transfer");
+
+$rows = $p->query("SELECT a.id,a.agent_id,a.rule_key,a.metric_key,a.status,d.tenant_id,d.event,d.channel,d.status AS delivery_status
+    FROM alerts a LEFT JOIN alert_deliveries d ON d.alert_id=a.id
+    WHERE a.agent_id IN (10,11,12,13,14) ORDER BY a.id,d.id")->fetchAll(PDO::FETCH_ASSOC);
+check_alert(array_map('intval', array_column($rows, 'agent_id')) === [10, 14],
+    'only the two admitted computers have an incident and each has one delivery');
+foreach ($rows as $row) {
+    check_alert($row['rule_key'] === 'baseline:cpu' && $row['metric_key'] === 'cpu' && $row['status'] === 'open'
+        && (int)$row['tenant_id'] === 1 && $row['event'] === 'open' && $row['channel'] === 'email' && $row['delivery_status'] === 'pending',
+        'the baseline incident has its own pending open delivery in the current tenant');
+}
+check_alert(array_slice($GLOBALS['test_svc_events'], $eventOffset) === [[(int)$rows[0]['id'], 'opened'], [(int)$rows[1]['id'], 'opened']],
+    'each new baseline incident emits its own service event once and the blocked decisions emit nothing');
+
 $p->exec("UPDATE tenants SET status='suspended' WHERE id=1");
 $denied = false;
 try { alerts_evaluate($p,1,[['disk_pct','E:',99]],gmdate('Y-m-d H:i:s')); } catch (TenantLifecycleInvalid $e) { $denied=true; }
