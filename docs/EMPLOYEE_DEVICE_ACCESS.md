@@ -12,30 +12,34 @@ into that same customer portal with their own account and chooses Use this
 computer. These are two separate links. Neither feature sends email.
 
 The first eligible, signed-in employee in the same business to redeem the
-computer link receives access. Share it privately with its intended recipient.
+computer link receives an assignment. Assignments no longer limit which
+computers a person sees (see below). Share it privately with its intended recipient.
 There is no free-text email/subject assignment API and no new identity directory.
 The grant records the verified immutable subject and identity realm, provider,
 customer, local client and agent. A display name is a label, never authority.
 The creator's current identity authorization and customer binding are checked
 again before an unused link can be accepted.
 
-Client owners/admins retain their own-business device access. Employees and
-viewers see only computers with active assignments. Employees can request the
-existing operations on those computers; viewers remain read only. Enrollment
+Every customer role (owner, admin, employee and viewer) sees and opens every
+computer of its own business, in the portal, in Westy Companion and for device
+operations. Nobody sees another business's computers. Assignments do not
+change this. What a role may do is still decided by each operation's own role
+check. Employees can request the existing operations on those computers;
+viewers are chat-only and cannot act. Enrollment
 and purchasing retain their existing owner/admin roles. Existing personal
 execution preferences, Stop, recovery, unknown-result history, native elevation
 and account/device boundaries keep their established behavior. This feature
 does not add work-from-home remote access.
 
-Owners can revoke pending links and accepted assignments. Revoking accepted
-access closes every active grant for that exact employee and computer, including
+Owners and admins can revoke pending links and accepted assignments. Revoking
+accepted access closes every active grant for that exact employee and computer, including
 duplicate accepted links. Other employees and pending unclaimed links remain
-separate. Revocation removes
-the computer from the employee's list and blocks direct operation entry and
-subsequent native authority checks. It does not claim to undo work already
-delivered, stop an already running Windows process, or erase execution history.
-An accepted grant remains active until revoked; 48 hours is the link's
-acceptance period, not the employee assignment's lifetime.
+separate. Revocation only ends
+the assignment record. The employee still sees and opens the computers of their
+own business. It does not claim to undo work already delivered, stop an already
+running Windows process, or erase execution history. An accepted grant remains
+active until revoked; 48 hours is the link's acceptance period, not the
+employee assignment's lifetime.
 
 ## Contract and storage
 
@@ -63,10 +67,9 @@ The original October 3 migration is unchanged.
 ## Release and rollback gates
 
 The integration owner must review the paired ID/Safeharbor candidates and apply
-the new schema before deploying the employee-filtering code. Existing employee
-and viewer accounts without assignments will initially have an empty device
-list; owners must issue appropriate access before those accounts can operate.
-Do not create broad automatic grants to preserve the former business-wide view.
+the new schema before deploying the assignment code. Assignments no longer
+filter the device list, so employee and viewer accounts without assignments
+still see every computer of their own business. No automatic grants are needed.
 
 The migration needs the workspace and customer-subject-access successors of the
 operation schema first, including the immutable receipt trigger. Apply it as plain
@@ -79,11 +82,11 @@ and does not issue grants. The original module descriptor is retained as the
 historical source-candidate record; it is not an application receipt.
 
 Preserve the assignment table, accepted identities and execution/audit records
-during rollback. An older runtime does not enforce employee assignments, so
-rolling back to it while employee/viewer customer access remains active would
-restore the broader historical device visibility. The release owner needs a
-reviewed rollback that preserves these boundaries; an ordinary source revert
-alone is not sufficient. No live rollback or account change was performed here.
+during rollback. Assignments gate nothing in the current runtime. Rolling back
+to an older runtime that still filters by assignment would hide computers from
+employees and viewers who have no assignment, so the release owner reviews any
+rollback for that and keeps these records. No live rollback or account change
+was performed here.
 
 ## Source validation
 
@@ -97,10 +100,10 @@ runs immediately after `customer_portal_mysql_test.php` in the existing MySQL
 suite. These checks do not establish production or physical-device acceptance.
 
 The appended `customer_employee_operations_scenarios.php` runs after the
-unchanged owner/history tests in the operation suite. It proves that an assigned
-employee queues diagnostics under their own subject, the actual synthetic agent
-poll receives the job, its recorded result reconciles, and revocation before a
-later delivery prevents that job from being sent.
+unchanged owner/history tests in the operation suite. It proves that an employee
+queues diagnostics under their own subject, the actual synthetic agent poll
+receives the job, its recorded result reconciles, and revoking an invite does
+not stop the employee from using their own business's computer.
 
 Clock work is a separate stacked dependency: Milepost PR #645 supplies the
 accepted clock-first `customer_portal.php` baseline. This change preserves its
