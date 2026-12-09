@@ -22,7 +22,9 @@ $root = sys_get_temp_dir() . '/mp-verify-agent-' . bin2hex(random_bytes(8));
 mkdir($root . '/public/api/svc', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/api/svc/verify_agent.php', $root . '/public/api/svc/verify_agent.php');
 copy(__DIR__ . '/../lib/rt_hello.php', $root . '/lib/rt_hello.php');
+copy(__DIR__ . '/../lib/capabilities.php', $root . '/lib/capabilities.php');
 $written = ['public/api/svc/verify_agent.php', 'lib/rt_hello.php', 'lib/svc_auth.php', 'lib/policy.php', 'lib/tenancy.php', 'run.php'];
+$written[] = 'lib/capabilities.php';
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);
     @rmdir($root . '/public/api/svc'); @rmdir($root . '/public/api'); @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);
@@ -224,4 +226,12 @@ verify_check(($r['threw'] ?? null) === 'synthetic write failure' && $r['audits']
     && array_slice(array_column($r['queries'], 'sql'), -1) === ['ROLLBACK'] && ($r['body']['ok'] ?? null) !== true,
     'a write that fails is rolled back, is not audited, and the hello is not accepted');
 
+$linux = ['os_name'=>'Linux', 'capabilities_json'=>'["linux_realtime_ws","linux_terminal","linux_terminal_key","token_rotated_v2"]'] + $agents[1];
+$r = $run(['token'=>$tokenNew], ['agents'=>[$linux]]);
+verify_check($r['body'] === $refused && $r['updated'][0]['capabilities_json'] === '["linux_realtime_ws"]', 'a raw Linux hello revokes the marker and terminal readiness');
+$linux['capabilities_json'] = '["linux_realtime_ws"]';
+$r = $run(['token'=>$tokenNew], ['agents'=>[$linux]]);
+verify_check($r['body'] === $refused && $untouched($r), 'a repeated raw Linux hello is also refused');
+$r = $run(['agent_uid'=>$uidNew, 'rt_cred'=>$credNew], ['agents'=>[$linux]]);
+verify_check($r['body']['ok'] && $r['body']['hello'] === 2, 'Linux can authenticate with its derived credential');
 echo "verify_agent endpoint: $count checks passed\n";

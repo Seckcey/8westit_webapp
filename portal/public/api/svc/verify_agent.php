@@ -25,6 +25,7 @@ require_once __DIR__ . '/../../../lib/svc_auth.php';
 require_once __DIR__ . '/../../../lib/policy.php';
 require_once __DIR__ . '/../../../lib/tenancy.php';
 require_once __DIR__ . '/../../../lib/rt_hello.php';
+require_once __DIR__ . '/../../../lib/capabilities.php';
 enforce_https();
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
@@ -51,7 +52,7 @@ if ($helloV2) {
     if (!is_string($token) || $token === '') json_out(['ok' => false, 'error' => 'missing token']);
     $hash = hash('sha256', $token);
     $stmt = db()->prepare(
-        'SELECT id, client_id, site_id, site, hostname, display_name, policy_etag, tenant_id, capabilities_json
+        'SELECT id, client_id, site_id, site, hostname, display_name, policy_etag, tenant_id, capabilities_json, os_name
            FROM agents WHERE auth_token_hash = ? AND is_archived = 0'
     );
     $stmt->execute([$hash]);
@@ -95,6 +96,7 @@ if ($helloV2) {
         if ($revoked) audit(null, (int)$a['id'], 'token_rotation_revoked', 'reason=raw_token_hello');
         json_out(['ok' => false, 'error' => 'unknown token']);
     }
+    if (mp_agent_platform($a) === 'linux') json_out(['ok' => false, 'error' => 'unknown token']);
 }
 
 // The tenant derives from the AUTHENTICATED device row (T-1 §4 Kind B — the token is the proof),

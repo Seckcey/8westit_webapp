@@ -95,4 +95,18 @@ hello_check(!mp_rotation_needed('1.27.0', true), 'a rotated agent is not told to
 hello_check(!mp_rotation_needed('1.26.24', false) && !mp_rotation_needed('', false) && !mp_rotation_needed('junk', false),
     'an older or unknown version is never told to rotate');
 
+foreach (['0.3.0', '0.3.1'] as $v) {
+    $marker = mp_enroll_capabilities_json($v, 'linux');
+    hello_check(mp_token_rotated($marker) && mp_heartbeat_rotated($marker, $v, 'linux')
+        && mp_rotation_needed($v, false, 'linux') && !mp_rotation_needed($v, true, 'linux'), 'Linux rotates at its own floor');
+}
+foreach (['0.2.9', '0.3.0-beta', ''] as $v) {
+    hello_check(mp_enroll_capabilities_json($v, 'linux') === null && !mp_heartbeat_rotated('["token_rotated_v2"]', $v, 'linux'), 'old or unknown Linux build cannot keep the marker');
+}
+foreach (['windows', 'macos', 'android', 'unknown'] as $platform) {
+    hello_check(!mp_rotation_needed('0.3.0', false, $platform), 'the Linux floor does not extend to '.$platform);
+}
+$linuxCaps = '["linux_realtime_ws","linux_terminal","linux_terminal_key","linux_terminal_key_id:0011223344556677","token_rotated_v2"]';
+hello_check(mp_heartbeat_caps_under_lock($linuxCaps, $linuxCaps, '0.3.0', 'linux') === $linuxCaps
+    && mp_heartbeat_caps_under_lock($linuxCaps, '[]', '0.3.0', 'linux') === '["linux_realtime_ws"]', 'a concurrent revocation cancels Linux terminal readiness');
 echo "RT hello v2: $count checks passed\n";

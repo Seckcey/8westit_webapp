@@ -28,6 +28,9 @@ const MP_RT_HELLO_CONTEXT = 'milepost-rt-hello-v1|';
 const MP_TOKEN_ROTATED_MARKER = 'token_rotated_v2';
 /** The first agent version that sends hello v2 and rotates its token on first start. */
 const MP_RT_HELLO_V2_MIN_VERSION = '1.27.0';
+const MP_LINUX_RT_HELLO_V2_MIN_VERSION = '0.3.0';
+// Server-only receipt of the current terminal key ID, never accepted from capability advertisements.
+const MP_LINUX_TERM_KEY_RECEIPT = 'linux_terminal_key_id:';
 
 /** PURE: true for an agent_uid the portal will look up (the agent's GUID; at most 64 safe chars). */
 function mp_rt_hello_uid_ok(string $uid): bool
@@ -62,43 +65,51 @@ function mp_token_rotated(?string $capabilitiesJson): bool
  * claims (as before) and, for an agent version that sends hello v2, records the rotation marker:
  * the token just minted was never sent to the RT backend. Older versions get NULL, as before.
  */
-function mp_enroll_capabilities_json(string $agentVersion): ?string
+function mp_enroll_capabilities_json(string $agentVersion, string $platform = 'windows'): ?string
 {
-    $v = trim($agentVersion);
-    if (preg_match('/^[0-9]+\.[0-9]+\.[0-9]+$/D', $v) !== 1) return null;
-    if (version_compare($v, MP_RT_HELLO_V2_MIN_VERSION, '<')) return null;
+    if (!mp_version_sends_hello_v2($agentVersion, $platform)) return null;
     return json_encode([MP_TOKEN_ROTATED_MARKER]);
 }
 
+function mp_hello_v2_min_version(string $platform): ?string
+{
+    return match ($platform) {
+        'windows' => MP_RT_HELLO_V2_MIN_VERSION,
+        'linux' => MP_LINUX_RT_HELLO_V2_MIN_VERSION,
+        default => null,
+    };
+}
+
 /** PURE: true for a parseable agent version below the first hello-v2 version. '' or junk is false. */
-function mp_version_below_hello_v2(string $agentVersion): bool
+function mp_version_below_hello_v2(string $agentVersion, string $platform = 'windows'): bool
 {
     $v = trim($agentVersion);
-    return preg_match('/^[0-9]+\.[0-9]+\.[0-9]+$/D', $v) === 1 && version_compare($v, MP_RT_HELLO_V2_MIN_VERSION, '<');
+    $minimum = mp_hello_v2_min_version($platform);
+    return $minimum !== null && preg_match('/^[0-9]+\.[0-9]+\.[0-9]+$/D', $v) === 1 && version_compare($v, $minimum, '<');
 }
 
 /** PURE: true for a parseable agent version that sends hello v2. '' or junk is false. */
-function mp_version_sends_hello_v2(string $agentVersion): bool
+function mp_version_sends_hello_v2(string $agentVersion, string $platform = 'windows'): bool
 {
     $v = trim($agentVersion);
-    return preg_match('/^[0-9]+\.[0-9]+\.[0-9]+$/D', $v) === 1 && version_compare($v, MP_RT_HELLO_V2_MIN_VERSION, '>=');
+    $minimum = mp_hello_v2_min_version($platform);
+    return $minimum !== null && preg_match('/^[0-9]+\.[0-9]+\.[0-9]+$/D', $v) === 1 && version_compare($v, $minimum, '>=');
 }
 
 /**
  * PURE: does this heartbeat still count as a rotated agent? A stored marker is honoured only for a
- * heartbeat that reports a parseable version of 1.27.0 or later. An older build sends its raw
- * token to the RT backend again, and a heartbeat with no version, an unparseable one or a
- * pre-release tag cannot show that it is a hello-v2 build, so each of those drops the marker.
+ * heartbeat that reports a stable version at the platform's hello-v2 floor or higher.
+ * A missing, unparseable, prerelease or older version drops the marker.
  */
-function mp_heartbeat_rotated(?string $storedJson, string $reportedVersion): bool
+function mp_heartbeat_rotated(?string $storedJson, string $reportedVersion, string $platform = 'windows'): bool
 {
-    return mp_token_rotated($storedJson) && mp_version_sends_hello_v2($reportedVersion);
+    return mp_token_rotated($storedJson) && mp_version_sends_hello_v2($reportedVersion, $platform);
 }
 
 /** PURE: the audit reason for a marker dropped by a heartbeat: a closed pair of tokens. */
-function mp_heartbeat_revoke_reason(string $reportedVersion): string
+function mp_heartbeat_revoke_reason(string $reportedVersion, string $platform = 'windows'): string
 {
-    return mp_version_below_hello_v2($reportedVersion) ? 'older_version' : 'version_unknown';
+    return mp_version_below_hello_v2($reportedVersion, $platform) ? 'older_version' : 'version_unknown';
 }
 
 /**
@@ -106,12 +117,26 @@ function mp_heartbeat_revoke_reason(string $reportedVersion): string
  * row lock. The first decision was made from a row read before the lock; a raw-token hello may
  * have revoked the marker in between (verify_agent.php). If the locked row no longer counts as
  * rotated, nothing this heartbeat computed may put the marker back or keep a v2 capability:
- * they are removed from what is written. '' (nothing to write) stays ''.
+ * they are removed from what is written. An omitted Linux list also withdraws terminal readiness.
  */
-function mp_heartbeat_caps_under_lock(string $capJson, ?string $lockedStoredJson, string $reportedVersion): string
+function mp_heartbeat_caps_under_lock(string $capJson, ?string $lockedStoredJson, string $reportedVersion, string $platform = 'windows'): string
 {
-    if ($capJson === '' || mp_heartbeat_rotated($lockedStoredJson, $reportedVersion)) return $capJson;
+    // Linux readiness is dynamic. An omitted report cannot vouch for helper policy or key possession.
+    if ($capJson === '' && $platform === 'linux' && $lockedStoredJson !== null) {
+        $caps = json_decode($lockedStoredJson, true);
+        if (is_array($caps)) {
+            $kept = array_filter($caps, 'mp_not_linux_terminal_capability');
+            if (count($kept) !== count($caps)) $capJson = json_encode(array_values($kept));
+        }
+    }
+    if ($capJson === '' || mp_heartbeat_rotated($lockedStoredJson, $reportedVersion, $platform)) return $capJson;
     return mp_capabilities_revoked($capJson);
+}
+
+function mp_not_linux_terminal_capability(mixed $cap): bool
+{
+    return is_string($cap) && $cap !== 'linux_terminal' && $cap !== 'linux_terminal_key'
+        && !str_starts_with($cap, MP_LINUX_TERM_KEY_RECEIPT);
 }
 
 /**
@@ -126,7 +151,7 @@ function mp_capabilities_revoked(?string $json): string
     $caps = json_decode((string)$json, true);
     if (!is_array($caps)) return '[]';
     $drop = [MP_TOKEN_ROTATED_MARKER, 'terminal_v2', 'terminal_v2_capable'];
-    $caps = array_values(array_filter($caps, static fn($c) => is_string($c) && !in_array($c, $drop, true)));
+    $caps = array_values(array_filter($caps, static fn($c) => mp_not_linux_terminal_capability($c) && !in_array($c, $drop, true)));
     return (string)json_encode($caps, JSON_UNESCAPED_SLASHES);
 }
 
@@ -163,9 +188,9 @@ function mp_capabilities_without_rotation(?string $storedJson): string
  * PURE: should the heartbeat tell the agent to rotate its token (re-enroll once)? Yes for a
  * hello-v2 version that does not carry the marker: it never rotated, or the marker was revoked.
  */
-function mp_rotation_needed(string $agentVersion, bool $rotated): bool
+function mp_rotation_needed(string $agentVersion, bool $rotated, string $platform = 'windows'): bool
 {
-    return !$rotated && mp_version_sends_hello_v2($agentVersion);
+    return !$rotated && mp_version_sends_hello_v2($agentVersion, $platform);
 }
 
 /* ───────────────────────── A rotation the portal refused ─────────────────────────
@@ -273,8 +298,10 @@ function mp_rotation_last_refusal(PDO $pdo, int $tenantId, int $agentId, int $si
  */
 function mp_rotation_refusal_notice(PDO $pdo, array $agent, int $now): ?array
 {
+    require_once __DIR__ . '/capabilities.php';
     $version = (string)($agent['agent_version'] ?? '');
-    if (!mp_rotation_needed($version, mp_heartbeat_rotated($agent['capabilities_json'] ?? null, $version))) return null;
+    $platform = mp_agent_platform($agent);
+    if (!mp_rotation_needed($version, mp_heartbeat_rotated($agent['capabilities_json'] ?? null, $version, $platform), $platform)) return null;
     try {
         $last = mp_rotation_last_refusal($pdo, (int)($agent['tenant_id'] ?? 0), (int)($agent['id'] ?? 0), $now - MP_ROTATION_REFUSED_SHOW_SECS);
     } catch (Throwable $e) {

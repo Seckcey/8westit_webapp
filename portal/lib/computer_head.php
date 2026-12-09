@@ -46,7 +46,7 @@ function mp_computer_head(array $c): void
     $wolVerdict      = $c['wolVerdict'] ?? ['state' => 'none'];
     $toolsOn         = !empty($c['toolsOn']);
     $rdRepairAgentOk = !empty($c['rdRepairAgentOk']);
-    $canTerminal     = !empty($c['canTerminal']);
+    $canTerminal     = !empty($c['canTerminal']) && (!$native || ($agentPlatform === 'linux' && $isAdmin && $online));
     $neverSeen   = empty($agent['last_seen_at']);
     $canConnect  = !empty($remoteDecision['launch_allowed']);
     // Remote access is not ready: say why under the head, online or offline. Offline, the reasons still
@@ -135,8 +135,10 @@ function mp_computer_head(array $c): void
     <?php else: ?>
       <?php // Classic layout: rename and remove are on this one page already. What is left are the links out. ?>
       <?php if ($isWindows && $neverSeen): ?><a class="ep-button" href="remote.php?id=<?= $id ?>">Remote access</a><?php endif; ?>
-      <?php if ($canTerminal): ?><a class="ep-button" href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>
     <?php endif; ?>
+    <?php endif; ?>
+    <?php if ($native || !$tabbed): ?>
+      <?php if ($canTerminal): ?><a class="ep-button" href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>
     <?php endif; ?>
   </div>
   <?php // The facts a technician asks for first, on every tab. Uptime and the signed-in person keep the hooks

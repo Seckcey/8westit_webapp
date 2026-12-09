@@ -104,20 +104,52 @@ function mp_native_release_key_bytes(string $path, string $portalRoot, bool $roo
 
 function mp_native_release_sign(array $manifest, array $config, string $portalRoot): array
 {
-    if (!function_exists('sodium_crypto_sign_detached')) throw new RuntimeException('Release signing unavailable.');
-    $path = $config['update_signing_key_file'] ?? null;
-    if (!is_string($path)) throw new RuntimeException('Release authority unavailable.');
-    $encodedSecret = trim(mp_native_release_key_bytes($path, $portalRoot));
-    $secret = base64_decode($encodedSecret, true);
-    $public = base64_decode((string)($config['update_public_key'] ?? ''), true);
-    if (!is_string($secret) || !hash_equals(base64_encode($secret), $encodedSecret)
-        || strlen($secret) !== SODIUM_CRYPTO_SIGN_SECRETKEYBYTES || !is_string($public)
-        || strlen($public) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES || !hash_equals($public, sodium_crypto_sign_publickey_from_secretkey($secret))) {
-        if (is_string($secret)) sodium_memzero($secret);
-        throw new RuntimeException('Release authority does not match the installed trust key.');
-    }
-    try {
+    return MpNativeAuthority::release($manifest, $config, $portalRoot);
+}
+
+final class MpNativeAuthority
+{
+    public const TERMINAL_CONTEXT = 'milepost-linux-terminal-grant-v3|';
+    public const TERMINAL_PAYLOAD = '/^v2(?:\.[1-9][0-9]{0,17}){3}\.system\.admin\.[A-Za-z0-9_-]{21}[AQgw]\.[1-9][0-9]{0,17}$/D';
+
+    public static function release(array $manifest, array $config, string $portalRoot): array
+    {
         $bytes = json_encode($manifest, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
-        return ['ok' => true, 'manifest_b64' => base64_encode($bytes), 'signature_b64' => base64_encode(sodium_crypto_sign_detached($bytes, $secret))];
-    } finally { sodium_memzero($secret); }
+        return ['ok' => true, 'manifest_b64' => base64_encode($bytes),
+            'signature_b64' => base64_encode(self::sign($bytes, $config, $portalRoot))];
+    }
+
+    /** Only the typed terminal record can enter this domain. Release signing always starts from JSON. */
+    public static function linuxTerminal(string $payload, array $config, string $portalRoot): string
+    {
+        if (preg_match(self::TERMINAL_PAYLOAD, $payload) !== 1) {
+            throw new InvalidArgumentException('Invalid Linux terminal grant.');
+        }
+        return bin2hex(self::sign(self::TERMINAL_CONTEXT . $payload, $config, $portalRoot));
+    }
+
+    private static function sign(string $bytes, array $config, string $portalRoot): string
+    {
+        if (!function_exists('sodium_crypto_sign_detached')) throw new RuntimeException('Release signing unavailable.');
+        $path = $config['update_signing_key_file'] ?? null;
+        if (!is_string($path) || $path === '' || str_contains($path, "\0")) throw new RuntimeException('Release authority unavailable.');
+        $encodedSecret = trim(mp_native_release_key_bytes($path, $portalRoot));
+        $secret = base64_decode($encodedSecret, true);
+        $encodedPublic = is_string($config['update_public_key'] ?? null) ? trim($config['update_public_key']) : '';
+        $public = base64_decode($encodedPublic, true);
+        try {
+            if (!is_string($secret) || !hash_equals(base64_encode($secret), $encodedSecret)
+                || strlen($secret) !== SODIUM_CRYPTO_SIGN_SECRETKEYBYTES || !is_string($public)
+                || strlen($public) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES || base64_encode($public) !== $encodedPublic
+                || !hash_equals($public, sodium_crypto_sign_publickey_from_secretkey($secret))) {
+                throw new RuntimeException('Release authority does not match the installed trust key.');
+            }
+            $signature = sodium_crypto_sign_detached($bytes, $secret);
+            if (!sodium_crypto_sign_verify_detached($signature, $bytes, $public)) throw new RuntimeException('Release signing unavailable.');
+            return $signature;
+        } finally {
+            sodium_memzero($encodedSecret);
+            if (is_string($secret)) sodium_memzero($secret);
+        }
+    }
 }

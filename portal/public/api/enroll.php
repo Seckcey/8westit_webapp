@@ -16,6 +16,7 @@ require_once __DIR__ . '/../../lib/enrollment_evidence.php';
 require_once __DIR__ . '/../../lib/enroll_refusals.php';
 require_once __DIR__ . '/../../lib/customer_portal.php';
 require_once __DIR__ . '/../../lib/rt_hello.php';   // the token-rotation marker (hello v2)
+require_once __DIR__ . '/../../lib/capabilities.php';
 enforce_https();
 
 // Brute-force backstop: enrollment keys are 256-bit (unguessable), but failure floods still
@@ -234,7 +235,7 @@ try {
     // Every mutation and its audit row commit together under the key-derived tenant scope.
     // A hello-v2 agent's fresh token never reaches the RT backend: record that (server-side only)
     // so it, and only it, can later be handed the terminal key. Older versions store NULL as before.
-    $enrollCaps = mp_enroll_capabilities_json($ver);
+    $enrollCaps = mp_enroll_capabilities_json($ver, mp_platform_from_os_name($osName));
     $agentId = tenant_scope($tenantId, function () use ($pdo, $existing, $tenantId, $tokenHash, $hostname, $osName, $osVer, $ver, $ek, $kSite, $kTags, $displayName, $uid, $enrollCaps) {
         if ($existing) {
             $stmt = $pdo->prepare(

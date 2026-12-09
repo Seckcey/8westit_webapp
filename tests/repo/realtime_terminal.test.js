@@ -196,7 +196,8 @@ test('terminal_open.php gates in the correct order, and audits before minting (s
   ];
   last = -1;
   for (const tok of order) {
-    const at = openCode.indexOf(tok);
+    // A v3 signing failure also closes the audit pair before dispatch.
+    const at = openCode.indexOf(tok, tok === "'terminal_close'" ? last + 1 : 0);
     assert.ok(at > last, `open-branch gate/step "${tok}" must appear in order (after the previous step)`);
     last = at;
   }
@@ -245,7 +246,8 @@ test('the endpoint hands the grant to the backend on the service-signed channel 
     'a failed open closes the audit pair with the honest reason');
   assert.match(ENDPOINT, /'ticket'\s+=>\s+\$ticket/, 'the browser receives only the ticket half');
   // Grant v2 + the agent's signed answer (docs/TERMINAL_USER_SHELL_DESIGN.md §5–§6).
-  assert.match(ENDPOINT, /\$termKey    = mp_term_agent_key\(\$agent\);\s*\$signedOpen = \$termKey !== '' && mp_agent_supports_capability\(\$agent, 'terminal_v2'\)\s*&& mp_token_rotated\(\$agent\['capabilities_json'\] \?\? null\);/,
+  assert.match(ENDPOINT, /\$termKey\s+= mp_term_agent_key\(\$agent\);\s*if \(\$isLinux\)/);
+  assert.match(ENDPOINT, /} else \{\s*if \(!mp_agent_supports_capability\(\$agent, 'terminal'\)\) \{[^}]+}\s*\$signedOpen = \$termKey !== '' && mp_agent_supports_capability\(\$agent, 'terminal_v2'\)\s*&& mp_token_rotated\(\$agent\['capabilities_json'\] \?\? null\);/,
     'v2 only with a term_key (terminal.key_secret set) and the stored terminal_v2 capability');
   // The v2 key is the portal-only per-agent term_key, never the token digest the RT backend can derive.
   assert.match(ENDPOINT, /mp_term_verify_ack\(\$termKey, \$snonce, \$mode, \$res\)/, 'the answer is checked under term_key');
@@ -254,7 +256,7 @@ test('the endpoint hands the grant to the backend on the service-signed channel 
     'term_key = HMAC(terminal.key_secret, context | agent id | token hash)');
   assert.doesNotMatch(phpFunction(LIB, 'mp_term_grant_key_v2'), /auth_token_hash|tokenDigest/, 'the v2 signing key is not derived from the token');
   const hb = readN('portal/public/api/heartbeat.php');
-  assert.match(hb, /\[\$capSet, \$termKeyToSend\] = mp_term_heartbeat_key\(\$capSet, \$in\['terminal_key_id'\] \?\? null,\s*\$rotated \? mp_term_agent_key\(\$agent\) : ''\);/,
+  assert.match(hb, /\[\$capSet, \$termKeyToSend\] = mp_term_heartbeat_key\(\$capSet, \$in\['terminal_key_id'\] \?\? null,\s*\$rotated \? mp_term_agent_key\(\$agent\) : '', \$platform\);/,
     'the heartbeat keeps terminal_v2 only for the current key id');
   assert.match(hb, /if \(\$termKeyToSend !== ''\) \$resp\['terminal_key'\] = \$termKeyToSend;/, 'the key rides only the HTTPS heartbeat response, only when needed');
   assert.doesNotMatch(stripPhpComments(hb), /(error_log|audit)\([^;]*(termKey|terminal_key|\$in\b|\$resp\b)/, 'neither the key nor the bodies are logged or audited');

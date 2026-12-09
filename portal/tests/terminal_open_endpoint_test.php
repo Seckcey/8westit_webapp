@@ -94,6 +94,7 @@ PHP);
 file_put_contents($root . '/lib/capabilities.php', <<<'PHP'
 <?php
 function mp_agent_supports_capability(array $agent, string $cap): bool { return in_array($cap, $GLOBALS['FX']['caps'], true); }
+function mp_agent_platform(array $agent): string { return $agent['os_name'] ?? 'windows'; }
 PHP);
 file_put_contents($root . '/run.php', <<<'PHP'
 <?php

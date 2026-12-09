@@ -34,7 +34,16 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 33, 'A5 documented minimum versions include the Windows Westy tools download');
+check(count($mins) === 36, 'A5 documented minimum versions include the three Linux terminal transport and handshake capabilities');
+foreach (['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key'] as $cap) {
+    check($reg[$cap]['platforms'] === ['linux'] && $reg[$cap]['min_version'] === '0.3.0', "$cap has its own Linux version line");
+    $row = ['os_name'=>'Linux', 'agent_version'=>'0.3.0', 'capabilities_json'=>json_encode([$cap])];
+    check(mp_agent_supports_capability($row, $cap), "$cap works on its first stable Linux build");
+    foreach (['0.2.9', '0.3.0-beta', ''] as $version) {
+        check(!mp_agent_supports_capability(['agent_version'=>$version] + $row, $cap), "$cap refuses an unsupported version");
+    }
+    check(!mp_agent_supports_capability(['os_name'=>'Windows'] + $row, $cap), "$cap stays off Windows");
+}
 check(($reg['modules_v1']['platforms'] ?? null) === ['windows'] && ($reg['modules_v1']['min_version'] ?? null) === '1.28.0',
       'A5j Westy tools downloads are recorded for Windows 1.28.0 and later');
 check(($reg['macos_rustdesk_managed_credential']['min_version'] ?? null) === '0.6.0'

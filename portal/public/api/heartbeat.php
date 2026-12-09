@@ -74,7 +74,8 @@ $publicIp = client_ip(); // trust the connection's source IP, not the body
 // Mac credentials enter only through remote.php's locked, CSRF-protected admin workflow, or through
 // the exact Mac 0.6.0 managed-credential contract evaluated below with this heartbeat's own
 // readiness report. Every other Mac value is discarded here. Windows keeps its legacy path.
-$macHeartbeat = mp_agent_platform($agent) === 'macos';
+$platform = mp_agent_platform($agent);
+$macHeartbeat = $platform === 'macos';
 $macReportedPass = $macHeartbeat ? $rdPass : '';
 if ($macHeartbeat) $rdPass = '';
 
@@ -90,7 +91,7 @@ $capabilityStorageKey = 'capabilities_json';
 // the agent does not report a version below hello v2: an older build sends its raw token to the RT
 // backend again. In that case the stored marker is revoked here, whatever else this heartbeat says.
 $storedCaps  = $agent['capabilities_json'] ?? null;
-$rotated     = mp_heartbeat_rotated($storedCaps, $ver);
+$rotated     = mp_heartbeat_rotated($storedCaps, $ver, $platform);
 $revokeMarker = mp_token_rotated($storedCaps) && !$rotated;
 if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     $capSet = mp_capabilities_sanitize($in['capabilities']);
@@ -101,7 +102,7 @@ if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     // The terminal key goes only to an agent that carries the marker (its token never reached the
     // RT backend) and says it can hold one ('terminal_v2_capable').
     [$capSet, $termKeyToSend] = mp_term_heartbeat_key($capSet, $in['terminal_key_id'] ?? null,
-        $rotated ? mp_term_agent_key($agent) : '');
+        $rotated ? mp_term_agent_key($agent) : '', $platform);
     $capSet = mp_heartbeat_keep_rotation($capSet, $rotated);
     // An explicit [] is meaningful: this build reports no execution surface, so clear any
     // capability set retained from an older installation. Only an ABSENT key preserves storage.
@@ -111,7 +112,7 @@ if (isset($in['capabilities']) && is_array($in['capabilities'])) {
 if ($revokeMarker) {
     // No capability list in this heartbeat (or it could not be stored): still take the marker off.
     if ($capJson === '') $capJson = mp_capabilities_without_rotation($storedCaps);
-    audit(null, (int)$agent['id'], 'token_rotation_revoked', 'reason=' . mp_heartbeat_revoke_reason($ver));
+    audit(null, (int)$agent['id'], 'token_rotation_revoked', 'reason=' . mp_heartbeat_revoke_reason($ver, $platform));
 }
 
 // Phase 6.1c: MEASURED isolation state (founder-ruled D5 "Option B" — the badge follows the
@@ -180,7 +181,7 @@ try {
         db(),
         $heartbeatTenantId,
         static function (PDO $transactionPdo) use (
-            $agent, $heartbeatTenantId, $lastUser, $publicIp, $localIp, $ver,
+            $agent, $platform, $heartbeatTenantId, $lastUser, $publicIp, $localIp, $ver,
             $rdId, $rdPass, $rdVer, $rdStatus, $iso, $isoEvent, $macManagedCredential, $modulesJson,
             &$macStoredCredential, &$termKeyToSend, &$rotated, &$capJson
         ): void {
@@ -202,13 +203,13 @@ try {
             // it no longer counts as rotated, this heartbeat must not put the marker back, keep a v2
             // capability, send the terminal key, or skip the rotate directive.
             $lockedCaps = $ownerRow['capabilities_json'] ?? null;
-            if ($rotated && !mp_heartbeat_rotated(is_string($lockedCaps) ? $lockedCaps : null, $ver)) {
+            if ($rotated && !mp_heartbeat_rotated(is_string($lockedCaps) ? $lockedCaps : null, $ver, $platform)) {
                 $rotated = false;
                 $termKeyToSend = '';
             }
             // $capJson is captured by reference: the list decided here is also the one the pending-job
             // count and the SNMP health snapshot below work from, never the one computed before the lock.
-            $capJson = mp_heartbeat_caps_under_lock($capJson, is_string($lockedCaps) ? $lockedCaps : null, $ver);
+            $capJson = mp_heartbeat_caps_under_lock($capJson, is_string($lockedCaps) ? $lockedCaps : null, $ver, $platform);
 
             // Try the added column only for a reported list. During the migration window,
             // retry the same full heartbeat without that column before using the older fallback.
@@ -335,6 +336,11 @@ if ($ws !== '' && rt_version_takes_wakeups((string)($agent['os_name'] ?? ''),
         $ver !== '' ? $ver : (string)($agent['agent_version'] ?? ''))) {
     $resp['realtime_url'] = $ws;
 }
+// A Linux terminal socket carries no command jobs. Its address comes only from this HTTPS response.
+if ($ws !== '' && $rotated && isset($capSet)
+    && mp_agent_supports_capability(['agent_version' => $ver] + $pendingAgent, 'linux_realtime_ws')) {
+    $resp['realtime_url'] = $ws;
+}
 if ($termKeyToSend !== '') $resp['terminal_key'] = $termKeyToSend;   // only when the reported id is missing or wrong
 // The agent knows its GUID, not its integer id; a terminal grant names the integer id, so the agent
 // needs it to check that a grant is for itself. Sent only in this bearer-authenticated response.
@@ -355,7 +361,7 @@ if (mp_heartbeat_data_acl_failed($in['data_acl'] ?? null)) {
 // while the portal keeps refusing). The portal never stops asking: a refusal on record must not be
 // able to silence the request, or whoever caused the refusals could keep a revoked computer from
 // ever being asked again.
-if (mp_rotation_needed($ver !== '' ? $ver : (string)($agent['agent_version'] ?? ''), $rotated)) $resp['rotate_token'] = true;
+if (mp_rotation_needed($ver !== '' ? $ver : (string)($agent['agent_version'] ?? ''), $rotated, $platform)) $resp['rotate_token'] = true;
 if (array_key_exists('enroll_refresh', $in)) {
     try {
         require_once __DIR__ . '/../../lib/enroll_credential.php';

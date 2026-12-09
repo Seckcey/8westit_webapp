@@ -1,13 +1,6 @@
 # Milepost Real-Time Protocol (`milepost.v1`)
 
-The exact wire protocol for the Phase 1 real-time channel between the **.NET agent** and the
-**Node real-time backend** on the VPS, plus the **backend ⇄ portal** service auth.
-
-This document is a precise restatement of the wire contract in
-[`PHASE1-SPEC.md`](PHASE1-SPEC.md) §1–§3. If anything here disagrees with the SPEC, the SPEC
-wins — but they are intended to be identical. Use the **verbatim** message types, header
-names, endpoint paths, and close codes below; components are built independently and must
-interoperate on the first try.
+This document describes the agent WebSocket, its service-authenticated portal calls, and the Windows job transport. Current agents use hello v2 on the original `milepost.v1` subprotocol. The original Phase 1 specification describes legacy Windows hello v1. The Linux terminal has its own grant and a complete agent/helper contract. [Linux administrator terminal](../docs/LINUX_TERMINAL.md)
 
 > **Two brand namespaces are intentional.** The agent registry/config namespace stays
 > `8WestIT\Agent` (existing); new service identifiers use **Milepost** (`X-Milepost-Service`,
@@ -17,8 +10,8 @@ interoperate on the first try.
 
 ## 1. Where this channel sits
 
-There are three trust zones. Real-time is **purely additive** — the existing HTTPS polling
-channel is never removed, and every real-time feature degrades to polling.
+The existing HTTPS polling channel continues independently of WebSocket availability. Interactive
+terminals require a live connection. The diagram shows the original Windows agent topology.
 
 ```
   ┌──────────────┐  (1) HTTPS poll (UNCHANGED)   ┌───────────────────────────┐
@@ -56,7 +49,7 @@ intact. The portal independently re-authorizes every state-changing service call
 | Frames | UTF-8 **text** only — exactly **one JSON object per frame**. Binary → close `1003`. |
 | Subprotocol | `Sec-WebSocket-Protocol: milepost.v1` — version pinned at the handshake; the server echoes it |
 | Public URL | `wss://rt.8westit.com/agent` (Caddy/reverse proxy → `ws://127.0.0.1:8090/agent`) |
-| Token in URL? | **No.** The bearer token travels in the first `hello` frame, never in the URL (no proxy-log leakage). |
+| Credentials | Hello v2 carries `agent_uid` and `rt_cred` in the first frame. Legacy Windows hello v1 sends its bearer in that frame. Credentials never enter the URL. |
 | Frame size cap | **256 KB** (`maxPayload`). Oversize → close `1009`. |
 
 The subprotocol token `milepost.v1` is the version. There is **no** `v` field in the
@@ -97,11 +90,10 @@ envelope. A future `milepost.v2` would be negotiated at the handshake.
 ```json
 { "t":"hello","id":"6f1c…","ts":1719600000,"d":{
   "agent_uid":"3F2504E0-4F89-41D3-9A0C-0305E82C3301",
-  "token":"<raw existing bearer token>",
-  "agent_version":"1.1.0",
+  "rt_cred":"<64 lowercase hexadecimal characters>",
+  "agent_version":"1.27.0",
   "caps":["metrics","exec"],
-  "boot_ts":1719590000,
-  "rustdesk_id":"123456789"
+  "boot_ts":1719590000
 }}
 ```
 
@@ -258,44 +250,17 @@ Codes: `bad_message`, `rate_limit`, `backpressure`, `not_authenticated`.
 
 ## 5. Authentication handshake
 
-The agent authenticates the WebSocket using its **existing bearer token** — no new secret,
-no re-enrollment. The backend cannot verify the token itself (it has no DB), so it asks the
-portal and caches the answer.
+Windows 1.27.0+ and Linux 0.3.0+ authenticate with hello v2. The agent derives a credential from the bearer it uses with the portal over HTTPS. The first WebSocket frame contains `agent_uid` and `rt_cred`. There is no hello version field. The backend selects v2 when `rt_cred` is a string, and authenticates that credential alone.
 
-```
-Agent                          Backend                         Portal (HostGator)
-  │                               │                                   │
-  │── WSS connect ───────────────►│  (subprotocol: milepost.v1)       │
-  │   (no token in URL)           │                                   │
-  │                               │                                   │
-  │── hello { token, agent_uid,…}►│                                   │
-  │                               │  cache hit on sha256(token)?      │
-  │                               │   ├─ yes → use cached identity     │
-  │                               │   └─ no  → POST /api/svc/verify_agent.php
-  │                               │──────── { "token":"<raw>" } ──────►│  (service-signed, §6)
-  │                               │                                   │  sha256(token) →
-  │                               │                                   │  agents WHERE
-  │                               │                                   │  auth_token_hash=?
-  │                               │                                   │  AND is_archived=0
-  │                               │◄──── { ok:true, agent_id, … } ────│
-  │                               │  cache sha256(token)→identity      │
-  │                               │  (VERIFY_CACHE_TTL_SECS = 300)     │
-  │◄── welcome { agent_id, … } ───│  presence=ONLINE; flush presence   │
-  │                               │                                   │
-  │                          (auth FAILED path)                       │
-  │◄── error{not_authenticated} ──│  ok:false / unknown token          │
-  │◄── close 4401 ────────────────│                                   │
+```text
+key     = SHA256(bearer token bytes)                       # 32 raw bytes
+message = ASCII("milepost-rt-hello-v1|" + agent_uid)       # preserve UID case
+rt_cred = lowercase_hex(HMAC-SHA256(key, message))
 ```
 
-Key points:
+On a cache miss, the backend sends `{agent_uid,rt_cred}` to the service-authenticated `POST /api/svc/verify_agent.php`. The portal looks up the active agent by UID and recomputes the credential using its stored token digest. The reply supplies the authenticated agent and tenant. The backend sends `welcome` on success. The v2 cache key is SHA-256 of `hello-v2|<agent_uid>|<rt_cred>`, with a default TTL of 60 seconds. Credentials are never logged.
 
-- The cache key is the **sha256 hash**, never the raw token. The raw token is used
-  transiently and **never logged or persisted**.
-- On `ok:false` (unknown/archived/revoked token): backend sends `error{code:"not_authenticated"}`
-  then closes **4401**. The agent stops WS for that token but **keeps polling**; it restarts
-  the WS only after the token rotates (its existing 401 re-enrollment path).
-- `verify_agent.php` mirrors `authenticate_agent()` exactly: `hash('sha256',$token)` →
-  `agents.auth_token_hash WHERE is_archived=0`.
+A first enrollment or re-enrollment on an eligible version rotates the token and records `token_rotated_v2` server-side. An otherwise eligible heartbeat without that marker requests rotation. An older or unusable version, or a proven raw-token hello for a marked row, revokes protected terminal readiness. Legacy Windows hello v1 uses `{token}` and a separate hash cache. Linux always refuses hello v1. On authentication failure the backend closes with `4401`. The agent continues HTTPS polling and retries the socket after token rotation.
 
 ---
 
@@ -326,7 +291,7 @@ X-Milepost-Sign:      <hex HMAC-SHA256( secret,
 
 | Endpoint | Purpose |
 |---|---|
-| `POST /api/svc/verify_agent.php` | Resolve a raw bearer token → `{agent_id, client_id, site_id, …, policy_etag}`. `200` even on unknown token (`ok:false`). |
+| `POST /api/svc/verify_agent.php` | Verify hello v2 `{agent_uid,rt_cred}` or a supported legacy Windows hello. Returns the device and tenant binding. An unknown credential returns `ok:false`. |
 | `POST /api/svc/job_result.php` | Persist a terminal result, idempotent by `job_id`. `delivered_via='realtime'`. Already-terminal → `{ok:true, already:true}`. |
 | `POST /api/svc/job_requeue.php` | Drop an RT-claimed `running` job back to `queued`/`poll` when WS delivery failed. |
 | `POST /api/svc/metrics_snapshot.php` | Batched presence + latest-metrics upsert (throttled to ≤ 1/agent/60 s). |
@@ -345,17 +310,19 @@ Same shared secret + header scheme, reverse direction.
 | `POST https://rt.8westit.com/internal/dispatch` | "Run now" → instantly reach an online agent. `delivered:false` → agent offline; portal leaves the job for the poller. |
 | `GET  https://rt.8westit.com/internal/presence?agent_ids=42,43` | Live tiles for the dashboard (server-side render; no browser WS in Phase 1). |
 | `GET  https://rt.8westit.com/healthz` | Localhost/Caddy health probe. |
-| `POST https://rt.8westit.com/svc-term-open` | Open an interactive terminal: `{agent_id, grant, cols, rows}` → `term_open` to the agent; answers after `term_open_ack`. For a v2 grant the answer also carries the agent's signed `{mode, session, user, proof}` (shape-checked here, verified by the portal). |
+| `POST https://rt.8westit.com/svc-term-open` | Open on behalf of the portal with `{agent_id,grant,cols,rows}` and wait for `term_open_ack`. For v2 and v3 grants, return the shape-checked `{mode,session,user,proof}` for portal verification. |
 | `POST https://rt.8westit.com/svc-term-close` | The portal refused the agent's signed answer: `{agent_id, sid, reason:"ack_invalid"}` closes that agent's session on both sides → `{ok, closed}`. |
 
 Terminal grant v2 and the signed open answer (`docs/TERMINAL_USER_SHELL_DESIGN.md` §5–§6): the grant is
 `v2.<agent>.<user>.<tenant>.<mode>.<role>.<snonce>.<exp>.<sig>` (`mode` ∈ `system|user`, `role` ∈
-`admin|tech`), signed with the agent's per-agent `term_key`: HMAC of a portal-only secret (`terminal.key_secret`), the agent id and its token hash. The backend never sees that secret, so although it knows the agent token it cannot derive the key, forge a grant or forge a proof. The portal delivers the key only in the agent's HTTPS heartbeat response, never on this socket. An agent that accepts a v2 grant sends
+`admin|tech`), signed under the per-agent `term_key` derived from the portal's `terminal.key_secret`, agent ID and token hash. The portal delivers that key only in the bearer-authenticated HTTPS heartbeat response. The backend cannot derive the key or forge a grant or proof. An agent that accepts a v2 grant sends
 `term_open_ack {sid, accepted:true, mode, session, user, proof}` with
 `proof = hex HMAC-SHA256(term_key, "ack.v2.<snonce>.<mode>.<session>.<b64url(user)>")`. A SYSTEM shell
 answers `session:0, user:""`. An accepted v2 ack without a well-shaped answer for the grant's mode is
 refused `ack_invalid`, and the agent gets `term_close`. An opened session that no browser joins within the ticket lifetime (60 s + 5 s) is closed with reason `error`. v1 grants (7 parts) are unchanged and mean
-SYSTEM + admin.
+SYSTEM + admin on Windows.
+
+Linux accepts only a v3 grant with the v2 HMAC and a domain-separated Ed25519 signature from the native update authority. It requires the signed system acknowledgment. [Grant bytes, frames, helper checks and limits](../docs/LINUX_TERMINAL.md)
 
 ### 6.3 The only writes that reach MySQL
 
@@ -421,7 +388,7 @@ SYSTEM + admin.
 Agent                                   Backend                         Portal
   │                                        │                              │
   │── WSS connect (milepost.v1) ──────────►│                              │
-  │── hello {token, agent_uid, ver, caps}─►│                              │
+  │── hello {rt_cred, agent_uid, …} ──────►│                              │
   │                                        │─ POST verify_agent.php ──────►│
   │                                        │◄── {ok:true, agent_id:42,…} ─│
   │◄── welcome {agent_id:42, metrics_      │  presence=ONLINE             │
@@ -473,7 +440,7 @@ Agent                                   Backend
   │   …wait…                                │   (meanwhile: MainLoop still polling /heartbeat
   │                                         │    + /jobs — product behaves exactly like today)
   │── WSS connect (milepost.v1) ───────────►│   backend back up
-  │── hello {token,…} ─────────────────────►│   (verify cache may still be warm → no portal call)
+  │── hello {rt_cred,agent_uid} ───────────►│   (verify cache may still be warm → no portal call)
   │◄── welcome {agent_id,…} ────────────────│   reset attempt=0 after socket survives ≥60s
   │── (resend any unacked cmd_result from outbox) ─►│
 ```
@@ -518,5 +485,4 @@ double-execute.
 - **No lost commands** — per-agent backend outbox; undeliverable RT jobs are requeued to `poll`.
 - **No DB overload** — live data stays in backend memory; only batched, rate-capped, throttled
   snapshots reach HostGator — fewer writes than today's polling.
-- **No hard dependency on real-time** — every RT feature has a polling fallback; the PHP portal
-  + MySQL remain the single source of truth at all times.
+- **Polling continues during an outage.** Jobs with a polling path remain available. Interactive terminals close on socket loss and require a new administrator open.
