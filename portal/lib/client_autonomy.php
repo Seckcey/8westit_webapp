@@ -64,7 +64,10 @@ function client_autonomy_westy_summary(PDO $pdo,int $client,?array $row,?int $no
                 $held = CLIENT_AUTONOMY_LIMIT_LABELS[$key] ?? 'A current limit';
                 break;
             }
-            if ($held === null && !westy_policy_allows($pdo,'alert_automation')) $held = CLIENT_AUTONOMY_LIMIT_LABELS['capability'];
+            if ($held === null) {
+                if (!function_exists('westy_policy_allows')) require_once __DIR__.'/westy_capability_policy.php';
+                if (!westy_policy_allows($pdo,'alert_automation')) $held = CLIENT_AUTONOMY_LIMIT_LABELS['capability'];
+            }
         }
     }
     $summary = ['state'=>$state,'held'=>$held,'fixed'=>null,'need'=>null,'reason'=>null];
@@ -74,9 +77,9 @@ function client_autonomy_westy_summary(PDO $pdo,int $client,?array $row,?int $no
         $fixed = tenant_query($pdo, "SELECT COUNT(*) FROM westy_alert_workflows w
             JOIN agents a ON a.id=w.agent_id AND a.tenant_id=w.tenant_id
             LEFT JOIN alerts al ON al.id=w.alert_id
-            WHERE a.tenant_id=? AND a.client_id=? AND w.remote_state='resolved' AND w.updated_at BETWEEN ? AND ?
+            WHERE w.tenant_id=? AND a.tenant_id=? AND a.client_id=? AND w.remote_state='resolved' AND w.updated_at BETWEEN ? AND ?
               AND (al.id IS NULL OR al.agent_id=a.id)",
-            [$tenant,$client,gmdate('Y-m-d H:i:s',$now-7*86400),gmdate('Y-m-d H:i:s',$now)])->fetchColumn();
+            [$tenant,$tenant,$client,gmdate('Y-m-d H:i:s',$now-7*86400),gmdate('Y-m-d H:i:s',$now)])->fetchColumn();
         $rows = tenant_query($pdo, "SELECT i.reason AS handoff_reason, COUNT(*) AS reason_count
             FROM westy_alert_workflows w JOIN agents a ON a.id=w.agent_id AND a.tenant_id=w.tenant_id
             JOIN alerts al ON al.id=w.alert_id AND al.agent_id=a.id
@@ -84,8 +87,8 @@ function client_autonomy_westy_summary(PDO $pdo,int $client,?array $row,?int $no
                 SELECT latest.id FROM westy_alert_queue_items latest
                 WHERE latest.tenant_id=w.tenant_id AND latest.client_id=a.client_id AND latest.agent_id=a.id AND latest.alert_id=w.alert_id
                 ORDER BY latest.id DESC LIMIT 1)
-            WHERE a.tenant_id=? AND a.client_id=? AND a.is_archived=0 AND w.remote_state='needs_human' AND al.status IN ('open','acked')
-            GROUP BY i.reason ORDER BY i.reason", [$tenant,$client]);
+            WHERE w.tenant_id=? AND a.tenant_id=? AND a.client_id=? AND a.is_archived=0 AND w.remote_state='needs_human' AND al.status IN ('open','acked')
+            GROUP BY i.reason ORDER BY i.reason", [$tenant,$tenant,$client]);
         require_once __DIR__.'/westy_queue_policy.php';
         $unlabelled = westy_queue_reason('');
         $reasons = [];

@@ -137,6 +137,8 @@ layout_header('Autonomy',$user);
     'summary' => 'Choose how much Westy may do for this client without a person approving each action.',
     'actions' => mp_help_link_action(mp_help_link($user, 'mp-autonomy')),
 ]); ?>
+<?php if($error): ?><div class="alert" role="alert"><?= e($error) ?></div><?php endif; ?>
+<?php if($flash): ?><div class="alert alert-ok" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
 <section class="card"><h2>Westy fixes alerts automatically</h2>
 <?php if ($autonomyReady): ?>
 <p><strong><?= e(ucfirst($summary['state'])) ?></strong></p>
@@ -159,8 +161,6 @@ layout_header('Autonomy',$user);
 <?php elseif ($available): ?><p>Autonomy settings are not installed yet. Westy continues to use the existing settings.</p>
 <?php else: ?><p>The switch is unavailable until this client's settings can be read.</p><?php endif; ?>
 </section>
-<?php if($error): ?><div class="alert" role="alert"><?= e($error) ?></div><?php endif; ?>
-<?php if($flash): ?><div class="alert alert-ok" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
 <details<?= $advancedOpen ? ' open' : '' ?>><summary>Advanced</summary>
 <?php if ($autonomyReady): ?>
 <section class="card"><h2>Responsibility</h2>

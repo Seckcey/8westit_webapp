@@ -27,16 +27,17 @@ require_once __DIR__.'/lib/auth.php';
 tenant_bind(1);
 $uid=(int)getenv('RECIPE_FIXTURE_USER');
 $GLOBALS['s1_fixture_user']=tenant_query(db(),'SELECT * FROM users WHERE tenant_id=? AND id=?',[1,$uid])->fetch(PDO::FETCH_ASSOC);
+if (getenv('SWITCH_FIXTURE_MASTER_OFF') === '1') $GLOBALS['CONFIG']['automation']['enabled'] = false;
 if (getenv('SWITCH_FIXTURE_FLASH') === '1') {
     register_shutdown_function(static function (): void { echo $_SESSION['mp_flash'][1] ?? ''; });
 }
 PHP);
-$page=static function(int $uid,array $post=[],array $get=['id'=>'1'],bool $flash=false) use($root): string {
+$page=static function(int $uid,array $post=[],array $get=['id'=>'1'],bool $flash=false,bool $masterOff=false) use($root): string {
     $env=base64_encode(json_encode(['method'=>$post?'POST':'GET','get'=>$get,'post'=>$post,
         'session'=>['user_id'=>$uid,'csrf'=>'synthetic-s1-csrf']],JSON_THROW_ON_ERROR));
     $child=proc_open([PHP_BINARY,'-d','auto_prepend_file='.$root.'/recipe-request.php',__DIR__.'/run_page.php',
         $root.'/public/client_autonomy.php',$env],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,null,
-        ['RECIPE_FIXTURE_USER'=>(string)$uid,'SWITCH_FIXTURE_FLASH'=>(string)(int)$flash]+getenv());
+        ['RECIPE_FIXTURE_USER'=>(string)$uid,'SWITCH_FIXTURE_FLASH'=>(string)(int)$flash,'SWITCH_FIXTURE_MASTER_OFF'=>(string)(int)$masterOff]+getenv());
     if (!is_resource($child)) throw new RuntimeException('Could not open the fixture page');
     fclose($pipes[0]);$html=stream_get_contents($pipes[1]);fclose($pipes[1]);$error=stream_get_contents($pipes[2]);fclose($pipes[2]);
     if (proc_close($child)!==0 || trim($error)!=='') throw new RuntimeException('Autonomy page failed: '.$error);
@@ -110,6 +111,10 @@ $switchOff = ['action'=>'westy_off'] + $token;
 $expect(str_contains($page(71, $switchOn+['revision'=>'0'], $clientQuery), 'Only a current MSP administrator')
     && str_contains($page(1, $switchOn, $clientQuery), 'Reload') && $viewState() === $before,
     'GET, a forged technician POST and an On POST missing its revision leave the new client untouched');
+$refusal = $dom($page(1, $switchOn+['revision'=>'0'], $clientQuery, masterOff: true));
+$masterOffAlert = '//*[@role="alert" and contains(., "The automatic-fixes master switch is off for this server.")]';
+$expect($refusal->query($masterOffAlert.'/following-sibling::section[h2="Westy fixes alerts automatically"]')->length === 1
+    && $viewState() === $before, 'a refused Turn on shows the master switch message before the switch card and leaves the client untouched');
 $expect($page(1, $switchOn+['revision'=>'0'], $clientQuery, true) === 'Westy is on for this client.', 'On POST saves and flashes the client-specific result');
 $before = $viewState();
 $html = $page(1, [], $clientQuery);

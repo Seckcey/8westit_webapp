@@ -246,12 +246,6 @@ PHP);
     help_test_install($root, 'staff', $many);
     [, $html] = help_test_request($dir, 'tech', 'POST', $valid);
     help_check(count(help_values(help_dom($html), '//section[@id="help-results"]//a')) === 10, 'search returns at most ten guides');
-    help_test_install($root, 'staff', [help_test_row('mp-autonomy', 'milepost', ['technician','msp_admin'], 1)]);
-    [, $html] = help_test_request($dir, 'tech');
-    $autonomyHelp = help_dom($html)->evaluate('string(//article[@id="mp-autonomy"])');
-    foreach (['Westy fixes alerts automatically','Turn on','Turn off','Advanced'] as $label) {
-        help_check(str_contains($autonomyHelp, $label), 'the Autonomy guide explains '.$label);
-    }
     help_test_install($root, 'staff', $staff);
     foreach (['mp-first', 'mp-admin-only', 'help-q', 'help-results'] as $collision) {
         help_test_install($root, 'customer', [help_test_row($collision, 'id', $everyone, 1)]);

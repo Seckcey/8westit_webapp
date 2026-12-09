@@ -122,6 +122,26 @@ foreach (['automatic_diagnostics','alert_automation'] as $capability) {
     $caps[$capability] = false;
     $msPolicy = westy_policy_save($p, 1, $msPolicy['revision'], $caps);
     check($summary()['state'] === 'on' && str_contains((string)$summary()['held'], 'MSP setting is off'), 'the MSP hold on '.$capability.' is explained');
+    if ($capability === 'alert_automation') {
+        $code = <<<'PHP'
+            require $argv[1].'/lib/tenancy.php';
+            require $argv[1].'/lib/automation.php';
+            require $argv[1].'/lib/client_autonomy.php';
+            tenant_bind(1);
+            $pdo = db();
+            $row = westy_client_policy_row($pdo, 1)['row'];
+            $effective = array_fill_keys(['C0','C1','C2'], ['level'=>'auto','limits'=>[]]);
+            if (function_exists('westy_policy_allows')) throw new LogicException('The fixture already loaded the capability policy');
+            $summary = client_autonomy_westy_summary($pdo, 1, $row, effective: $effective);
+            echo json_encode([$summary['state'], $summary['held']], JSON_THROW_ON_ERROR);
+            PHP;
+        $child = proc_open([PHP_BINARY, '-r', $code, $root], [1=>['pipe','w'], 2=>STDERR], $pipes);
+        if (!is_resource($child)) throw new RuntimeException('Could not start the summary check');
+        $result = stream_get_contents($pipes[1]);
+        fclose($pipes[1]);
+        check(proc_close($child) === 0 && json_decode($result, true) === ['on','The MSP setting is off'],
+            'a fresh summary with supplied levels loads the policy and reports the disabled alert automation capability');
+    }
     $caps[$capability] = true;
     $msPolicy = westy_policy_save($p, 1, $msPolicy['revision'], $caps);
 }
