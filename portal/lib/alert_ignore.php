@@ -1,5 +1,5 @@
 <?php
-/** Durable, tenant-owned alert suppression. Never resolves an incident or changes telemetry. */
+/** Tenant-owned ignores. Standing decisions quietly close matching alerts while telemetry continues. */
 declare(strict_types=1);
 
 function alert_ignore_available(PDO $pdo): bool
@@ -11,6 +11,48 @@ function alert_ignore_available(PDO $pdo): bool
         ? $pdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='alert_ignores'")
         : $pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='alert_ignores'");
     return $cache[$pdo] = (int)$statement->fetchColumn() === 1;
+}
+
+/** These alerts stay open for a person even when the work queue hides them. */
+function alert_ignore_requires_person(string $metricKey): bool
+{
+    if (!function_exists('alert_human_resolve_only')) require_once __DIR__ . '/alerts.php';
+    return $metricKey === 'host_isolation' || alert_human_resolve_only($metricKey);
+}
+
+/** Checked under the producer's tenant lock. Synthetic rules supply their actual metric key. */
+function alert_ignore_blocks_open(PDO $pdo, int $agentId, string $ruleKey, ?string $metricKey = null): bool
+{
+    if (!alert_ignore_available($pdo) || alert_ignore_requires_person($metricKey ?? explode(':', $ruleKey, 2)[0])) return false;
+    $tenantId = tenant_require();
+    $st = tenant_prepare($pdo, "SELECT 1 FROM alert_ignores i JOIN agents g ON g.tenant_id=i.tenant_id
+        WHERE g.id=? AND i.tenant_id=? AND i.restored_at IS NULL AND HEX(i.rule_key)=HEX(?)
+          AND ((i.scope='device' AND i.agent_id=g.id) OR (i.scope='client' AND i.client_id=g.client_id))
+        LIMIT 1" . ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE'), $tenantId);
+    $st->execute([$agentId, $tenantId, $ruleKey]);
+    return (bool)$st->fetchColumn();
+}
+
+/** Close matches for one saved decision, or for every standing decision in a tenant's sweep. */
+function alert_ignore_resolve_matching(PDO $pdo, int $tenantId, string $now, ?int $ignoreId = null): int
+{
+    if (!alert_ignore_available($pdo)) return 0;
+    $st = tenant_prepare($pdo, "SELECT a.id,a.metric_key FROM alert_ignores i
+        JOIN agents g ON g.tenant_id=i.tenant_id
+          AND ((i.scope='device' AND i.agent_id=g.id) OR (i.scope='client' AND i.client_id=g.client_id))
+        JOIN alerts a ON a.agent_id=g.id AND HEX(a.rule_key)=HEX(i.rule_key)
+        WHERE i.tenant_id=? AND i.restored_at IS NULL AND a.status IN ('open','acked')"
+        . ($ignoreId === null ? '' : ' AND i.id=?')
+        . ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE'), $tenantId);
+    $st->execute($ignoreId === null ? [$tenantId] : [$tenantId, $ignoreId]);
+    $closed = 0;
+    // Key by alert id: an overlapping client and device decision close the same incident once.
+    foreach ($st->fetchAll(PDO::FETCH_KEY_PAIR) as $id => $metricKey) {
+        if (alert_ignore_requires_person((string)$metricKey)) continue;
+        alert_resolve($pdo, (int)$id, null, $now);
+        ++$closed;
+    }
+    return $closed;
 }
 
 /** Shared matcher for queue, notifications and tests; exact rule includes the metric instance. */
@@ -26,10 +68,11 @@ function alert_ignore_matches(array $rule, array $alert): bool
     };
 }
 
-function alert_ignore_rules(PDO $pdo, int $tenantId): array
+function alert_ignore_rules(PDO $pdo, int $tenantId, bool $forUpdate = false): array
 {
     if (!alert_ignore_available($pdo)) return [];
-    $st = tenant_prepare($pdo,'SELECT * FROM alert_ignores WHERE tenant_id=? AND restored_at IS NULL ORDER BY id DESC',$tenantId);
+    $st = tenant_prepare($pdo,'SELECT * FROM alert_ignores WHERE tenant_id=? AND restored_at IS NULL ORDER BY id DESC'
+        . ($forUpdate && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR UPDATE' : ''),$tenantId);
     $st->execute([$tenantId]);
     return $st->fetchAll(PDO::FETCH_ASSOC);
 }
@@ -92,11 +135,12 @@ function alert_ignore_reason(PDO $pdo, int $tenantId, int $alertId): ?string
     return null;
 }
 
-function alert_ignore_save(PDO $pdo, int $tenantId, int $alertId, string $scope, int $actorId, ?bool &$clientScopeDenied = null): bool
+function alert_ignore_save(PDO $pdo, int $tenantId, int $alertId, string $scope, int $actorId, ?bool &$clientScopeDenied = null, ?int &$closed = null): bool
 {
     $clientScopeDenied = false;
+    $closed = 0;
     if (!in_array($scope, ['once', 'device', 'client'], true) || !alert_ignore_available($pdo)) return false;
-    return mp_active_tenant_write($pdo, $tenantId, static function (PDO $tx) use ($tenantId, $alertId, $scope, $actorId, &$clientScopeDenied): bool {
+    return mp_active_tenant_write($pdo, $tenantId, static function (PDO $tx) use ($tenantId, $alertId, $scope, $actorId, &$clientScopeDenied, &$closed): bool {
         $lock = (string)$tx->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite' ? ' FOR UPDATE' : '';
         $actor = tenant_prepare($tx, "SELECT id FROM users WHERE id=? AND tenant_id=? AND is_active=1
             AND (role='admin' OR (role='tech' AND ? IN ('once','device')))" . $lock, $tenantId);
@@ -105,21 +149,32 @@ function alert_ignore_save(PDO $pdo, int $tenantId, int $alertId, string $scope,
             $clientScopeDenied = $scope === 'client';
             return false;
         }
-        $st = $tx->prepare("SELECT a.id,a.agent_id,a.rule_key,g.tenant_id,g.client_id FROM alerts a JOIN agents g ON g.id=a.agent_id WHERE a.id=? AND g.tenant_id=? AND g.is_archived=0 AND a.status IN ('open','acked')");
+        $st = $tx->prepare('SELECT a.id,a.agent_id,a.rule_key,a.status,g.tenant_id,g.client_id FROM alerts a JOIN agents g ON g.id=a.agent_id WHERE a.id=? AND g.tenant_id=? AND g.is_archived=0' . $lock);
         $st->execute([$alertId,$tenantId]);
         $alert = $st->fetch(PDO::FETCH_ASSOC);
         if (!$alert || ($scope === 'client' && (int)$alert['client_id'] <= 0)) return false;
+        $active = in_array($alert['status'], ['open','acked'], true);
+        if (!$active && $scope === 'once') return false;
         if ($scope === 'client') {
             $client = tenant_prepare($tx,'SELECT id FROM clients WHERE id=? AND tenant_id=?',$tenantId);
             $client->execute([(int)$alert['client_id'],$tenantId]);
             if (!$client->fetchColumn()) return false;
         }
-        foreach (alert_ignore_rules($tx,$tenantId) as $rule) {
-            if ($rule['scope'] === $scope && alert_ignore_matches($rule,$alert)) return true;
+        $ignoreId = null;
+        foreach (alert_ignore_rules($tx,$tenantId,true) as $rule) {
+            if ($rule['scope'] === $scope && alert_ignore_matches($rule,$alert)) {
+                $ignoreId = (int)$rule['id'];
+                break;
+            }
         }
-        $insert = tenant_prepare($tx,'INSERT INTO alert_ignores (tenant_id,scope,agent_id,client_id,alert_id,rule_key,created_by) VALUES (?,?,?,?,?,?,?)',$tenantId);
-        $insert->execute([$tenantId,$scope,$scope === 'client' ? null : (int)$alert['agent_id'],
-            $scope === 'client' ? (int)$alert['client_id'] : null,$scope === 'once' ? $alertId : null,$alert['rule_key'],$actorId]);
+        if ($ignoreId === null) {
+            if (!$active) return false; // Only a retry of an existing standing decision can use a closed source.
+            $insert = tenant_prepare($tx,'INSERT INTO alert_ignores (tenant_id,scope,agent_id,client_id,alert_id,rule_key,created_by) VALUES (?,?,?,?,?,?,?)',$tenantId);
+            $insert->execute([$tenantId,$scope,$scope === 'client' ? null : (int)$alert['agent_id'],
+                $scope === 'client' ? (int)$alert['client_id'] : null,$scope === 'once' ? $alertId : null,$alert['rule_key'],$actorId]);
+            $ignoreId = (int)$tx->lastInsertId();
+        }
+        if ($scope !== 'once') $closed = alert_ignore_resolve_matching($tx, $tenantId, gmdate('Y-m-d H:i:s'), $ignoreId);
         return true;
     });
 }

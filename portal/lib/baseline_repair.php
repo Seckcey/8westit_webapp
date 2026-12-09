@@ -26,6 +26,30 @@ function baseline_repair_targets(PDO $pdo): array
     return $targets;
 }
 
+/** Open a decision from mp_baseline_alert_decisions() if it still applies under the tenant lock. */
+function mp_baseline_alert_open(PDO $pdo, array $decision, string $severity, string $now): bool
+{
+    $message = mp_baseline_alert_message($decision['metric'], $decision['current'], $decision['expected'],
+                                         $decision['band_lo'], $decision['band_hi'], $decision['sigma']);
+    $tenantId = tenant_require();
+    return mp_active_tenant_write($pdo, $tenantId, static function (PDO $tx) use ($tenantId, $decision, $severity, $message, $now): bool {
+        $agentId = $decision['agent_id'];
+        $metric = $decision['metric'];
+        $ruleKey = MP_BASELINE_ALERT_PREFIX . $metric;
+        // The assessment precedes this lock. Recheck a removal or an incident another sweep just opened.
+        $device = $tx->prepare("SELECT ag.id FROM agents ag WHERE ag.id=? AND ag.tenant_id=? AND ag.is_archived=0
+            AND NOT EXISTS (SELECT 1 FROM alerts a WHERE a.agent_id=ag.id AND HEX(a.rule_key)=HEX(?) AND a.status IN ('open','acked'))"
+            . ($tx->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE'));
+        $device->execute([$agentId, $tenantId, $ruleKey]);
+        if (!$device->fetchColumn()) return false;
+        if (alert_ignore_blocks_open($tx, $agentId, $ruleKey, $metric)) return false;
+        $id = alert_insert($tx, $agentId, $ruleKey, $metric, '', $severity, 'gt', null, $decision['current'], $message, $now);
+        alert_enqueue($tx, $id, 'open', [], alert_dependency_reason($tx, $agentId));
+        svc_notify_alert_event($tx, $id, 'opened');
+        return true;
+    });
+}
+
 /** Return true only for the tenant's sweep that actually closed this baseline alert. */
 function mp_baseline_alert_resolve(PDO $pdo,int $agentId,int $alertId,?float $current,string $at): bool
 {

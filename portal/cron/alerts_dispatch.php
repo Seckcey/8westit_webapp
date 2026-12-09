@@ -640,19 +640,14 @@ try {
         $assess = baseline_assess(baseline_stats($profileRows), $recent, (int)gmdate('G', $nowTs));
         $dec    = mp_baseline_alert_decisions($assess, $active, $bcfg);
 
+        require_once __DIR__.'/../lib/baseline_repair.php';
         $bOpened = 0; $bResolved = 0; $bHeld = 0;
         foreach ($dec['open'] as $o) {
             // Maintenance = full suppression, symmetric with threshold evaluation: no open at all.
             if (maintenance_active_for_agent($o['agent_id'], $nowTs)) { $bHeld++; continue; }
-            $msg = mp_baseline_alert_message($o['metric'], $o['current'], $o['expected'],
-                                             $o['band_lo'], $o['band_hi'], $o['sigma']);
-            $id  = alert_insert($pdo, $o['agent_id'], MP_BASELINE_ALERT_PREFIX . $o['metric'],
-                                $o['metric'], '', $bcfg['severity'], 'gt', null, $o['current'], $msg, $now);
-            alert_enqueue($pdo, $id, 'open', [], alert_dependency_reason($pdo, $o['agent_id']));
-            svc_notify_alert_event($pdo, $id, 'opened');
-            $bOpened++;
+            if (mp_baseline_alert_open($pdo, $o, $bcfg['severity'], $now)) $bOpened++;
+            else $bHeld++;
         }
-        require_once __DIR__.'/../lib/baseline_repair.php';
         $sweepResolved = [];
         foreach ($dec['resolve'] as $r) {
             if (maintenance_active_for_agent($r['agent_id'], $nowTs)) { $bHeld++; continue; }

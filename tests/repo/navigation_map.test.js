@@ -213,6 +213,10 @@ test('the Needs attention count uses the same rule as the Needs attention list',
   const list = fn('alerts_list');
   const count = fn('alerts_attention_count');
   assert.equal(ignoreRule(count), ignoreRule(list), 'an ignored alert is left out of the count exactly as it is left out of the list');
+  const open = fn('alerts_open_count');
+  assert.equal(ignoreRule(open), ignoreRule(count), 'the Alerts badge leaves out the same ignored occurrences');
+  assert.equal((open.match(/WHERE a\.status='open' AND ag\.is_archived=0/g) || []).length, 2,
+    'the Alerts badge counts only open alerts on active computers, with or without the ignore table');
   assert.match(list, /\$where = "a\.status IN\('open','acked'\)";/, 'the list shows open and acknowledged alerts');
   assert.match(list, /if \(\$attentionOnly\) \$where \.= ' AND ag\.is_archived=0';/, 'the list leaves out archived computers');
   assert.equal((count.match(/WHERE a\.status IN\('open','acked'\) AND ag\.is_archived=0/g) || []).length, 2,

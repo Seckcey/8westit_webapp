@@ -70,35 +70,45 @@ function script_signal_handle_completion(PDO $pdo, int $jobId, int $agentId, str
         $inst    = 'schedule#' . $schedId;
         $now     = gmdate('Y-m-d H:i:s');
         $finding = script_signal_eval($output);
-        $o = $pdo->prepare("SELECT id FROM alerts WHERE agent_id=? AND rule_key='script_signal' AND instance=? AND status IN ('open','acked') ORDER BY id DESC LIMIT 1");
-        $o->execute([$agentId, $inst]);
-        $openId = (int)($o->fetchColumn() ?: 0);
-        // Notification-suppression reason is advisory; a broken policy read must never block the loop
-        // (the dependency library itself fails closed TOWARD delivery).
-        $dep = null;
-        try { $dep = function_exists('alert_dependency_reason') ? alert_dependency_reason($pdo, $agentId) : null; }
-        catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal is not "no suppression reason"
-        catch (Throwable $e) { $dep = null; }
-        if ($finding !== null) {
-            if ($openId > 0) {
-                // Refresh only — mirrors the threshold engine's steady-state branch: no re-page, no svc.
-                $pdo->prepare("UPDATE alerts SET message=?, last_val=? WHERE id=? AND status IN ('open','acked')")
-                    ->execute([mb_substr($finding, 0, 255), 1.0, $openId]);
+        $tenantId = tenant_require();
+        mp_active_tenant_write($pdo, $tenantId, static function (PDO $pdo) use ($tenantId, $agentId, $inst, $link, $now, $finding): void {
+            // Read the current occurrence under the same lock as ignore and archive. An absent
+            // computer refuses the completion; an owned computer with no incident yields NULL.
+            $o = $pdo->prepare("SELECT a.id FROM agents g LEFT JOIN alerts a ON a.agent_id=g.id
+                AND a.rule_key='script_signal' AND a.instance=? AND a.status IN ('open','acked')
+                WHERE g.id=? AND g.tenant_id=? AND g.is_archived=0 ORDER BY a.id DESC LIMIT 1"
+                . ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE'));
+            $o->execute([$inst, $agentId, $tenantId]);
+            $id = $o->fetchColumn();
+            if ($id === false) return;
+            $openId = (int)$id;
+            // A failed dependency read is advisory; a tenancy refusal is authoritative.
+            $dep = null;
+            try { $dep = function_exists('alert_dependency_reason') ? alert_dependency_reason($pdo, $agentId) : null; }
+            catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+            catch (Throwable $e) { $dep = null; }
+            if ($finding !== null) {
+                if ($openId > 0) {
+                    $pdo->prepare("UPDATE alerts SET message=?, last_val=? WHERE id=? AND status IN ('open','acked')")
+                        ->execute([mb_substr($finding, 0, 255), 1.0, $openId]);
+                    return;
+                }
+                $metricKey = 'script#' . (int)$link['script_id'];
+                if (function_exists('alert_ignore_blocks_open') && alert_ignore_blocks_open($pdo, $agentId, 'script_signal', $metricKey)) return;
+                $id = alert_insert($pdo, $agentId, 'script_signal', $metricKey, $inst,
+                                   'warning', 'gte', 1.0, 1.0, mb_substr($finding, 0, 255), $now);
+                if ($id > 0) {
+                    alert_enqueue($pdo, $id, 'open', [], $dep);
+                    if (function_exists('svc_notify_alert_event')) svc_notify_alert_event($pdo, $id, 'opened');
+                }
                 return;
             }
-            $id = alert_insert($pdo, $agentId, 'script_signal', 'script#' . (int)$link['script_id'], $inst,
-                               'warning', 'gte', 1.0, 1.0, mb_substr($finding, 0, 255), $now);
-            if ($id > 0) {
-                alert_enqueue($pdo, $id, 'open', [], $dep);
-                if (function_exists('svc_notify_alert_event')) svc_notify_alert_event($pdo, $id, 'opened');
+            if ($openId > 0) {
+                alert_resolve($pdo, $openId, 0.0, $now);
+                alert_enqueue($pdo, $openId, 'resolve', [], $dep);
+                if (function_exists('svc_notify_alert_event')) svc_notify_alert_event($pdo, $openId, 'resolved');
             }
-            return;
-        }
-        if ($openId > 0) {
-            alert_resolve($pdo, $openId, 0.0, $now);
-            alert_enqueue($pdo, $openId, 'resolve', [], $dep);
-            if (function_exists('svc_notify_alert_event')) svc_notify_alert_event($pdo, $openId, 'resolved');
-        }
+        });
     } catch (TenantScopeMissing|TenantNotScoped $e) {
         // The ONE exception to never-throws (svc_notify precedent): a tenancy refusal means the
         // caller is mis-scoped, and a swallowed refusal here would silently drop alert writes.

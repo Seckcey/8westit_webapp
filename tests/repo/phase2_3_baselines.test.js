@@ -96,11 +96,23 @@ test('baseline-driven ALERTING stays gated (renegotiated 2026-07-19: Phase 2.3 s
   // The sweep must flow through the EXISTING engine primitives — no parallel alert writer.
   const sweep = CRON.slice(CRON.indexOf('1c) Baseline-anomaly sweep'), CRON.indexOf('2) Drain the delivery outbox'));
   assert.ok(sweep.length > 0, 'the 1c sweep section must exist between reminders and the outbox drain');
-  for (const primitive of ['mp_baseline_alert_decisions(', 'alert_insert(', 'alert_enqueue(', 'alert_resolve(',
+  const openLoop = sweep.slice(sweep.indexOf("foreach ($dec['open']"), sweep.indexOf('$sweepResolved ='));
+  assert.match(openLoop, /maintenance_active_for_agent\([\s\S]*?\bmp_baseline_alert_open\(\$pdo, \$o, \$bcfg\['severity'\], \$now\)/,
+    'after the maintenance check the cron must pass the decision to the tested baseline opener');
+  const include = sweep.indexOf("'/../lib/baseline_repair.php'");
+  assert.ok(include >= 0 && include < sweep.indexOf('mp_baseline_alert_open('), 'the cron loads the opener before using it');
+  const repair = readN('portal/lib/baseline_repair.php');
+  const open = repair.match(/^function mp_baseline_alert_open\([\s\S]*?^}/m)?.[0] ?? '';
+  for (const primitive of ['mp_active_tenant_write(', 'alert_insert(', 'alert_enqueue(', 'alert_dependency_reason(', 'svc_notify_alert_event(']) {
+    assert.ok(open.includes(primitive), `the baseline opener must route through ${primitive}`);
+  }
+  assert.ok(open.includes('alert_ignore_blocks_open(') && open.indexOf('alert_ignore_blocks_open(') < open.indexOf('alert_insert('),
+    'a standing ignore is checked before opening a baseline incident');
+  for (const primitive of ['mp_baseline_alert_decisions(', 'alert_enqueue(', 'mp_baseline_alert_resolve(',
                            'maintenance_active_for_agent(', 'alert_dependency_reason(']) {
     assert.ok(sweep.includes(primitive), `the sweep must route through ${primitive}`);
   }
-  assert.ok(!/INSERT INTO alerts|UPDATE alerts/i.test(sweep),
+  assert.ok(!/INSERT INTO alerts|UPDATE alerts/i.test(sweep + open),
     'the sweep must never write the alerts table directly — engine primitives only');
 });
 

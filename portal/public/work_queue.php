@@ -136,7 +136,7 @@ layout_header('Needs attention', $user);
 <div class="page-head attention-head">
   <div class="attention-head-copy">
     <h2>Needs attention</h2>
-    <p class="attention-summary-line"><?php if ($ignoredView): ?>Alerts your team chose to ignore. Monitoring and alert history continue.<?php
+    <p class="attention-summary-line"><?php if ($ignoredView): ?>Ignoring an alert for a computer or client closes matching alerts and stops new ones until you restore the rule. Ignore once hides one alert until it clears.<?php
       elseif ($historyView): ?>Command failures more than <?= (int)$snap['recent_failure_days'] ?> days old. This is history, not a sign that a computer still has a problem.<?php
       elseif ($openCount === 0 && $networkLine !== ''): ?>Nothing on a computer needs a look right now.<?= $networkLine ?><?php
       elseif ($openCount === 0): ?>Open alerts, missed check-ins, waiting updates and failed commands, most urgent first.<?php
@@ -173,7 +173,7 @@ layout_header('Needs attention', $user);
   <section class="attention-list attention-ignored" aria-label="Ignored alerts">
     <div class="attention-ignored-head">
       <h3>Ignored alerts</h3>
-      <p>Decisions apply to everyone on your team. Restore a decision to show matching alerts again.</p>
+      <p>Decisions apply to everyone on your team. Alerts that need a person to resolve them stay open while hidden.</p>
     </div>
     <?php if (!$ignoredRules): ?><p class="attention-ignored-empty">No ignored alerts.</p><?php endif; ?>
     <?php foreach ($ignoredRules as $rule):
