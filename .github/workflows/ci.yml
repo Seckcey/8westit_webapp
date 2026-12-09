@@ -528,6 +528,7 @@ jobs:
           php portal/tests/maintenance_window_purpose_mysql_test.php
           php portal/tests/repair_component_cleanup_mysql_test.php
           php portal/tests/westy_recipe_allow_mysql_test.php
+          php portal/tests/client_westy_switch_mysql_test.php
           php portal/tests/repair_service_restart_mysql_test.php
           php portal/tests/self_heal_device_wide_migration_mysql_test.php
           php portal/tests/self_heal_baseline_migration_mysql_test.php

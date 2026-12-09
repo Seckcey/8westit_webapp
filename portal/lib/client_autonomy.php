@@ -4,6 +4,9 @@ declare(strict_types=1);
 require_once __DIR__.'/westy_autonomy.php';
 
 const CLIENT_AUTONOMY_UPLOAD_MAX=20*1024*1024;
+const CLIENT_AUTONOMY_LIMIT_LABELS = ['sponsor'=>'No active sponsor','capability'=>'The MSP setting is off',
+    'client'=>'The saved client level','recipe'=>'The supported recipe limit','stop'=>'Work is stopped or paused',
+    'allow'=>'An administrator has not allowed this fix yet','storage'=>'The saved settings need review','unavailable'=>'Settings could not be read'];
 
 function client_autonomy_labels():array
 {
@@ -19,6 +22,99 @@ function client_autonomy_labels():array
 function client_autonomy_level_labels():array
 {
     return ['off'=>'Off','propose'=>'Ask first','auto_notify'=>'Automatic when the reviewer clears it','auto'=>'Automatic unless the reviewer refuses'];
+}
+/** Effective without a particular case or recipe, as displayed under Advanced. */
+function client_autonomy_display_level(PDO $pdo,?array $row,string $class):array
+{
+    $limits = westy_autonomy_client_limits($row,$class) + westy_autonomy_tenant_limits($pdo,$class);
+    if (westy_stop_config()) $limits['stop'] = 'off';
+    return ['level'=>westy_autonomy_min($limits), 'limits'=>$limits];
+}
+
+/** The page already reads the current pinned decisions and per-class limits for its Advanced forms. */
+function client_autonomy_westy_summary(PDO $pdo,int $client,?array $row,?int $now=null,?array $recipeAllows=null,?array $effective=null):array
+{
+    $levels = westy_autonomy_defaults();
+    if ($row !== null) {
+        foreach (westy_autonomy_columns() as $class=>$column) $levels[$class] = $row[$column] ?? null;
+    }
+    if ($recipeAllows === null) {
+        $recipeAllows = [];
+        foreach (westy_recipe_allow_pins() as $key=>$pin) $recipeAllows[$key] = westy_recipe_allowed($pdo, $client, $key);
+    }
+    $changingLevels = array_diff_key($levels, ['C0'=>true]);
+    $state = 'custom';
+    if (($row['stopped_at'] ?? null) !== null
+        || (!array_diff($changingLevels, ['off','propose']) && !in_array(true,$recipeAllows,true))) {
+        $state = 'off';
+    } elseif ($levels['C0'] === 'auto' && $levels['C1'] === 'auto' && $levels['C2'] === 'auto' && !in_array(false,$recipeAllows,true)) {
+        $state = 'on';
+    }
+    $held = null;
+    if ($state === 'on') {
+        if (!function_exists('automation_enabled')) require_once __DIR__.'/automation.php';
+        if (!automation_enabled()) {
+            $held = 'The automatic-fixes master switch is off';
+        } else {
+            // The automatic queue also requires automatic diagnostics (C0) and alert investigation.
+            foreach (['C1','C2','C0'] as $class) {
+                $current = $effective[$class] ?? client_autonomy_display_level($pdo,$row,$class);
+                if ($current['level'] === 'auto') continue;
+                $key = array_search($current['level'], $current['limits'], true);
+                $held = CLIENT_AUTONOMY_LIMIT_LABELS[$key] ?? 'A current limit';
+                break;
+            }
+            if ($held === null) {
+                if (!function_exists('westy_policy_allows')) require_once __DIR__.'/westy_capability_policy.php';
+                if (!westy_policy_allows($pdo,'alert_automation')) $held = CLIENT_AUTONOMY_LIMIT_LABELS['capability'];
+            }
+        }
+    }
+    $summary = ['state'=>$state,'held'=>$held,'fixed'=>null,'need'=>null,'reason'=>null];
+    $tenant = tenant_require();
+    $now ??= time();
+    try {
+        $fixed = tenant_query($pdo, "SELECT COUNT(*) FROM westy_alert_workflows w
+            JOIN agents a ON a.id=w.agent_id AND a.tenant_id=w.tenant_id
+            LEFT JOIN alerts al ON al.id=w.alert_id
+            WHERE w.tenant_id=? AND a.tenant_id=? AND a.client_id=? AND w.remote_state='resolved' AND w.updated_at BETWEEN ? AND ?
+              AND (al.id IS NULL OR al.agent_id=a.id)",
+            [$tenant,$tenant,$client,gmdate('Y-m-d H:i:s',$now-7*86400),gmdate('Y-m-d H:i:s',$now)])->fetchColumn();
+        $rows = tenant_query($pdo, "SELECT i.reason AS handoff_reason, COUNT(*) AS reason_count
+            FROM westy_alert_workflows w JOIN agents a ON a.id=w.agent_id AND a.tenant_id=w.tenant_id
+            JOIN alerts al ON al.id=w.alert_id AND al.agent_id=a.id
+            LEFT JOIN westy_alert_queue_items i ON i.tenant_id=w.tenant_id AND i.client_id=a.client_id AND i.id=(
+                SELECT latest.id FROM westy_alert_queue_items latest
+                WHERE latest.tenant_id=w.tenant_id AND latest.client_id=a.client_id AND latest.agent_id=a.id AND latest.alert_id=w.alert_id
+                ORDER BY latest.id DESC LIMIT 1)
+            WHERE w.tenant_id=? AND a.tenant_id=? AND a.client_id=? AND a.is_archived=0 AND w.remote_state='needs_human' AND al.status IN ('open','acked')
+            GROUP BY i.reason ORDER BY i.reason", [$tenant,$tenant,$client]);
+        require_once __DIR__.'/westy_queue_policy.php';
+        $unlabelled = westy_queue_reason('');
+        $reasons = [];
+        foreach ($rows as $item) {
+            $label = westy_queue_reason((string)$item['handoff_reason']);
+            if ($label === $unlabelled) {
+                $reason = 'a person needs to review them';
+            } else {
+                // The first sentence explains the reason; later sentences give queue-specific instructions.
+                $reason = rtrim(explode('. ', $label, 2)[0], '.');
+                if (!str_starts_with($reason, 'Westy ')) $reason = lcfirst($reason);
+            }
+            $reasons[$reason] = ($reasons[$reason] ?? 0) + (int)$item['reason_count'];
+        }
+        arsort($reasons, SORT_NUMERIC);
+        $summary['fixed'] = (int)$fixed;
+        $summary['need'] = array_sum($reasons);
+        if ($reasons) {
+            $summary['reason'] = array_key_first($reasons);
+            if (count($reasons) > 1) $summary['reason'] .= ' and '.(count($reasons)-1).' more';
+        }
+    } catch (Throwable $error) {
+        if (westy_stop_retryable_database_error($error)) throw $error;
+        // In particular, an older installation may have policy storage but no workflow history.
+    }
+    return $summary;
 }
 function client_autonomy_find(PDO $pdo,int $client):?array
 {
@@ -108,9 +204,18 @@ function client_autonomy_store(PDO $pdo,array $old,array $next,array $actor,stri
     if($write->rowCount()!==1)throw new DomainException('These settings changed. Reload before saving.');
     return $next;
 }
-function client_autonomy_audit_detail(array $old,array $next):string
+function client_autonomy_audit_detail(array $old,array $next,?string $switchState=null):string
 {
-    return json_encode(['client_id'=>(int)$old['client_id'],'old'=>$old,'new'=>$next],JSON_THROW_ON_ERROR);
+    $detail = ['client_id'=>(int)$old['client_id']];
+    if ($switchState !== null) {
+        // Retain all six levels and revisions within audit_log.detail's 512 characters. Only On clears a Stop.
+        $detail['state'] = $switchState;
+        $fields = array_flip([...array_values(westy_autonomy_columns()), 'revision']);
+        if ($switchState === 'on') $fields += ['stopped_at'=>true,'stopped_by'=>true];
+        $old = array_intersect_key($old, $fields);
+        $next = array_intersect_key($next, $fields);
+    }
+    return json_encode($detail+['old'=>$old,'new'=>$next],JSON_THROW_ON_ERROR);
 }
 
 function client_autonomy_lower_step(string $level):?string
@@ -181,14 +286,71 @@ function client_autonomy_save_levels(PDO $pdo,int $client,int $revision,array $l
         if($sponsored&&!westy_sponsor_active($pdo,true))throw new DomainException('An active sponsor must accept responsibility before you raise these levels.');
         $next=client_autonomy_store($pdo,$old,$next,$actor,$reason);
         mp_audit_write($pdo,tenant_require(),(int)$actor['id'],null,'client_autonomy_levels',client_autonomy_audit_detail($old,$next),'',true);
-        if($raises){
-            require_once __DIR__.'/ai_staff.php';
-            if(ai_staff_installed($pdo)&&($member=ai_staff_member($pdo,'l1_tech',true))){
-                foreach($raises as $class=>$change)ai_staff_action($pdo,$member,'recorded','autonomy_raised',
-                    ['actor_user_id'=>(int)$actor['id'],'client_id'=>(int)$old['client_id'],'client_policy_rev'=>$next['revision'],
-                        'action_class'=>$class,'detail'=>['class'=>$class]+$change]);
-            }
+        client_autonomy_record_raises($pdo,$actor,$next,$raises);
+        return $next;
+    });
+}
+function client_autonomy_record_raises(PDO $pdo,array $actor,array $next,array $raises):void
+{
+    if (!$raises) return;
+    require_once __DIR__.'/ai_staff.php';
+    if (ai_staff_installed($pdo) && ($member = ai_staff_member($pdo,'l1_tech',true))) {
+        foreach ($raises as $class=>$change) ai_staff_action($pdo,$member,'recorded','autonomy_raised',
+            ['actor_user_id'=>(int)$actor['id'],'client_id'=>(int)$next['client_id'],'client_policy_rev'=>$next['revision'],
+                'action_class'=>$class,'detail'=>['class'=>$class]+$change]);
+    }
+}
+
+/** Under the client write lock, change only decisions that differ at the current reviewed pin. */
+function client_autonomy_westy_recipes(PDO $pdo,int $client,int $actorId,bool $allow):void
+{
+    foreach (westy_recipe_allow_pins() as $key=>$pin) {
+        if (westy_recipe_allowed($pdo, $client, $key) === $allow) continue;
+        mp_audit_write($pdo, tenant_require(), $actorId, null, 'client_recipe_allow',
+            westy_recipe_allow_detail($client, $key, $pin, $allow ? 'allowed' : 'stopped'), '', true);
+        if (!$allow) {
+            require_once __DIR__.'/repair_execution.php';
+            westy_recipe_allow_cancel_queued($pdo, $client, $key);
         }
+    }
+}
+
+function client_autonomy_westy_on(PDO $pdo,int $client,int $revision):array
+{
+    return client_autonomy_write($pdo, $client, true, static function (array $actor, array $old) use ($pdo,$client,$revision): array {
+        if (!function_exists('ai_staff_current')) require_once __DIR__.'/ai_staff.php';
+        if (ai_staff_current() !== null) throw new DomainException('A signed-in administrator must turn Westy on.');
+        if (!function_exists('automation_enabled')) require_once __DIR__.'/automation.php';
+        if (!automation_enabled()) throw new DomainException('The automatic-fixes master switch is off for this server. Westy cannot be turned on yet.');
+        if (!westy_sponsor_active($pdo, true)) throw new DomainException('An active sponsor must accept responsibility before you raise these levels.');
+        client_autonomy_revision($old, $revision);
+        $next = $old;
+        $raises = [];
+        foreach (['C0','C1','C2'] as $class) {
+            $column = westy_autonomy_columns()[$class];
+            if ($old[$column] === 'auto') continue;
+            $raises[$class] = ['old'=>$old[$column], 'new'=>'auto'];
+            $next[$column] = 'auto';
+        }
+        $next['stopped_at'] = $next['stopped_by'] = null;
+        $next = client_autonomy_store($pdo, $old, $next, $actor, 'Turned on with the Westy switch');
+        client_autonomy_westy_recipes($pdo, $client, (int)$actor['id'], true);
+        mp_audit_write($pdo, tenant_require(), (int)$actor['id'], null, 'client_westy_switch', client_autonomy_audit_detail($old,$next,'on'), '', true);
+        client_autonomy_record_raises($pdo, $actor, $next, $raises);
+        return $next;
+    });
+}
+
+function client_autonomy_westy_off(PDO $pdo,int $client):array
+{
+    return client_autonomy_write($pdo, $client, false, static function (array $actor, array $old) use ($pdo,$client): array {
+        $next = $old;
+        foreach (westy_autonomy_columns() as $class=>$column) {
+            if ($class !== 'C0' && in_array($old[$column], ['auto_notify','auto'], true)) $next[$column] = 'propose';
+        }
+        $next = client_autonomy_store($pdo, $old, $next, $actor, 'Turned off with the Westy switch');
+        client_autonomy_westy_recipes($pdo, $client, (int)$actor['id'], false);
+        mp_audit_write($pdo, tenant_require(), (int)$actor['id'], null, 'client_westy_switch', client_autonomy_audit_detail($old,$next,'off'), '', true);
         return $next;
     });
 }

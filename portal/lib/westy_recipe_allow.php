@@ -6,6 +6,11 @@ const WESTY_ALLOW_RECIPES = ['maint_clear_temp', 'fix_compact_os'];
 
 final class WestyRecipeNotAllowed extends RuntimeException {}
 
+function westy_recipe_allow_pins(): array
+{
+    return array_intersect_key(MP_SCRIPT_CATALOG_PINS, array_flip(WESTY_ALLOW_RECIPES));
+}
+
 function westy_recipe_allow_detail(int $clientId, string $catalogKey, string $pin, string $state): string
 {
     return "client=$clientId recipe=$catalogKey pin=$pin state=$state";
