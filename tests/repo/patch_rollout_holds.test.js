@@ -33,11 +33,14 @@ test('hold details use the authenticated rollout and prepared tenant reads', () 
 });
 
 test('target hold evidence cannot change a rollout decision', () => {
+  const gate = read('portal/lib/patch_restart_gate.php');
+  assert.doesNotMatch(gate, /\b(?:mp_audit_write|patch_hold_\w+|patch_rollout_hold_observe|patch_rollout_restart_expiries)\s*\(/);
   const cron = read('portal/cron/patch_rollout.php');
   const stepStart = cron.indexOf('function patch_target_step(');
   const tick = cron.slice(cron.indexOf('function patch_rollout_tick('), stepStart);
   const step = cron.slice(stepStart, cron.indexOf('\nfunction ', stepStart + 1));
   assert.doesNotMatch(step, /\b(?:mp_audit_write|patch_rollout_hold_observe)\s*\(/);
+  assert.doesNotMatch(cron, /\b(?:patch_hold_restart_outcome|patch_rollout_restart_expiries)\s*\(/);
   const clientReturn = /if \(\(\$hold = \$clientBlocked\(\(int\)\$t\['client_id'\]\)\) !== null\) return;/g;
   assert.equal((step.match(clientReturn) || []).length, 2);
   const postMint = /\$hold = \$installDone > 0 && \$nowTs < \$earliest\s*\? patch_hold_make\('restart_grace', \$earliest\) : patch_hold_make\('restart_window'\);/;
@@ -60,6 +63,22 @@ test('target hold evidence cannot change a rollout decision', () => {
     .replace("patch_rollout_hold_observe($pdo, $ro, $t, $latest[(int)$t['agent_id']] ?? null, $hold, $now);", '');
   assert.doesNotMatch(decisions, /\$hold\b/);
   assert.doesNotMatch(tick.slice(verdict), /\$(?:hold|latest)\b/);
+});
+
+test('restart expiry lookup binds candidate ids and decodes job payloads in PHP', () => {
+  const lib = read('portal/lib/patch.php');
+  const start = lib.indexOf('function patch_rollout_restart_expiries(');
+  assert.ok(start >= 0, 'the batch expiry reader exists');
+  const reader = lib.slice(start, lib.indexOf('\n}', start) + 2);
+  assert.match(reader, /tenant_require\(\)/);
+  assert.match(reader, /json_decode\s*\(/);
+  const sql = reader.match(/tenant_query\(\$pdo,\s*([\s\S]+?),\s*\[/)?.[1];
+  assert.ok(sql, 'the tenant query takes its values as separate parameters');
+  const placeholders = /['"]\s*\.\s*implode\(',',\s*array_fill\(0,\s*count\(\$\w+\),\s*'\?'\)\)\s*\.\s*['"]/;
+  assert.match(sql, placeholders, 'the IN list is built from question marks');
+  assert.doesNotMatch(sql.replace(placeholders, '?'), /\$|['"]\s*\./, 'no values are interpolated or concatenated into SQL');
+  assert.doesNotMatch(sql, /\bJSON_\w+\s*\([^)]*\bpayload\b|\bpayload\s*->|\bpayload\s+AS\s+JSON\b/i,
+    'job payloads can be empty or plain text');
 });
 
 function element(tag) {

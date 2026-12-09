@@ -79,6 +79,21 @@ function patch_hold_result(string $state, string $lastError, bool $restartQueued
     };
 }
 
+function patch_hold_restart_outcome(?array $event, string $state, bool $restartLinked, ?array $expired): ?array
+{
+    if (($event['state'] ?? null) !== 'resumed' || ($event['result'] ?? null) !== 'restart sent'
+        || $state !== 'installed' || $restartLinked || !patch_hold_timestamp($expired['finished_at'] ?? null)
+        || !patch_hold_timestamp($event['observed_at'] ?? null) || $expired['finished_at'] < $event['observed_at']) return null;
+
+    return match ($expired['kind'] ?? null) {
+        'held' => ['waiting'=>true, 'hold'=>patch_hold_make('restart_window') + ['since'=>$expired['finished_at']],
+            'result'=>'restart sent, then held: the maintenance window had closed before the computer picked it up'],
+        'already_done' => ['waiting'=>false, 'hold'=>null,
+            'result'=>'restart not needed: this computer was already restarted after the updates'],
+        default => null,
+    };
+}
+
 function patch_hold_plan_reason(array $rollout, array $healthView, ?array $pauseAudit, int $nowTs): ?array
 {
     if ($rollout['status'] === 'paused') {
