@@ -329,6 +329,7 @@ function alerts_apply(PDO $pdo, int $agentId, string $ruleKey, string $mk, strin
             // episode requires an observed non-breaching sample (state back to 'none') first.
             if (alert_human_resolve_only($mk) && $state && $state['breach_level'] !== 'none') return;
             $msg = alert_message($mk, $inst, $val, $thr, $rule['op']);
+            if (function_exists('alert_ignore_blocks_open') && alert_ignore_blocks_open($pdo, $agentId, $ruleKey, $mk)) return;
             $id  = alert_insert($pdo, $agentId, $ruleKey, $mk, $inst, $level, $rule['op'], $thr, $val, $msg, $now);
             alert_enqueue($pdo, $id, 'open', [], alert_dependency_reason($pdo, $agentId));
             svc_notify_alert_event($pdo, $id, 'opened');
@@ -654,6 +655,21 @@ function alert_message(string $mk, string $inst, float $val, ?float $thr, string
 
 /* ── Offline sweep (called by the dispatch cron; not a sampled metric) ──────────────────────── */
 
+/** Quietly close every live alert of the archived computer(s) under the active tenant lock. */
+function alerts_resolve_archived(PDO $pdo, int $tenantId, string $now, ?int $agentId = null): int
+{
+    $st = $pdo->prepare(
+        "SELECT a.id FROM alerts a JOIN agents ag ON ag.id = a.agent_id
+          WHERE a.status IN ('open','acked') AND ag.is_archived=1 AND ag.tenant_id = ?"
+        . ($agentId === null ? '' : ' AND ag.id=?')
+        . ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE')
+    );
+    $st->execute($agentId === null ? [$tenantId] : [$tenantId, $agentId]);
+    $ids = $st->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($ids as $id) alert_resolve($pdo, (int)$id, null, $now);
+    return count($ids);
+}
+
 /**
  * Open an 'offline' alert for any non-archived agent unseen for >= offline_after_min, and resolve
  * it once the agent checks back in. Returns ['opened'=>n,'resolved'=>n].
@@ -674,22 +690,11 @@ function alerts_sweep_offline(PDO $pdo, string $now): array
 function alerts_sweep_offline_locked(PDO $pdo, string $now): array
 {
     $nowTs  = strtotime($now . ' UTC');
-    $opened = 0; $resolved = 0;
+    $opened = 0;
     $tid    = tenant_require();
 
-    // Housekeeping: an archived (decommissioned) device should carry no live alerts. Resolve any of its
-    // still open/acked alerts so they stop showing in the UI and stop being eligible for automation.
-    // Quiet by design — no resolve notification is enqueued for a device that has been retired.
-    $archSt = $pdo->prepare(
-        "SELECT a.id FROM alerts a JOIN agents ag ON ag.id = a.agent_id
-          WHERE a.status IN ('open','acked') AND ag.is_archived=1 AND ag.tenant_id = ?"
-    );
-    $archSt->execute([$tid]);
-    $arch = $archSt->fetchAll(PDO::FETCH_COLUMN);
-    foreach ($arch as $archAlertId) {
-        alert_resolve($pdo, (int)$archAlertId, null, $now);
-        $resolved++;
-    }
+    $resolved = alerts_resolve_archived($pdo, $tid, $now);
+    if (function_exists('alert_ignore_resolve_matching')) $resolved += alert_ignore_resolve_matching($pdo, $tid, $now);
 
     $activeByAgent = [];
     $actSt = $pdo->prepare(
@@ -714,6 +719,7 @@ function alerts_sweep_offline_locked(PDO $pdo, string $now): array
         if ($isOffline && !$active) {
             $mins = $lastSeen ? (int)floor(($nowTs - $lastSeen) / 60) : 0;
             $msg  = $lastSeen ? "Offline — last seen {$mins}m ago" : 'Offline — never checked in';
+            if (function_exists('alert_ignore_blocks_open') && alert_ignore_blocks_open($pdo, $aid, 'offline', 'offline')) continue;
             $id   = alert_insert($pdo, $aid, 'offline', 'offline', '', $orule['severity'], 'gt', (float)$offMin, (float)$mins, $msg, $now);
             // Dependency suppression (Phase 2.3 slice 3): while this device's policy-declared
             // gateway is down, the offline page for each device BEHIND it is recorded as skipped
@@ -894,7 +900,19 @@ function alerts_open_count(): int
 {
     $endpointCount = 0;
     try {
-        $st = db()->prepare("SELECT COUNT(*) FROM alerts al JOIN agents ag ON ag.id = al.agent_id AND ag.tenant_id = ? WHERE al.status='open'");
+        if (function_exists('alert_ignore_available') && alert_ignore_available(db())) {
+            $st = tenant_prepare(db(),
+                "SELECT COUNT(*) FROM alerts a JOIN agents ag ON ag.id = a.agent_id AND ag.tenant_id = ?
+                  WHERE a.status='open' AND ag.is_archived=0
+                    AND NOT EXISTS (SELECT 1 FROM alert_ignores i WHERE i.tenant_id=ag.tenant_id
+            AND i.restored_at IS NULL AND HEX(i.rule_key)=HEX(a.rule_key)
+            AND ((i.scope='once' AND i.agent_id=a.agent_id AND i.alert_id=a.id)
+              OR (i.scope='device' AND i.agent_id=a.agent_id)
+              OR (i.scope='client' AND i.client_id=ag.client_id)))");
+        } else {
+            $st = db()->prepare("SELECT COUNT(*) FROM alerts a JOIN agents ag ON ag.id = a.agent_id AND ag.tenant_id = ?
+                                  WHERE a.status='open' AND ag.is_archived=0");
+        }
         $st->execute([tenant_require()]);
         $endpointCount = (int)$st->fetchColumn();
     }
@@ -926,7 +944,7 @@ function alerts_attention_count(): int
                    JOIN agents ag ON ag.id = a.agent_id AND ag.tenant_id = ?
                   WHERE a.status IN('open','acked') AND ag.is_archived=0
                     AND NOT EXISTS (SELECT 1 FROM alert_ignores i WHERE i.tenant_id=ag.tenant_id
-            AND i.restored_at IS NULL AND BINARY i.rule_key=BINARY a.rule_key
+            AND i.restored_at IS NULL AND HEX(i.rule_key)=HEX(a.rule_key)
             AND ((i.scope='once' AND i.agent_id=a.agent_id AND i.alert_id=a.id)
               OR (i.scope='device' AND i.agent_id=a.agent_id)
               OR (i.scope='client' AND i.client_id=ag.client_id)))");
@@ -956,7 +974,7 @@ function alerts_list(string $status = 'active', int $limit = 200, bool $attentio
     if ($attentionOnly) $where .= ' AND ag.is_archived=0';
     if ($attentionOnly && function_exists('alert_ignore_available') && alert_ignore_available(db())) {
         $where .= " AND NOT EXISTS (SELECT 1 FROM alert_ignores i WHERE i.tenant_id=ag.tenant_id
-            AND i.restored_at IS NULL AND BINARY i.rule_key=BINARY a.rule_key
+            AND i.restored_at IS NULL AND HEX(i.rule_key)=HEX(a.rule_key)
             AND ((i.scope='once' AND i.agent_id=a.agent_id AND i.alert_id=a.id)
               OR (i.scope='device' AND i.agent_id=a.agent_id)
               OR (i.scope='client' AND i.client_id=ag.client_id)))";
@@ -995,7 +1013,7 @@ function alerts_list(string $status = 'active', int $limit = 200, bool $attentio
 function alerts_active_count_for_agent(int $agentId): int
 {
     $st = db()->prepare("SELECT COUNT(*) FROM alerts a JOIN agents ag ON ag.id = a.agent_id AND ag.tenant_id = ?
-                          WHERE a.status IN('open','acked') AND a.agent_id = ?");
+                          WHERE a.status IN('open','acked') AND a.agent_id = ? AND ag.is_archived=0");
     $st->execute([tenant_require(), $agentId]);
     return (int)$st->fetchColumn();
 }

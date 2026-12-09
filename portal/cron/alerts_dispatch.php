@@ -646,11 +646,24 @@ try {
             if (maintenance_active_for_agent($o['agent_id'], $nowTs)) { $bHeld++; continue; }
             $msg = mp_baseline_alert_message($o['metric'], $o['current'], $o['expected'],
                                              $o['band_lo'], $o['band_hi'], $o['sigma']);
-            $id  = alert_insert($pdo, $o['agent_id'], MP_BASELINE_ALERT_PREFIX . $o['metric'],
-                                $o['metric'], '', $bcfg['severity'], 'gt', null, $o['current'], $msg, $now);
-            alert_enqueue($pdo, $id, 'open', [], alert_dependency_reason($pdo, $o['agent_id']));
-            svc_notify_alert_event($pdo, $id, 'opened');
-            $bOpened++;
+            $tenantId = tenant_require();
+            $opened = mp_active_tenant_write($pdo, $tenantId, static function (PDO $tx) use ($tenantId, $o, $bcfg, $msg, $now): bool {
+                // The assessment precedes this lock. Recheck a removal or an incident another sweep just opened.
+                $ruleKey = MP_BASELINE_ALERT_PREFIX . $o['metric'];
+                $device = $tx->prepare("SELECT ag.id FROM agents ag WHERE ag.id=? AND ag.tenant_id=? AND ag.is_archived=0
+                    AND NOT EXISTS (SELECT 1 FROM alerts a WHERE a.agent_id=ag.id AND HEX(a.rule_key)=HEX(?) AND a.status IN ('open','acked'))"
+                    . ($tx->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite' ? '' : ' FOR UPDATE'));
+                $device->execute([$o['agent_id'], $tenantId, $ruleKey]);
+                if (!$device->fetchColumn()) return false;
+                if (alert_ignore_blocks_open($tx, $o['agent_id'], $ruleKey, $o['metric'])) return false;
+                $id = alert_insert($tx, $o['agent_id'], $ruleKey,
+                                   $o['metric'], '', $bcfg['severity'], 'gt', null, $o['current'], $msg, $now);
+                alert_enqueue($tx, $id, 'open', [], alert_dependency_reason($tx, $o['agent_id']));
+                svc_notify_alert_event($tx, $id, 'opened');
+                return true;
+            });
+            if ($opened) $bOpened++;
+            else $bHeld++;
         }
         require_once __DIR__.'/../lib/baseline_repair.php';
         $sweepResolved = [];

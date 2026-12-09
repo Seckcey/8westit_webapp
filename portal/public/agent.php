@@ -400,10 +400,15 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         if (($user['role'] ?? '') !== 'admin') {
             $_SESSION['mp_flash'] = ['err', 'Only admins can remove a computer from Milepost.'];
         } else {
-            $archive = db()->prepare('UPDATE agents SET is_archived=1 WHERE id=? AND tenant_id=?');
-            $archive->execute([$id, tenant_require()]);
-            if ($archive->rowCount() === 1) {
-                audit((int)$user['id'], $id, 'archive', '');
+            $tenantId = tenant_require();
+            $resolved = mp_active_tenant_write(db(), $tenantId, static function (PDO $tx) use ($id, $tenantId): ?int {
+                $archive = $tx->prepare('UPDATE agents SET is_archived=1 WHERE id=? AND tenant_id=? AND is_archived=0');
+                $archive->execute([$id, $tenantId]);
+                if ($archive->rowCount() !== 1) return null;
+                return alerts_resolve_archived($tx, $tenantId, gmdate('Y-m-d H:i:s'), $id);
+            });
+            if ($resolved !== null) {
+                audit((int)$user['id'], $id, 'archive', 'alerts_resolved=' . $resolved);
                 header('Location: index.php'); exit;
             }
             $_SESSION['mp_flash'] = ['err', 'The computer changed ownership; it was not archived.'];

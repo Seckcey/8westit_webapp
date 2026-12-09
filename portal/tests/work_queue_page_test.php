@@ -9,6 +9,7 @@
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
+require_once __DIR__.'/fixtures/alert_functions.php';
 $count = 0;
 function queue_check(bool $ok, string $why): void { global $count; if (!$ok) throw new RuntimeException($why); ++$count; }
 
@@ -16,14 +17,17 @@ $root = sys_get_temp_dir() . '/mp-work-queue-page-' . bin2hex(random_bytes(8));
 mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/work_queue.php', $root . '/public/work_queue.php');
 copy(__DIR__ . '/../public/attention_action.php', $root . '/public/attention_action.php');
+copy(__DIR__ . '/../public/agent.php', $root . '/public/agent.php');
+file_put_contents($root.'/lib/alerts.php', "<?php\n".alert_test_functions(['alert_human_resolve_only','alert_resolve','alerts_resolve_archived']));
 copy(__DIR__ . '/../public/westy.php', $root . '/public/westy.php');
 foreach (['work_queue', 'operator_language', 'activity_events', 'alert_ignore', 'freshness', 'suite_preferences','westy_intake_notice','westy_stop','westy_desk_findings'] as $lib) copy(__DIR__ . "/../lib/$lib.php", $root . "/lib/$lib.php");
 $written = ['public/work_queue.php', 'lib/work_queue.php', 'lib/operator_language.php', 'lib/activity_events.php', 'lib/alert_ignore.php', 'lib/freshness.php', 'lib/suite_preferences.php',
     'lib/render.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/patch.php', 'lib/westy_workflow.php', 'lib/westy_alert_queue.php', 'lib/ai.php', 'run.php',
     'public/westy.php','lib/westy_intake_notice.php','lib/westy_stop.php','lib/westy_hub.php','lib/westy_desk_findings.php',
-    'lib/auth.php', 'public/attention_action.php'];
+    'lib/auth.php', 'public/attention_action.php', 'lib/alerts.php', 'public/agent.php'];
 file_put_contents($root . '/lib/auth.php', "<?php require_once __DIR__ . '/render.php';");
-foreach(['westy_runbook_queue','westy_opportunities_render','westy_feedback','westy_feedback_render','westy_help_health','westy_help_health_render','native_management'] as $edge){
+foreach(['westy_runbook_queue','westy_opportunities_render','westy_feedback','westy_feedback_render','westy_help_health','westy_help_health_render','native_management',
+    'agent_modules','jobs','job_dispatch','update_policy_view','winget','scripts','tools','isolation','rustdesk','lan','bitdefender_deploy_panel'] as $edge){
     $written[]='lib/'.$edge.'.php';
     file_put_contents($root.'/lib/'.$edge.'.php',"<?php\n");
 }
@@ -52,9 +56,13 @@ file_put_contents($root . '/lib/render.php', <<<'PHP'
 <?php
 require_once __DIR__.'/tenancy.php';
 require_once __DIR__.'/alert_ignore.php';
+require_once __DIR__.'/alerts.php';
 const MP_ASSET_VER = 'synthetic';
 function enforce_https(): void {}
 function require_login(): array { return $GLOBALS['test_user']; }
+function tools_enabled(): bool { return false; }
+function mp_agent_platform(array $agent): string { return 'windows'; }
+function mp_agent_job_decision(array $agent,string $job): array { return ['ok'=>false]; }
 function e(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
 function csrf_token(): string { return 'synthetic-csrf'; }
 function csrf_check(): void { if (($_POST['csrf'] ?? '') !== csrf_token()) throw new RuntimeException('Invalid fixture CSRF'); }
@@ -139,6 +147,18 @@ $_SESSION = []; $_GET = $input['get']; $_POST = $input['post'] ?? [];
 $_SERVER['REQUEST_METHOD'] = $input['post'] === null ? 'GET' : 'POST';
 require_once __DIR__.'/lib/render.php';
 db();$GLOBALS['desk_gateway_reads']=0;$started=hrtime(true);
+if (($_POST['action'] ?? '') === 'archive') {
+    register_shutdown_function(static function (): void {
+        echo "\n__TEST_STATE__".json_encode(['status'=>http_response_code() ?: 200, 'flash'=>$_SESSION['mp_flash'] ?? null,
+            'agents'=>db()->query('SELECT id,is_archived FROM agents')->fetchAll(PDO::FETCH_KEY_PAIR),
+            'statuses'=>db()->query('SELECT id,status FROM alerts ORDER BY id')->fetchAll(PDO::FETCH_KEY_PAIR),
+            'dated'=>(int)db()->query("SELECT COUNT(*) FROM alerts WHERE status='resolved' AND resolved_at IS NOT NULL")->fetchColumn(),
+            'audits'=>$GLOBALS['test_audits'] ?? []]);
+    });
+    try { require __DIR__.'/public/agent.php'; }
+    catch (PDOException $e) { if (!str_contains($e->getMessage(),'fixture resolve failure')) throw $e; http_response_code(500); }
+    return;
+}
 register_shutdown_function(static function ()use($started): void { echo "\n__TEST_STATE__" . json_encode(['status' => http_response_code() ?: 200,
     'gateway_reads'=>$GLOBALS['desk_gateway_reads'],'page_ms'=>(hrtime(true)-$started)/1e6,
     'ignore_count'=>$_SERVER['REQUEST_METHOD'] === 'POST' ? (int)db()->query('SELECT COUNT(*) FROM alert_ignores')->fetchColumn() : null,
@@ -294,7 +314,10 @@ foreach (['>Ignore once<', '>Ignore for this computer<'] as $label) queue_check(
 queue_check(!str_contains($h, 'name="scope" value="client"'), 'The technician menu omits client-wide ignore');
 $actorSql = $sql . "CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,is_active INTEGER,role TEXT);
     INSERT INTO users VALUES(1,1,1,'tech'),(2,1,1,'admin'),(3,1,1,'viewer');
-    INSERT INTO alerts VALUES(100,10,'disk_pct:C:','open');";
+    ALTER TABLE alerts ADD metric_key TEXT DEFAULT 'disk_pct';
+    ALTER TABLE alerts ADD last_val REAL;
+    ALTER TABLE alerts ADD resolved_at TEXT;
+    INSERT INTO alerts(id,agent_id,rule_key,status) VALUES(100,10,'disk_pct:C:','open'),(120,10,'disk_pct:C:','acked');";
 $post = ['action'=>'ignore', 'scope'=>'client', 'id'=>100, 'csrf'=>'synthetic-csrf'];
 foreach ([[1,'tech'], [1,'admin'], [2,'tech'], [3,'viewer']] as [$actorId, $sessionRole]) {
     $denied = $run(['id'=>$actorId,'tenant_id'=>1,'role'=>$sessionRole], $actorSql, $alerts, post: $post);
@@ -307,7 +330,9 @@ foreach ([[1,'tech'], [1,'admin'], [2,'tech'], [3,'viewer']] as [$actorId, $sess
 }
 $saved = $run(['id'=>2,'tenant_id'=>1,'role'=>'admin'], $actorSql, $alerts, post: $post);
 queue_check($saved['status'] === 303 && $saved['ignore_count'] === 1, 'A current administrator saves one client ignore and receives a redirect');
-queue_check($saved['audits'] === [[2, null, 'alert_ignore_ignore', 'id=100 scope=client']], 'A saved client ignore records exactly one success audit');
+queue_check($saved['audits'] === [[2, null, 'alert_ignore_ignore', 'id=100 scope=client closed=2']], 'A saved client ignore records exactly one success audit with the number closed');
+$once = $run($tech, $actorSql, $alerts, post: array_replace($post,['scope'=>'once']));
+queue_check($once['audits'] === [[1,null,'alert_ignore_ignore','id=100 scope=once closed=0']], 'Ignore once audits zero closures');
 queue_check(str_contains($h, 'name="action" value="ignore"><input type="hidden" name="id" value="100">'), 'Same form fields');
 
 $restoreSql = $actorSql . "INSERT INTO alert_ignores (id,tenant_id,scope,agent_id,client_id,alert_id,rule_key,created_by) VALUES
@@ -325,6 +350,32 @@ foreach ([
     queue_check($restored['status'] === 303 && $restored['audits'] === [[1, null, 'alert_ignore_restore', $expectedDetail]],
         'Restore audit records only the ignore id and a recognized scope for ' . json_encode($fields));
 }
+
+eval(alert_test_functions(['alert_default_thresholds','alert_human_resolve_only']));
+$humanMetric = alert_test_human_metric();
+$archiveSql = $actorSql . "INSERT INTO alerts(id,agent_id,rule_key,status,metric_key) VALUES
+    (121,10,'isolated_device_silent','open','host_isolation'),(122,10,'$humanMetric','acked','$humanMetric'),
+    (123,11,'cpu','open','cpu'),(124,20,'cpu','open','cpu'),(125,14,'cpu','acked','cpu');
+    UPDATE agents SET is_archived=1 WHERE id=14;";
+$admin = ['id'=>2,'tenant_id'=>1,'role'=>'admin'];
+$archive = ['action'=>'archive','csrf'=>'synthetic-csrf'];
+$removed = $run($admin,$archiveSql,[],get:['id'=>10],post:$archive);
+queue_check($removed['agents'][10]===1 && $removed['dated']===4
+    && $removed['statuses']===[100=>'resolved',120=>'resolved',121=>'resolved',122=>'resolved',123=>'open',124=>'open',125=>'acked'],
+    'Archive closes ordinary and human-only alerts in this request and leaves every other computer alone');
+queue_check($removed['audits']===[[2,10,'archive','alerts_resolved=4']], 'Archive audits exactly the number it resolved');
+$noAlerts = $run($admin,$archiveSql."DELETE FROM alerts WHERE agent_id=10",[],get:['id'=>10],post:$archive);
+queue_check($noAlerts['agents'][10]===1 && $noAlerts['audits']===[[2,10,'archive','alerts_resolved=0']], 'An empty computer can be archived');
+foreach ([[$tech,10],[$admin,20]] as [$actor,$target]) {
+    $denied = $run($actor,$archiveSql,[],get:['id'=>$target],post:$archive);
+    queue_check($denied['agents'][$target]===0 && $denied['dated']===0 && $denied['statuses'][120]==='acked'
+        && $denied['audits']===[], 'Refused archive changes no computer or incident');
+    queue_check($target===20 ? $denied['status']===404 : str_contains($denied['flash'][1],'Only admins'), 'Foreign and non-admin archive refusals remain explicit');
+}
+$noChange = $run($admin,$archiveSql."CREATE TRIGGER no_archive BEFORE UPDATE OF is_archived ON agents BEGIN SELECT RAISE(IGNORE); END;",[],get:['id'=>10],post:$archive);
+queue_check(str_contains($noChange['flash'][1],'changed ownership') && $noChange['dated']===0 && $noChange['audits']===[], 'A zero-row archive refuses without resolving anything');
+$rolledBack = $run($admin,$archiveSql."CREATE TRIGGER fail_resolve BEFORE UPDATE OF status ON alerts WHEN OLD.id=120 BEGIN SELECT RAISE(ABORT,'fixture resolve failure'); END;",[],get:['id'=>10],post:$archive);
+queue_check($rolledBack['status']===500 && $rolledBack['agents'][10]===0 && $rolledBack['dated']===0 && $rolledBack['audits']===[], 'A failed resolve rolls back the archive and all closures');
 
 // The view links sit under the list and keep their names.
 queue_check(substr_count($h, 'aria-current="page"') === 1 && preg_match('/<a href="work_queue\.php" aria-current="page">Current work <span>5<\/span><\/a>/', $h) === 1, 'Current work is the current view');
@@ -376,6 +427,7 @@ $ignored = $sql . "INSERT INTO alert_ignores (tenant_id,scope,agent_id,client_id
 $r = $run($tech, $ignored, $alerts, $patch, false, ['view' => 'ignored']);
 $h = $r['html'];
 queue_check(str_contains($h, 'Decisions apply to everyone on your team.') && !str_contains($h, 'tenant'), 'The ignored list speaks of the team, not the tenant');
+queue_check(str_contains($h,'closes matching alerts') && str_contains($h,'until you restore') && str_contains($h,'until it clears'), 'The ignored view explains the standing and one-time choices');
 queue_check(str_contains($h, '<strong title="Rule: disk_pct:C:">Storage space needs a check (C:)</strong>') && str_contains($h, '<span>FRONTDESK-02, this computer</span>'), 'A known alert type has a plain name and a named computer');
 queue_check(str_contains($h, '<strong title="Rule: custom_backup_age_hours">custom_backup_age_hours</strong>') && str_contains($h, '<span>Tanner Engineering, every computer of this client</span>'), 'A custom rule keeps its own name; a client decision names the client');
 queue_check(substr_count($h, 'attention-ignored-rule') === 2 && !str_contains($h, 'BAYSIDE'), "Workspace 2's decision is not listed");

@@ -108,6 +108,9 @@ mp_page_head('Help', ['summary' => 'Step-by-step guides for Milepost, the Safeha
     <?php endif; ?>
     <?php if ($section === 'customer'): ?><p class="muted"><?= e(mp_help_customer_audience($article['audience'])) ?></p><?php endif; ?>
     <?= mp_help_body_html($article['body']) ?>
+    <?php if ($section === 'milepost' && $article['id'] === 'mp-needs-attention'): ?>
+    <p><strong>Ignoring alerts in Milepost.</strong> Ignore once hides one alert until it clears. Ignoring for a computer or client closes matching alerts and stops new ones until you restore the rule. Alerts that need a person stay open while hidden. Closed alerts stay in history. After Restore, monitoring can raise a fresh alert at the next check if the problem continues.</p>
+    <?php endif; ?>
     <?php if ($votes !== null): $vote = $votes[$article['id']] ?? null; ?>
     <fieldset class="mp-help-vote">
       <legend>Was this helpful?</legend>

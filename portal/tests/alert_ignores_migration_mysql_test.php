@@ -42,15 +42,15 @@ try {
     // Exercise the actual alerts_list reader against more ignored records than its UI limit.
     $pdo->exec("ALTER TABLE agents ADD hostname VARCHAR(40) DEFAULT 'PC',ADD display_name VARCHAR(40) DEFAULT '';ALTER TABLE users ADD username VARCHAR(40) DEFAULT 'operator'");
     $pdo->exec("ALTER TABLE alerts ADD metric_key VARCHAR(80) DEFAULT '',ADD instance VARCHAR(80) DEFAULT '',ADD severity VARCHAR(20) DEFAULT 'warning',ADD threshold FLOAT,ADD trigger_value FLOAT,ADD last_val FLOAT,ADD message VARCHAR(100) DEFAULT 'Synthetic',ADD opened_at DATETIME DEFAULT CURRENT_TIMESTAMP,ADD acked_at DATETIME,ADD resolved_at DATETIME,ADD acked_by INT");
-    check(alert_ignore_save($pdo,1,100,'device',1),'device ignore before cap');
-    for($i=300;$i<520;$i++)$pdo->exec("INSERT INTO alerts(id,agent_id,rule_key,status) VALUES($i,10,'offline','open')");
-    $pdo->exec("INSERT INTO alerts(id,agent_id,rule_key,status,opened_at) VALUES(1000,10,'disk_pct:C:','open','2020-01-01 00:00:00')");
     $fixture=sys_get_temp_dir().'/mp-ignore-reader-'.bin2hex(random_bytes(5));mkdir($fixture);
     try {
         copy(__DIR__.'/../lib/alerts.php',$fixture.'/alerts.php');
         copy(__DIR__.'/../lib/alert_rule_keys.php',$fixture.'/alert_rule_keys.php');
         foreach(['bootstrap','policy','svc_notify','tenancy'] as $name)file_put_contents($fixture.'/'.$name.'.php','<?php');
         require $fixture.'/alerts.php';
+        check(alert_ignore_save($pdo,1,100,'device',1),'device ignore before cap');
+        for($i=300;$i<520;$i++)$pdo->exec("INSERT INTO alerts(id,agent_id,rule_key,status) VALUES($i,10,'offline','open')");
+        $pdo->exec("INSERT INTO alerts(id,agent_id,rule_key,status,opened_at) VALUES(1000,10,'disk_pct:C:','open','2020-01-01 00:00:00')");
         $visible=alerts_list('active',5,true);
         check(count($visible)===1&&(int)$visible[0]['id']===1000,'ignored alerts cannot starve actionable rows before LIMIT');
         $all=alerts_list('all',5);

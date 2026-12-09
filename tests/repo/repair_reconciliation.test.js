@@ -82,7 +82,7 @@ test('assignment continuity is one audited move and follows actual lifecycle act
   assert.match(resetHelper,/script_run_retry_transaction\(/);
   assert.match(resetHelper,/mp_audit_write\(\$pdo, tenant_require\(\), \$actorId, \$agentId, 'token_reset', '', null, true\)/,
     'actual administrator lifecycle token_reset remains a required audit in the called helper');
-  assert.match(page,/audit\(\(int\)\$user\['id'\], \$id, 'archive', ''\)/);
+  assert.match(page,/audit\(\(int\)\$user\['id'\], \$id, 'archive', 'alerts_resolved=' \. \$resolved\)/);
   for(const action of ['token_reset','archive']) {
     assert.ok(helper.includes(`'${action}'`),`lifecycle ${action} invalidates continuity`);
   }

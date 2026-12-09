@@ -1,6 +1,6 @@
 <?php
 /**
- * Phase 6 build 6.0a — script-signal alerts: portal unit tests. CLI only. HERMETIC and DB-FREE.
+ * Phase 6 build 6.0a — script-signal alerts: hermetic portal tests. CLI only, SQLite for ignores.
  *
  *   php portal/tests/script_signal_test.php
  *
@@ -32,7 +32,13 @@ function alert_enqueue(PDO $pdo, int $alertId, string $event, array $extraEmailT
 function svc_notify_alert_event(PDO $pdo, int $alertId, string $event): void {
     $GLOBALS['calls'][] = ['svc', $alertId, $event];
 }
+function tenant_require(): int { return 1; }
+function mp_active_tenant_write(PDO $pdo, int $tenantId, callable $write): mixed { return $write($pdo); }
+function tenant_prepare(PDO $pdo,string $sql,?int $tenantId=null): PDOStatement { return $pdo->prepare($sql); }
 
+require_once dirname(__DIR__) . '/lib/alert_ignore.php';
+require_once __DIR__.'/fixtures/alert_functions.php';
+eval(alert_test_functions(['alert_human_resolve_only']));
 require_once dirname(__DIR__) . '/lib/script_signal.php';
 
 $PASS = 0; $FAIL = 0;
@@ -75,6 +81,12 @@ final class SigPdo extends PDO
     /** @var list<mixed> */ public array $fetchQueue = [];
     /** @var list<mixed> */ public array $columnQueue = [];
     public function __construct() {}   // never a real connection
+    public function getAttribute(int $attribute): mixed { return $attribute === PDO::ATTR_DRIVER_NAME ? 'sqlite' : null; }
+    public function query(string $query, ?int $fetchMode = null, mixed ...$fetchModeArgs): PDOStatement|false
+    {
+        if (!str_contains($query, 'sqlite_master')) throw new LogicException('Unexpected metadata query');
+        return new SigStmt($this, $query); // empty column queue: the optional table is absent
+    }
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
         return new SigStmt($this, $query);
@@ -112,13 +124,34 @@ t('K: an errored run is inert (no state read, no writes, no lifecycle calls)',
 /* ── 3. A finding opens exactly once; a repeat refreshes without re-paging. ──────────────────── */
 $pdo = $reset();
 $pdo->fetchQueue = [['schedule_id' => 7, 'script_id' => 13]];
-$pdo->columnQueue = [false];   // no open alert
+$pdo->columnQueue = [null];    // owned computer, no open alert
 script_signal_handle_completion($pdo, 10, 5, 'done', "REBOOT PENDING. Reasons: CBS\nMP-ALERT: Reboot pending — CBS");
 $c = $GLOBALS['calls'];
 t('L: a new finding inserts the alert with the signal identity',
     ($c[0] ?? null) === ['insert', 5, 'script_signal', 'script#13', 'schedule#7', 'warning', 'gte', 1.0, 1.0, 'Reboot pending — CBS']);
 t('M: open choreography = insert → enqueue(open) → svc(opened)',
     ($c[1] ?? null) === ['enqueue', 555, 'open'] && ($c[2] ?? null) === ['svc', 555, 'opened'] && count($c) === 3);
+
+$GLOBALS['calls'] = [];
+$db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
+$db->exec("CREATE TABLE script_dispatch_links(job_id INT,schedule_id INT,script_id INT);
+    CREATE TABLE agents(id INT,tenant_id INT,client_id INT,is_archived INT);
+    CREATE TABLE alerts(id INT,agent_id INT,rule_key TEXT,instance TEXT,status TEXT);
+    CREATE TABLE alert_ignores(tenant_id INT,scope TEXT,agent_id INT,client_id INT,rule_key TEXT,restored_at TEXT);
+    INSERT INTO script_dispatch_links VALUES(10,7,13);
+    INSERT INTO agents VALUES(6,1,9,0);
+    INSERT INTO alert_ignores VALUES(1,'device',6,NULL,'script_signal',NULL)");
+script_signal_handle_completion($db, 10, 6, 'done', 'MP-ALERT: Reboot pending');
+t('A finding covered by a device ignore neither opens nor notifies', $GLOBALS['calls'] === []);
+$db->exec("UPDATE alert_ignores SET restored_at=CURRENT_TIMESTAMP");
+script_signal_handle_completion($db, 10, 6, 'done', 'MP-ALERT: Reboot pending');
+t('The next finding after restore uses the normal open path', array_column($GLOBALS['calls'],0) === ['insert','enqueue','svc']);
+
+$pdo = $reset();
+$pdo->fetchQueue = [['schedule_id' => 7, 'script_id' => 13]];
+$pdo->columnQueue = [false];   // no active computer in the current tenant
+script_signal_handle_completion($pdo, 10, 5, 'done', 'MP-ALERT: Reboot pending');
+t('A late finding after removal cannot reopen an incident', $GLOBALS['calls'] === []);
 
 $pdo = $reset();
 $pdo->fetchQueue = [['schedule_id' => 7, 'script_id' => 13]];
@@ -142,7 +175,7 @@ t('O: a clean run resolves with resolve → enqueue(resolve) → svc(resolved)',
 
 $pdo = $reset();
 $pdo->fetchQueue = [['schedule_id' => 7, 'script_id' => 13]];
-$pdo->columnQueue = [false];
+$pdo->columnQueue = [null];
 script_signal_handle_completion($pdo, 13, 5, 'done', 'No reboot pending.');
 t('P: a clean run with nothing open does nothing',
     count($pdo->executed) === 2 && $GLOBALS['calls'] === []);

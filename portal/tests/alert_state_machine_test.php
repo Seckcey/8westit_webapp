@@ -66,7 +66,7 @@ if (!@mkdir($root, 0700, true)
 echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
-foreach (['bootstrap.php', 'policy.php', 'alerts.php', 'alert_rule_keys.php', 'alert_dependency.php', 'tenancy.php'] as $f) {
+foreach (['bootstrap.php', 'policy.php', 'alerts.php', 'alert_ignore.php', 'alert_rule_keys.php', 'alert_dependency.php', 'tenancy.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
 $php = "<?php\nreturn " . var_export([
@@ -110,6 +110,8 @@ final class MpTestPdo extends PDO
 $pdo = new MpTestPdo('sqlite::memory:');
 $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
 $pdo->exec("CREATE TABLE tenants (id INTEGER PRIMARY KEY, status TEXT NOT NULL)");
+$pdo->exec("CREATE TABLE alert_ignores (id INTEGER PRIMARY KEY,tenant_id INT,scope TEXT,agent_id INT,client_id INT,alert_id INT,rule_key TEXT,restored_at TEXT,restored_by INT)");
+$pdo->exec("CREATE TABLE users (id INTEGER PRIMARY KEY,tenant_id INT,role TEXT,is_active INT)");
 $pdo->exec("CREATE TABLE agents (id INTEGER PRIMARY KEY, hostname TEXT, display_name TEXT,
             client_id INT, is_archived INT DEFAULT 0, last_seen_at TEXT,
             tenant_id INT NOT NULL DEFAULT 1)");
@@ -273,6 +275,18 @@ $printSample(90,0);
 check(mp_alert_row($pdo,1,$rule)['status']==='open','E5 one zero leaves the print alert open');
 $jittered(105,0);
 check(mp_alert_row($pdo,1,$rule)['status']==='resolved','E6 a second zero 14 minutes 30 seconds later clears the print alert');
+
+$pdo->exec("INSERT INTO users VALUES(7,1,'tech',1);
+    INSERT INTO agents(id,hostname) VALUES(3,'IGNORED-PC');
+    INSERT INTO alert_ignores(id,tenant_id,scope,agent_id,rule_key) VALUES(1,1,'device',3,'cpu')");
+alerts_evaluate($pdo,3,[['cpu','',99]],$T0);
+alerts_evaluate($pdo,3,[['cpu','',98]],mp_t($T0,10));
+$state = $pdo->query("SELECT * FROM alert_state WHERE agent_id=3 AND rule_key='cpu'")->fetch(PDO::FETCH_ASSOC);
+check(mp_alert_count($pdo,3,'cpu')===0 && $state['breach_level']==='critical' && $state['breach_since']===$T0
+    && $state['last_eval_at']===mp_t($T0,10) && (float)$state['last_val']===98.0,'F1 a standing ignore preserves sustained breach evidence without opening');
+check(alert_ignore_restore($pdo,1,1,7) && mp_alert_count($pdo,3,'cpu')===0,'F2 restore does not itself open an alert');
+alerts_evaluate($pdo,3,[['cpu','',99]],mp_t($T0,11));
+check(mp_alert_count($pdo,3,'cpu')===1 && mp_alert_row($pdo,3,'cpu')['opened_at']===mp_t($T0,11),'F3 the next sample opens once without a second sustain window');
 /* ── result ─────────────────────────────────────────────────────────────────────────────────── */
 echo "\n" . ($fail === 0 ? 'ALERT STATE MACHINE TESTS PASSED' : 'ALERT STATE MACHINE TESTS FAILED') . " ($pass pass, $fail fail)\n";
 exit($fail === 0 ? 0 : 1);

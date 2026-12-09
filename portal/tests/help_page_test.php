@@ -241,6 +241,11 @@ PHP);
     [, $html] = help_test_request($dir, 'tech');
     help_check(help_values(help_dom($html), '//article/@id') === ['id-needle', 'sh-support', 'co-shared']
         && !str_contains($html, 'Help is unavailable right now.'), 'a valid empty staff index still serves all non-legacy customer guides');
+    help_test_install($root, 'staff', [help_test_row('mp-needs-attention','milepost',['technician'],1)]);
+    [, $html] = help_test_request($dir, 'tech');
+    $guide = help_values(help_dom($html), '//article[@id="mp-needs-attention"]')[0];
+    help_check(str_contains($guide,'closes matching alerts') && str_contains($guide,'at the next check')
+        && str_contains($guide,'until it clears'), 'Needs attention explains standing ignores, Restore and Ignore once on the guide itself');
     $many = [];
     for ($i = 1; $i <= 12; $i++) $many[] = help_test_row('mp-guide-'.$i, 'milepost', ['technician'], $i, ['title' => 'Needle guide '.$i]);
     help_test_install($root, 'staff', $many);

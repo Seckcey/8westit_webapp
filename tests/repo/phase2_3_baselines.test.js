@@ -96,6 +96,9 @@ test('baseline-driven ALERTING stays gated (renegotiated 2026-07-19: Phase 2.3 s
   // The sweep must flow through the EXISTING engine primitives — no parallel alert writer.
   const sweep = CRON.slice(CRON.indexOf('1c) Baseline-anomaly sweep'), CRON.indexOf('2) Drain the delivery outbox'));
   assert.ok(sweep.length > 0, 'the 1c sweep section must exist between reminders and the outbox drain');
+  const open = sweep.slice(sweep.indexOf("foreach ($dec['open']"), sweep.indexOf('$sweepResolved ='));
+  assert.ok(open.includes('alert_ignore_blocks_open(') && open.indexOf('alert_ignore_blocks_open(') < open.indexOf('alert_insert('),
+    'a standing ignore is checked before opening a baseline incident');
   for (const primitive of ['mp_baseline_alert_decisions(', 'alert_insert(', 'alert_enqueue(', 'alert_resolve(',
                            'maintenance_active_for_agent(', 'alert_dependency_reason(']) {
     assert.ok(sweep.includes(primitive), `the sweep must route through ${primitive}`);

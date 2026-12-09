@@ -21,15 +21,17 @@ if ($action === 'ignore' && $scope === 'client') {
 }
 $tid = tenant_require();
 $actorId = (int)$user['id'];
+$closed = 0;
 try {
     $ok = $action === 'restore'
         ? alert_ignore_restore(db(),$tid,$id,$actorId)
-        : ($action === 'ignore' && !$clientScopeDenied && alert_ignore_save(db(),$tid,$id,$scope,$actorId,$clientScopeDenied));
+        : ($action === 'ignore' && !$clientScopeDenied && alert_ignore_save(db(),$tid,$id,$scope,$actorId,$clientScopeDenied,$closed));
     if ($clientScopeDenied) {
         audit($actorId, null, 'alert_ignore_denied', 'id=' . $id . ' scope=client');
     } elseif ($ok) {
         $detail = 'id=' . $id;
         if ($scope !== '') $detail .= ' scope=' . $scope;
+        if ($action === 'ignore') $detail .= ' closed=' . $closed;
         audit($actorId, null, 'alert_ignore_' . $action, $detail);
     }
 } catch (Throwable $e) { $ok = false; }
