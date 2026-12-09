@@ -298,7 +298,7 @@ function mp_term_key_id(string $termKeyHex): string
  *                             current key is sent, so the next heartbeat can report the right id.
  * Returns [capabilities, key to send or ''].
  */
-function mp_term_heartbeat_key(array $caps, $reportedId, string $termKeyHex, string $platform = 'windows'): array
+function mp_term_heartbeat_key(array $caps, $reportedId, string $termKeyHex, string $platform): array
 {
     $windows = ['terminal_v2', 'terminal_v2_capable'];
     $linux = ['linux_terminal', 'linux_terminal_key'];
@@ -384,10 +384,10 @@ function mp_term_mint_grant_v3(string $termKeyHex, int $agentId, int $userId, in
         || max($agentId, $userId, $tenantId) > 9007199254740991 || $now > 9007199254740991 - MP_TERM_GRANT_TTL) return '';
     $fields = implode('.', [$agentId, $userId, $tenantId, $mode, $role, $snonce, $now + MP_TERM_GRANT_TTL]);
     $payload = 'v2.' . $fields;
-    require_once __DIR__ . '/native_update.php';
     try {
+        require_once __DIR__ . '/native_update.php';
         $signature = MpNativeAuthority::linuxTerminal($payload, $authority, $portalRoot);
-    } catch (RuntimeException | InvalidArgumentException $e) {
+    } catch (Throwable) {
         return '';
     }
     return 'v3.' . $fields . '.' . hash_hmac('sha256', $payload, $key) . '.' . $signature;

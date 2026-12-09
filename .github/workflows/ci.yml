@@ -113,6 +113,13 @@ jobs:
           php -v | head -n 1
           php -r 'exit(PHP_MAJOR_VERSION === 8 && PHP_MINOR_VERSION === 3 ? 0 : 1);'
           git ls-files -z 'portal/**/*.php' | xargs -0 -n1 php -l > /dev/null
+      - name: Set up Go for the release and terminal signature tests
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.26.10
+          cache-dependency-path: agent-mac/go.mod
+      - name: Check portal signatures against both shipped release verifiers
+        run: time -p php portal/tests/native_operations_test.php --go-verifier
       - name: PHP tests (no database, or SQLite)
         run: |
           php portal/tests/help_catalog_test.php
@@ -156,7 +163,6 @@ jobs:
           php portal/tests/linux_installer_test.php
           php portal/tests/macos_health_test.php
           php portal/tests/android_management_test.php
-          php portal/tests/native_operations_test.php
           php portal/tests/endpoint_view_test.php
           php portal/tests/native_release_config_test.php
           php portal/tests/android_operations_test.php

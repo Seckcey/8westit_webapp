@@ -88,8 +88,8 @@ $capJson = '';
 $termKeyToSend = '';
 $capabilityStorageKey = 'capabilities_json';
 // The token-rotation marker (lib/rt_hello.php) is enroll.php's alone. It is honoured only while
-// the agent does not report a version below hello v2: an older build sends its raw token to the RT
-// backend again. In that case the stored marker is revoked here, whatever else this heartbeat says.
+// the stored platform and reported version support hello v2. An unknown platform cannot retain
+// the marker, and an older build may send its raw token to the RT backend again.
 $storedCaps  = $agent['capabilities_json'] ?? null;
 $rotated     = mp_heartbeat_rotated($storedCaps, $ver, $platform);
 $revokeMarker = mp_token_rotated($storedCaps) && !$rotated;

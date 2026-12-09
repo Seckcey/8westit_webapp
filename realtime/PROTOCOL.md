@@ -10,8 +10,10 @@ This document describes the agent WebSocket, its service-authenticated portal ca
 
 ## 1. Where this channel sits
 
-The existing HTTPS polling channel continues independently of WebSocket availability. Interactive
-terminals require a live connection. The diagram shows the original Windows agent topology.
+There are three trust zones. Real-time is **purely additive** — the existing HTTPS polling
+channel is never removed, and every real-time feature degrades to polling.
+The interactive terminal is the one existing exception. It requires a live socket, closes on
+socket loss and requires a new administrator open. The diagram shows the original Windows agent topology.
 
 ```
   ┌──────────────┐  (1) HTTPS poll (UNCHANGED)   ┌───────────────────────────┐
@@ -485,4 +487,5 @@ double-execute.
 - **No lost commands** — per-agent backend outbox; undeliverable RT jobs are requeued to `poll`.
 - **No DB overload** — live data stays in backend memory; only batched, rate-capped, throttled
   snapshots reach HostGator — fewer writes than today's polling.
-- **Polling continues during an outage.** Jobs with a polling path remain available. Interactive terminals close on socket loss and require a new administrator open.
+- **No hard dependency on real-time** — every RT feature has a polling fallback; the PHP portal
+  + MySQL remain the single source of truth at all times. The interactive terminal exception is described in section 1.

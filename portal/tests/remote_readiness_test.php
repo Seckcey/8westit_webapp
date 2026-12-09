@@ -470,8 +470,8 @@ rr_check(str_contains($heartbeat, "'provider=rustdesk change=device_id'")
 require_once __DIR__ . '/../lib/rt_hello.php';
 rr_check(str_contains($enroll, 'capabilities_json=?, rustdesk_status_json=NULL')
     && str_contains($enroll, '$enrollCaps = mp_enroll_capabilities_json($ver, mp_platform_from_os_name($osName));')
-    && mp_enroll_capabilities_json('1.26.24') === null
-    && mp_enroll_capabilities_json('1.27.0') === json_encode([MP_TOKEN_ROTATED_MARKER]),
+    && mp_enroll_capabilities_json('1.26.24', 'windows') === null
+    && mp_enroll_capabilities_json('1.27.0', 'windows') === json_encode([MP_TOKEN_ROTATED_MARKER]),
     'G5 reattachment clears both old capabilities and old remote generation');
 rr_check(substr_count($helper, 'tenant_id=?') >= 2 && str_contains($helper, 'MAX(id) AS latest_id')
     && str_contains($helper, 'LIMIT') === false,

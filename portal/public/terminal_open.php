@@ -121,8 +121,9 @@ if ($confirm === null || !mp_term_confirm_matches($agent, $confirm)) {
 $isLinux = mp_agent_platform($agent) === 'linux';
 $termKey    = mp_term_agent_key($agent);
 if ($isLinux) {
-    if (!mp_term_linux_ready($agent)) json_err('This Linux computer is not ready for a root terminal. Check its agent, local terminal setting and token rotation.', 409);
-    if (!mp_term_linux_holds_key($agent, $termKey)) json_err('This Linux computer has not confirmed its current terminal key.', 409);
+    if ($mode !== 'system') json_err('Choose the administrator shell on this Linux computer.', 400);
+    if (!mp_term_linux_ready($agent)) json_err('Update the Linux agent, turn on the terminal in the computer’s local settings, and wait for its next check-in.', 409);
+    if (!mp_term_linux_holds_key($agent, $termKey)) json_err('Wait for this computer’s next check-in, then try opening the terminal again.', 409);
     $signedOpen = true;
 } else {
     if (!mp_agent_supports_capability($agent, 'terminal')) {
@@ -157,20 +158,26 @@ audit($uid, $agentId, 'terminal_open', mp_term_audit_open_detail($mode, $cols, $
 
 $now    = time();
 if ($isLinux) {
-    $authority = cfg('native_agent_management', []);
-    $grant = mp_term_mint_grant_v3($termKey, $agentId, $uid, $tenantId, $mode, $role, $snonce, $now,
-        is_array($authority) ? $authority : [], dirname(__DIR__));
-    if ($grant === '') {
+    try {
+        $authority = cfg('native_agent_management', []);
+        $grant = mp_term_mint_grant_v3($termKey, $agentId, $uid, $tenantId, $mode, $role, $snonce, $now,
+            is_array($authority) ? $authority : [], dirname(__DIR__));
+        if ($grant === '') $ticket = '';
+        else $ticket = mp_term_mint_ticket($secret, $agentId, $tenantId, $snonce, $now);
+    } catch (Throwable) {
+        $ticket = '';
+    }
+    if ($ticket === '') {
         audit($uid, $agentId, 'terminal_close', mp_term_audit_close_detail($mode, 'error', 0));
-        json_err('The Linux terminal signing authority is unavailable on this portal.', 503);
+        json_err('Terminal signing is unavailable. Ask your portal administrator to check the signing configuration.', 503);
     }
 } else {
     $grant = $signedOpen
         ? mp_term_mint_grant_v2($termKey, $agentId, $uid, $tenantId, $mode, $role, $snonce, $now)
         : mp_term_mint_grant((string) ($agent['auth_token_hash'] ?? ''), $agentId, $uid, $tenantId, $snonce, $now);
+    $ticket = mp_term_mint_ticket($secret, $agentId, $tenantId, $snonce, $now);
+    if ($grant === '' || $ticket === '') json_err('Could not mint the terminal session grant.', 500);
 }
-$ticket = mp_term_mint_ticket($secret, $agentId, $tenantId, $snonce, $now);
-if ($grant === '' || $ticket === '') json_err('Could not mint the terminal session grant.', 500);
 
 // Hand the grant to the backend over the existing service-signed channel (spec §4). The backend
 // resolves the agent's live socket, emits term_open, and answers after term_open_ack (10 s cap) —

@@ -77,7 +77,7 @@ type updateWatchdogHooks struct {
 
 func productionWatchdogHooks() updateWatchdogHooks {
 	return updateWatchdogHooks{Now: time.Now, Restart: restartMacAgent, ValidateRootFile: platformValidateRootManagedFile,
-		Verify: verifyNativeManifestEnvelope, Copy: copyFileAtomic, LiveVersion: readMacAgentVersion}
+		Verify: nativeUpdateKeyReader(loadNativeUpdateKey).verifyNativeManifestEnvelope, Copy: copyFileAtomic, LiveVersion: readMacAgentVersion}
 }
 
 func newUpdateNonce() (string, error) {

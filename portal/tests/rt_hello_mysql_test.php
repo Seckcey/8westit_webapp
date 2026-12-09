@@ -17,6 +17,7 @@
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
+require_once __DIR__ . '/require_nonroot_signer.php';
 require_once __DIR__ . '/sql_file.php';
 $host=(string)getenv('MILEPOST_TEST_DB_HOST');$user=(string)getenv('MILEPOST_TEST_DB_USER');
 $pass=(string)getenv('MILEPOST_TEST_DB_PASS');$base=(string)getenv('MILEPOST_TEST_DB_NAME');
@@ -166,6 +167,19 @@ au_check(rth_caps($idPre) === ['token_rotated_v2'], 'fixture: a rotated agent');
 rth_beat($pre['token'], ['agent_version'=>'1.27.0-beta', 'capabilities'=>['terminal','terminal_v2_capable']]);
 au_check(!in_array('token_rotated_v2', rth_caps($idPre), true) && rth_audits($idPre, 'token_rotation_revoked') === ['reason=version_unknown'],
     'a pre-release version tag drops the marker and is audited');
+
+$uidUnknown = '00000000-0000-4000-8000-000000000311';
+$unknown = rth_enroll($uidUnknown, '1.27.0');
+$idUnknown = rth_id($uidUnknown);
+au_check(rth_caps($idUnknown) === ['token_rotated_v2'], 'the unrecognized-platform case starts with a stored marker');
+$p->prepare('UPDATE agents SET os_name=? WHERE id=?')->execute(['Unclassified device', $idUnknown]);
+$unknownReport = ['agent_version'=>'1.27.0', 'capabilities'=>['token_rotated_v2', 'terminal_v2_capable', 'linux_terminal_key']];
+$r = rth_beat($unknown['token'], $unknownReport);
+au_check(($r['ok'] ?? false) && !isset($r['terminal_key']) && !isset($r['rotate_token'])
+    && !in_array('token_rotated_v2', rth_caps($idUnknown), true), 'an unrecognized os_name cannot keep the marker or receive a terminal key');
+rth_beat($unknown['token'], $unknownReport);
+au_check(rth_audits($idUnknown, 'token_rotation_revoked') === ['reason=platform_unknown'],
+    'the stored unrecognized platform is audited once even when the reported version is current');
 
 /* ── the data-folder report is recorded once a day ── */
 rth_beat($new['token'], ['agent_version'=>'1.27.0', 'data_acl'=>'failed']);

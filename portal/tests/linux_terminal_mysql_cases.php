@@ -53,6 +53,9 @@ $setCaps = static function (int $id, array $caps) use ($p): void {
     $p->prepare('UPDATE agents SET capabilities_json=? WHERE id=?')->execute([json_encode($caps), $id]);
 };
 $ready = rth_caps($linuxId);
+$r = $openLinux(['mode'=>'user'], ['MP_TEST_BEFORE_PRESENCE'=>'1']);
+au_check(empty($r['ok']) && !isset($r['ticket']) && rth_audits($linuxId, 'terminal_open') === []
+    && rth_audits($linuxId, 'terminal_close') === [], 'a refused Linux shell mode writes no open or close row');
 $r = $openLinux();
 au_check(($r['ok'] ?? false) && isset($r['ticket'], $r['session_ref']) && !isset($r['grant']), 'a Linux admin open returns only the browser ticket and session metadata');
 au_check(rth_audits($linuxId, 'terminal_opened') === ['mode=system proof=signed'], 'the verified Linux ack is audited');

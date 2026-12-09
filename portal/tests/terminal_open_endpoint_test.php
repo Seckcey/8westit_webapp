@@ -26,7 +26,7 @@ mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/terminal_open.php', $root . '/public/terminal_open.php');
 copy(__DIR__ . '/../lib/terminal_grant.php', $root . '/lib/terminal_grant.php');
 copy(__DIR__ . '/../lib/rt_hello.php', $root . '/lib/rt_hello.php');
-$written = ['public/terminal_open.php', 'lib/terminal_grant.php', 'lib/rt_hello.php', 'lib/auth.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/capabilities.php', 'run.php'];
+$written = ['public/terminal_open.php', 'lib/terminal_grant.php', 'lib/rt_hello.php', 'lib/native_update.php', 'lib/auth.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/capabilities.php', 'run.php'];
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);
@@ -232,5 +232,36 @@ term_check(array_column($r['audits'], 'action') === ['terminal_open', 'terminal_
     'and the close is audited as ack_invalid');
 $r = $run($v2 + ['post' => $open, 'ack' => '', 'close_ok' => false]);
 term_check(array_column($r['audits'], 'action') === ['terminal_open', 'terminal_close', 'terminal_close_unconfirmed'], 'a close the backend did not confirm is recorded');
+
+require_once __DIR__ . '/../lib/terminal_grant.php';
+require_once __DIR__ . '/../lib/rt_hello.php';
+file_put_contents($root . '/lib/native_update.php', <<<'PHP'
+<?php
+final class MpNativeAuthority {
+    public static function linuxTerminal(string $payload, array $authority, string $portalRoot): string {
+        $GLOBALS['T']['sign_attempts'] = 1;
+        throw new Error('test-only signer detail');
+    }
+}
+PHP);
+$kid = mp_term_key_id(mp_term_key_hex($seed, 42, $agent['auth_token_hash']));
+$linuxCaps = ['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key', 'token_rotated_v2', MP_LINUX_TERM_KEY_RECEIPT . $kid];
+$linux = ['agent' => ['os_name' => 'linux', 'capabilities_json' => json_encode($linuxCaps)] + $agent,
+    'caps' => $linuxCaps, 'cfg' => $v2['cfg']];
+$r = $run($linux + ['post' => ['mode' => 'user'] + $open]);
+term_check($r['status'] === 400 && str_contains($r['body']['error'], 'shell')
+    && $r['audits'] === [] && $r['rt_calls'] === [] && !isset($r['sign_attempts']),
+    'a Linux user-shell request is refused before audit, signing or dispatch');
+$r = $run(['caps' => ['linux_realtime_ws'], 'post' => $open] + $linux);
+term_check($r['status'] === 409 && str_contains($r['body']['error'], 'local settings') && str_contains($r['body']['error'], 'check-in'),
+    'an unready Linux computer gives local recovery steps');
+$r = $run(['agent' => ['capabilities_json' => '["token_rotated_v2"]'] + $linux['agent'], 'post' => $open] + $linux);
+term_check($r['status'] === 409 && str_contains($r['body']['error'], 'next check-in'), 'a missing key receipt tells the administrator when to retry');
+$r = $run($linux + ['post' => $open]);
+term_check(($r['sign_attempts'] ?? 0) === 1 && $r['status'] === 503 && $r['warnings'] === [] && $r['rt_calls'] === []
+    && $r['body'] === ['ok' => false, 'error' => 'Terminal signing is unavailable. Ask your portal administrator to check the signing configuration.'],
+    'a non-Runtime signer error returns only a plain refusal before dispatch');
+term_check(array_column($r['audits'], 'action') === ['terminal_open', 'terminal_close']
+    && $r['audits'][1]['detail'] === 'mode=system reason=error duration=0', 'the failed Linux mint closes exactly its open audit pair');
 
 echo "Terminal open endpoint: $count checks passed\n";

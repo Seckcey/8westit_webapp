@@ -37,11 +37,11 @@ hello_check(mp_rt_hello_uid_ok($uid) && !mp_rt_hello_uid_ok('') && !mp_rt_hello_
 hello_check(strpos($cred, $digest) === false && strpos($cred, substr($digest, 0, 16)) === false, 'the credential does not reveal the token hash');
 
 // The rotation marker.
-hello_check(mp_enroll_capabilities_json('1.27.0') === '["token_rotated_v2"]', 'enrolling 1.27.0 records the marker');
-hello_check(mp_enroll_capabilities_json('1.30.2') === '["token_rotated_v2"]', 'enrolling a later version records the marker');
-hello_check(mp_enroll_capabilities_json('1.26.24') === null, 'an older version stores NULL, as before');
-hello_check(mp_enroll_capabilities_json('') === null && mp_enroll_capabilities_json('1.27.0-beta') === null
-    && mp_enroll_capabilities_json('9') === null, 'an unparseable version never gets the marker');
+hello_check(mp_enroll_capabilities_json('1.27.0', 'windows') === '["token_rotated_v2"]', 'enrolling 1.27.0 records the marker');
+hello_check(mp_enroll_capabilities_json('1.30.2', 'windows') === '["token_rotated_v2"]', 'enrolling a later version records the marker');
+hello_check(mp_enroll_capabilities_json('1.26.24', 'windows') === null, 'an older version stores NULL, as before');
+hello_check(mp_enroll_capabilities_json('', 'windows') === null && mp_enroll_capabilities_json('1.27.0-beta', 'windows') === null
+    && mp_enroll_capabilities_json('9', 'windows') === null, 'an unparseable version never gets the marker');
 hello_check(mp_token_rotated('["token_rotated_v2"]') && mp_token_rotated('["exec","token_rotated_v2"]'), 'a stored marker is seen');
 hello_check(!mp_token_rotated(null) && !mp_token_rotated('') && !mp_token_rotated('[]') && !mp_token_rotated('{"token_rotated_v2":1}')
     && !mp_token_rotated('not json'), 'nothing else counts as the marker');
@@ -53,47 +53,50 @@ hello_check(mp_heartbeat_keep_rotation(['token_rotated_v2', 'token_rotated_v2'],
 hello_check(mp_heartbeat_keep_rotation([], false) === [], 'no stored marker, none added');
 
 // Revocation: an older build sends its raw token to the RT backend again, so the marker no longer holds.
-hello_check(mp_heartbeat_rotated('["token_rotated_v2"]', '1.27.0') && mp_heartbeat_rotated('["token_rotated_v2"]', '1.30.0'),
+hello_check(mp_heartbeat_rotated('["token_rotated_v2"]', '1.27.0', 'windows') && mp_heartbeat_rotated('["token_rotated_v2"]', '1.30.0', 'windows'),
     'a stored marker holds for a hello-v2 version');
-hello_check(!mp_heartbeat_rotated('["token_rotated_v2"]', '') && !mp_heartbeat_rotated('["token_rotated_v2"]', 'junk')
-    && !mp_heartbeat_rotated('["token_rotated_v2"]', '1.27.0-beta') && !mp_heartbeat_rotated('["token_rotated_v2"]', '1.27'),
+hello_check(!mp_heartbeat_rotated('["token_rotated_v2"]', '', 'windows') && !mp_heartbeat_rotated('["token_rotated_v2"]', 'junk', 'windows')
+    && !mp_heartbeat_rotated('["token_rotated_v2"]', '1.27.0-beta', 'windows') && !mp_heartbeat_rotated('["token_rotated_v2"]', '1.27', 'windows'),
     'a heartbeat with no version, an unparseable one or a pre-release tag drops the marker');
-hello_check(mp_heartbeat_revoke_reason('1.26.24') === 'older_version' && mp_heartbeat_revoke_reason('') === 'version_unknown'
-    && mp_heartbeat_revoke_reason('1.27.0-beta') === 'version_unknown', 'the revocation reason is one of two fixed tokens');
+hello_check(mp_heartbeat_revoke_reason('1.26.24', 'windows') === 'older_version' && mp_heartbeat_revoke_reason('', 'windows') === 'version_unknown'
+    && mp_heartbeat_revoke_reason('1.27.0-beta', 'windows') === 'version_unknown', 'the revocation reason is one of two fixed tokens');
 
 // Decided again under the row lock: a marker revoked since the first read is never put back.
 $computed = '["terminal","terminal_v2_capable","terminal_v2","token_rotated_v2"]';
-hello_check(mp_heartbeat_caps_under_lock($computed, '["terminal","token_rotated_v2"]', '1.27.0') === $computed,
+hello_check(mp_heartbeat_caps_under_lock($computed, '["terminal","token_rotated_v2"]', '1.27.0', 'windows') === $computed,
     'when the locked row still carries the marker, what was computed is written unchanged');
-hello_check(mp_heartbeat_caps_under_lock($computed, '["terminal"]', '1.27.0') === '["terminal"]',
+hello_check(mp_heartbeat_caps_under_lock($computed, '["terminal"]', '1.27.0', 'windows') === '["terminal"]',
     'when the marker was revoked before the lock, the marker and both v2 capabilities are removed from the write');
-hello_check(mp_heartbeat_caps_under_lock($computed, null, '1.27.0') === '["terminal"]' && mp_heartbeat_caps_under_lock($computed, '[]', '1.27.0') === '["terminal"]',
+hello_check(mp_heartbeat_caps_under_lock($computed, null, '1.27.0', 'windows') === '["terminal"]' && mp_heartbeat_caps_under_lock($computed, '[]', '1.27.0', 'windows') === '["terminal"]',
     'an empty or missing locked cell is treated the same way');
-hello_check(mp_heartbeat_caps_under_lock('', '["terminal"]', '1.27.0') === '', 'nothing to write stays nothing to write');
+hello_check(mp_heartbeat_caps_under_lock('', '["terminal"]', '1.27.0', 'windows') === '', 'nothing to write stays nothing to write');
 hello_check(mp_capabilities_revoked('["terminal","terminal_v2_capable","terminal_v2","token_rotated_v2","exec"]') === '["terminal","exec"]',
     'a revoked list loses the marker and both v2 capabilities, and keeps the rest in order');
 hello_check(mp_capabilities_revoked('["token_rotated_v2"]') === '[]' && mp_capabilities_revoked(null) === '[]' && mp_capabilities_revoked('not json') === '[]'
     && mp_capabilities_revoked('["terminal", 7, {"a":1}]') === '["terminal"]', 'an empty, missing, unreadable or mixed cell becomes a clean list');
 hello_check(mp_capabilities_revoked(mp_capabilities_revoked('["terminal","terminal_v2","token_rotated_v2"]')) === '["terminal"]',
     'revoking twice changes nothing more');
-hello_check(mp_heartbeat_caps_under_lock('["exec"]', '["terminal"]', '1.27.0') === '["exec"]', 'a write with no marker in it is unchanged');
-hello_check(mp_heartbeat_caps_under_lock('not json', '["terminal"]', '1.27.0') === '[]', 'a write that is not a JSON list becomes an empty list');
+hello_check(mp_heartbeat_caps_under_lock('["exec"]', '["terminal"]', '1.27.0', 'windows') === '["exec"]', 'a write with no marker in it is unchanged');
+hello_check(mp_heartbeat_caps_under_lock('not json', '["terminal"]', '1.27.0', 'windows') === '[]', 'a write that is not a JSON list becomes an empty list');
 hello_check(mp_heartbeat_data_acl_failed('failed') && !mp_heartbeat_data_acl_failed('ok') && !mp_heartbeat_data_acl_failed(null)
     && !mp_heartbeat_data_acl_failed(true) && !mp_heartbeat_data_acl_failed(['failed']) && !mp_heartbeat_data_acl_failed('FAILED'),
     'only the fixed token reports a data-folder lock failure');
-hello_check(!mp_heartbeat_rotated('["token_rotated_v2"]', '1.26.24') && !mp_heartbeat_rotated('["token_rotated_v2"]', '1.0.0'),
+hello_check(!mp_heartbeat_rotated('["token_rotated_v2"]', '1.26.24', 'windows') && !mp_heartbeat_rotated('["token_rotated_v2"]', '1.0.0', 'windows'),
     'a heartbeat from a version below 1.27.0 revokes the marker');
-hello_check(!mp_heartbeat_rotated('["exec"]', '1.27.0') && !mp_heartbeat_rotated(null, '1.27.0'), 'no stored marker is never rotated');
-hello_check(mp_version_below_hello_v2('1.26.24') && !mp_version_below_hello_v2('1.27.0') && !mp_version_below_hello_v2('')
-    && !mp_version_below_hello_v2('junk') && !mp_version_below_hello_v2('1.26'), 'only a parseable older version counts as older');
+hello_check(!mp_heartbeat_rotated('["exec"]', '1.27.0', 'windows') && !mp_heartbeat_rotated(null, '1.27.0', 'windows'), 'no stored marker is never rotated');
+hello_check(mp_version_below_hello_v2('1.26.24', 'windows') && !mp_version_below_hello_v2('1.27.0', 'windows') && !mp_version_below_hello_v2('', 'windows')
+    && !mp_version_below_hello_v2('junk', 'windows') && !mp_version_below_hello_v2('1.26', 'windows'), 'only a parseable older version counts as older');
 hello_check(mp_capabilities_without_rotation('["exec","token_rotated_v2","terminal"]') === '["exec","terminal"]'
     && mp_capabilities_without_rotation('["token_rotated_v2"]') === '[]' && mp_capabilities_without_rotation(null) === '[]'
     && mp_capabilities_without_rotation('not json') === '[]' && mp_capabilities_without_rotation('["exec", "token_rotated_v2"]') === '["exec"]',
     'the revocation write removes only the marker');
-hello_check(mp_rotation_needed('1.27.0', false) && mp_rotation_needed('1.28.3', false), 'a hello-v2 agent without the marker is told to rotate');
-hello_check(!mp_rotation_needed('1.27.0', true), 'a rotated agent is not told to rotate');
-hello_check(!mp_rotation_needed('1.26.24', false) && !mp_rotation_needed('', false) && !mp_rotation_needed('junk', false),
+hello_check(mp_rotation_needed('1.27.0', false, 'windows') && mp_rotation_needed('1.28.3', false, 'windows'), 'a hello-v2 agent without the marker is told to rotate');
+hello_check(!mp_rotation_needed('1.27.0', true, 'windows'), 'a rotated agent is not told to rotate');
+hello_check(!mp_rotation_needed('1.26.24', false, 'windows') && !mp_rotation_needed('', false, 'windows') && !mp_rotation_needed('junk', false, 'windows'),
     'an older or unknown version is never told to rotate');
+
+hello_check(mp_heartbeat_revoke_reason('1.27.0', 'unknown') === 'platform_unknown',
+    'a recognizable version on an unrecognized platform has its own revocation reason');
 
 foreach (['0.3.0', '0.3.1'] as $v) {
     $marker = mp_enroll_capabilities_json($v, 'linux');
