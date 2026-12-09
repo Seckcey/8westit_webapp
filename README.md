@@ -63,6 +63,10 @@ tests. The platform checks have their own workflows and run when their files cha
 [Linux agent](.github/workflows/linux-agent.yml) and [portal browser tests](.github/workflows/browser.yml).
 GitHub will not merge a pull request while one of the five CI jobs is red.
 
+On pull requests and pushes, the Windows agent workflow runs its installer jobs only when changed files match
+their input paths in `tools/ci/windows-agent-scope.mjs`, which also lists the harness inputs. Manual runs and
+runs with an unavailable change list enable both groups.
+
 `westy_eval_replay_test.php` checks offline routing, replay decisions, draft gold labels and the independent safety checks on synthetic cases.
 `westy_eval_replay_mysql_test.php` checks tenant-scoped admission, authority and retry with rollback-only fixtures. The full-corpus replay runs only in the lab.
 
