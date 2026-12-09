@@ -41,7 +41,8 @@ function ft_test_http_start(string $root): string
     $address = stream_socket_get_name($socket, false);
     fclose($socket);
     $sink = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
-    $server = proc_open([PHP_BINARY,'-d','display_errors=0','-d','zend.exception_ignore_args=1',
+    $server = proc_open([PHP_BINARY,'-d','display_errors=0','-d','log_errors=1','-d','error_log='.$root.'/php-errors',
+        '-d','zend.exception_ignore_args=1',
         '-d','opcache.enable_cli=0','-S',$address,'-t',"$root/public"],
         [0=>['file',$sink,'r'],1=>['file',$sink,'a'],2=>['file',$sink,'a']], $pipes);
     ft_check(is_resource($server), 'start HTTP process');
@@ -52,6 +53,43 @@ function ft_test_http_start(string $root): string
         usleep(20000);
     }
     throw new RuntimeException('HTTP fixture failed to start');
+}
+
+function ft_test_tick(string $app): array
+{
+    $p=proc_open([PHP_BINARY,'-d','display_errors=0','-d','log_errors=1','-d','error_log='.$app.'/php-errors',
+        "$app/cron/script_run_reconcile.php"],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    fclose($pipes[0]);
+    $out=stream_get_contents($pipes[1]); fclose($pipes[1]);
+    $err=stream_get_contents($pipes[2]); fclose($pipes[2]);
+    ft_check(proc_close($p)===0 && $err==='' && str_starts_with($out,'script_run_reconcile '),'reconcile tick exits successfully');
+    return json_decode(substr($out,strlen('script_run_reconcile ')),true,8,JSON_THROW_ON_ERROR);
+}
+
+function ft_test_errors(string $app): array
+{
+    $lines=is_file("$app/php-errors")?file("$app/php-errors",FILE_IGNORE_NEW_LINES):[];
+    return array_map(static fn(string $line): string=>str_replace($app,'<fixture>',
+        preg_replace('/^\[[^\]]+\] /','',$line)),$lines);
+}
+
+/** Compare the candidate with the exact pre-transfer main checkout. Only public source is extracted. */
+function ft_test_baseline(string $root): string
+{
+    $provided=getenv('MILEPOST_TEST_FT_BASE_PORTAL');
+    if ($provided) return $provided;
+    $archive="$root/base.tar";
+    $p=proc_open(['git','-C',dirname(__DIR__,2),'archive','--format=tar','--output='.$archive,
+        'b3770cd1dfbd035c9bd1a062d6adc572524ac060','portal/lib','portal/public/api/jobs.php','portal/cron/script_run_reconcile.php'],
+        [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    foreach ($pipes as $pipe) fclose($pipe);
+    ft_check(proc_close($p)===0,'provide the pre-transfer base checkout with MILEPOST_TEST_FT_BASE_PORTAL or local Git history');
+    mkdir("$root/base",0700);
+    $p=proc_open(['tar','-xf',$archive,'-C',"$root/base"],
+        [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    foreach ($pipes as $pipe) fclose($pipe);
+    ft_check(proc_close($p)===0,'extract the pre-transfer main source');
+    return "$root/base/portal";
 }
 
 function ft_test_http(string $route, int $agent = 1, ?string $body = null, array $headers = []): array

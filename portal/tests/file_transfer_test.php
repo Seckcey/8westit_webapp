@@ -26,6 +26,63 @@ foreach (['relative', 'C:relative', 'C:\\', 'C:\\a\\..\\b', 'C:\\a:stream', 'C:\
 }
 $push = ['v'=>1,'transfer'=>8,'name'=>$name,'bytes'=>2,'sha256'=>$hash];
 $pull = ['v'=>1,'transfer'=>8,'path'=>$path,'max_bytes'=>104857600];
+// Reaching PDO would mean an invalid name survived request admission.
+$unusedDb=new class extends PDO { public function __construct() {} };
+foreach ([str_repeat("\u{754C}",41),str_repeat('x',118).'.pdf'] as $long) {
+    $longPath='C:\\Reports\\'.$long;
+    foreach ([fn()=>ft_begin_push($unusedDb,1,1,$long,0),fn()=>ft_request_pull($unusedDb,1,1,$longPath)] as $request) {
+        try { $request(); throw new RuntimeException('overlong name admitted'); }
+        catch (FtRefused $e) { ft_expect($e->getCode()===400,'Send and Get refuse before storage or job creation'); }
+    }
+    ft_expect(ft_parse_payload('file_push',json_encode(array_replace($push,['name'=>$long])))===null
+        && ft_parse_payload('file_pull',json_encode(array_replace($pull,['path'=>$longPath])))===null,'wire rejects overlong name');
+}
+foreach ([str_repeat("\u{754C}",40),str_repeat('x',116).'.pdf'] as $limitName) {
+    ft_expect(ft_clean_name($limitName,true)===$limitName && ft_pull_path('C:\\'.$limitName),'exact 120-byte filename is preserved');
+}
+foreach (['.ssh','.gnupg','.aws','.azure','.kube','Credentials','Protect','Vault','keyrings','CryptnetUrlCache',
+    'Ngc','key4.db','logins.json','Login Data','Web Data','Cookies'] as $component) {
+    ft_expect(!ft_pull_path('D:\\'.$component.'\\item') && ft_pull_path('D:\\'.$component.'Backup\\item'),'exact component '.$component);
+}
+foreach (['Microsoft\\Crypto','Microsoft\\Credentials','System32\\config','Windows\\repair','System Volume Information',
+    'Windows\\NTDS','Microsoft\\TokenBroker'] as $sequence) {
+    ft_expect(!ft_pull_path('D:\\'.$sequence.'\\item') && ft_pull_path('D:\\'.$sequence.'Backup\\item'),'exact directory sequence '.$sequence);
+}
+foreach (['NTUSER.DAT','UsrClass.dat','ntds.dit','Login Data','Login Data For Account','Web Data','Cookies','key3.db','key4.db'] as $file) {
+    ft_expect(!ft_pull_path('D:\\'.$file) && !ft_pull_path('D:\\'.$file.'.bak') && !ft_pull_path('D:\\'.$file.'-journal')
+        && ft_pull_path('D:\\'.$file.'Backup'),'bounded matched filename and sidecars '.$file);
+}
+foreach (['Local State','signons.sqlite','unattend.xml','autounattend.xml'] as $file) {
+    ft_expect(!ft_pull_path('D:\\'.$file) && ft_pull_path('D:\\'.$file.'.example'),'exact filename '.$file);
+}
+foreach (['kdb','kdbx','pfx','p12','keychain','keychain-db','ppk'] as $extension) {
+    ft_expect(!ft_pull_path('D:\\sample.'.$extension) && ft_pull_path('D:\\sample.'.$extension.'.txt'),'exact extension '.$extension);
+}
+foreach (['rsa','ecdsa','ed25519'] as $kind) {
+    foreach (['','-cert','-cert.pub'] as $ending) ft_expect(!ft_pull_path("D:\\keys\\id_$kind".$ending),'SSH key outside .ssh');
+}
+foreach ([
+    ['ProgramData\\8WestIT\\Agent\\state.json','ProgramData\\8WestIT-copy\\Agent\\state.json'],
+    ['ProgramData\\8WeStIt\\other\\item.txt','ProgramData\\other\\item.txt'],
+    ['Browser\\Login Data For Account','Browser\\Login Data For Accounts'],
+    ['Browser\\Login Data For Account-journal','Browser\\Login Data For Accounting'],
+    ['profile\\.git-credentials','profile\\.git-credentials-example'],
+    ['profile\\_netrc','profile\\_netrc.txt'],['profile\\.netrc','profile\\.netrc.txt'],
+    ['keys\\sample.PPK','keys\\sample.ppkx'],
+    ['archive\\id_rsa','archive\\id_rsa.pub'],['archive\\id_ecdsa','archive\\id_ecdsa_notes'],
+    ['archive\\id_ed25519','archive\\id_ed25519.txt'],
+    ['keys\\id_rsa-cert','keys\\id_rsa-certificate'],
+    ['keys\\id_ecdsa-cert.pub','keys\\id_ecdsa-cert.txt'],
+    ['keys\\id_ed25519-cert.pub','keys\\id_ed25519-cert.pub.txt'],
+    ['profile\\.docker\\config.json','profile\\config.json'],
+    ['profile\\.docker\\config.json','profile\\.docker\\config.json.example'],
+    ['profile\\RustDesk\\config\\RustDesk2.toml','profile\\RustDesk\\configs\\example.toml'],
+    ['Wlansvc\\Profiles\\Interfaces\\sample.xml','Wlansvc\\ProfilesBackup\\sample.xml'],
+] as [$blocked,$allowed]) {
+    try { ft_request_pull($unusedDb,1,1,'D:\\'.$blocked); throw new RuntimeException('credential store admitted'); }
+    catch (FtRefused $e) { ft_expect($e->getCode()===400,'protected file refused during Get admission: '.$blocked); }
+    ft_expect(ft_pull_path('D:\\'.$allowed),'near miss stays available: '.$allowed);
+}
 foreach (['file_push'=>$push, 'file_pull'=>$pull] as $type=>$wire) {
     ft_expect(ft_parse_payload($type, json_encode(array_reverse($wire, true))) === $wire, 'exact canonical fields');
     foreach ([$wire + ['extra'=>0], array_replace($wire, ['v'=>'1']), array_replace($wire, ['transfer'=>0])] as $bad) {

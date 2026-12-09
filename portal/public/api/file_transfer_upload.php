@@ -20,9 +20,10 @@ try {
     register_shutdown_function('ft_release',$pdo,$hold);
     $declared=$_SERVER['CONTENT_LENGTH'] ?? null;
     if ($declared!==null && (!ctype_digit((string)$declared) || (int)$declared>FT_CHUNK_BYTES)) throw new FtRefused(413);
-    $body=file_get_contents('php://input',false,null,0,FT_CHUNK_BYTES+1);
-    if ($body===false || ($declared!==null && strlen($body)!==(int)$declared)) throw new FtRefused(400);
-    if (strlen($body)>FT_CHUNK_BYTES) throw new FtRefused(413);
+    $input=fopen('php://input','rb');
+    if ($input===false) throw new FtRefused(400);
+    try { $body=ft_read_upload($pdo,$hold,$input,$declared===null?null:(int)$declared); }
+    finally { fclose($input); }
     $bytes=ft_upload($pdo,$agent,$query['job'],$query['offset'],$body,$query['bytes'] ?? null,$query['sha256'] ?? null);
     json_out(['ok'=>true,'bytes'=>$bytes]);
 } catch (FtRefused $e) {

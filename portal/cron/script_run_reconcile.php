@@ -10,6 +10,7 @@ if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
 }
 
 $counts = ['examined' => 0, 'changed' => 0, 'storage_unavailable' => 0, 'internal_error' => 0];
+$transferCleanupFailed=false;
 try {
     // Missing/invalid config must be a failed tick, never a successful bootstrap exit.
     define('MP_BOOTSTRAP_THROW_ON_MISSING_CONFIG', true);
@@ -30,18 +31,19 @@ try {
             try {
                 require_once __DIR__ . '/../lib/file_transfer.php';
                 tenant_scope($after, static fn() => ft_sweep($pdo));
-            } catch (Throwable) { $counts['internal_error']++; }
+            } catch (Throwable) { $transferCleanupFailed=true; }
         }
     } while (count($ids) === 32);
     try {
         require_once __DIR__ . '/../lib/file_transfer.php';
         ft_sweep_removed_tenants($pdo);
-    } catch (Throwable) { $counts['internal_error']++; }
+    } catch (Throwable) { $transferCleanupFailed=true; }
     try {
         require_once __DIR__ . '/../lib/lan_install.php';
         li_sweep($pdo, time());
     } catch (Throwable) { /* Account expiry retries on the next tick. */ }
 } catch (Throwable) { $counts['internal_error']++; }
+if ($transferCleanupFailed) error_log('File transfer cleanup pending.');
 // No IDs, credentials, bodies, output, SQL errors or stack traces in scheduler output.
 echo 'script_run_reconcile ' . json_encode($counts, JSON_THROW_ON_ERROR) . "\n";
 $mpHeartbeat?->finish($counts['internal_error'] > 0 ? 1 : 0); exit($counts['internal_error'] > 0 ? 1 : 0);

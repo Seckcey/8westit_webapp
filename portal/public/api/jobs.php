@@ -48,7 +48,7 @@ if ($method === 'GET') {
     // legitimately take much longer than a shell command — WUA download+install, a winget
     // upgrade, a hash-verified RustDesk reinstall, or an SMB push + remote MSI install can run
     // tens of minutes — so they get a 90-minute grace; everything else keeps the 15-minute
-    // cutoff. File transfers have their own absolute retention deadline and typed result handler.
+    // cutoff. The transfer sweep owns both the inactivity timeout and the absolute retention deadline.
     // The existing install result path still accepts a late receipt after ordinary expiry.
     $pdo->prepare(
         script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
@@ -135,6 +135,8 @@ if ($method === 'GET') {
         foreach ($refusedJobIds as $refusedJobId) {
             require_once __DIR__ . '/../../lib/file_transfer.php';
             if (ft_refuse_unsupported($pdo,(int)$claimAgent['id'],$refusedJobId)) {
+                // A typed refusal is this poll's outcome. Return it without another claim so a retry
+                // cannot strand unrelated work in running. The next ordinary poll can pick it up.
                 $transferRefused = true;
                 $refusedCount--;
             }
@@ -347,6 +349,7 @@ if ($method === 'GET') {
 
     // Close any governed-tool invocation whose linked job just expired (else it stays 'dispatched').
     tool_close_expired_invocations((int)$claimAgent['id']);
+    // Both typed refusals finish this poll with an empty response and leave other jobs queued.
     if ($installRefused || $transferRefused) json_out(['ok' => true, 'job' => null]);
     if (!is_array($job)) {
         // Ordinary transaction and side effects have finished. A linked claim must
