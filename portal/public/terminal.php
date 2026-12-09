@@ -1,13 +1,12 @@
 <?php
 /**
- * Milepost — Phase 6.4: real-time interactive terminal (spec docs/PHASE_6_4_REALTIME_TERMINAL.md §5).
+ * Staff terminal picker for Windows and Linux (docs/TERMINAL_USER_SHELL_DESIGN.md and docs/LINUX_TERMINAL.md).
  *
  * A THIN SHELL. The authorization decision (role, tenant ownership, capability, RT-online), the
  * grant/ticket mint, the audit pair, and the backend open all live server-side in
  * terminal_open.php; the wire protocol lives in the backend and the agent. This page:
  *
- *   1. renders a tenant-scoped card grid of terminal-capable Windows agents (the 'terminal'
- *      capability advertisement, agent ≥ 1.24.0 — the honest gate from spec §7) with their live
+ *   1. renders a tenant-scoped card grid of terminal-capable Windows and Linux agents with their live
  *      RT presence; offline devices are shown but disabled, and the endpoint re-checks everything.
  *      The grid has a filter, and terminal.php#computer-<id> (the link on that computer's page) shows
  *      that one card. Neither opens anything: a session starts only from the card's own button;
@@ -18,7 +17,7 @@
  *   4. states honestly that sessions are NOT recorded (spec §3: term_in/term_out bytes never touch
  *      MySQL or backend logs — only the open/close audit pair is kept, user+agent+duration+reason).
  *
- * The terminal runs a PowerShell console as the device's SYSTEM service account (the admin shell).
+ * Windows runs PowerShell as SYSTEM. Linux uses a separately authorized root shell.
  * Frank's ruling (2026-11-15): only administrators open the admin shell. Technicians still reach the
  * page, and are told so; the modes each role may open come from mp_term_allowed_modes(), the same
  * list terminal_open.php enforces (docs/TERMINAL_USER_SHELL_DESIGN.md).
@@ -29,6 +28,7 @@ require_once __DIR__ . '/../lib/help_page.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam — mandatory on every tenant-bounded read
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/terminal_grant.php';
+require_once __DIR__ . '/../lib/rt_hello.php';
 enforce_https();
 $user = require_login();
 
@@ -42,20 +42,21 @@ if (!in_array($role, ['admin', 'tech'], true)) {
 $pdo      = db();
 $tenantId = tenant_require();
 
-// Device grid: tenant-scoped through the seam (belt-and-suspenders client predicate, same as
-// index.php), then filtered to the capability that actually matters — 'terminal' (Windows,
-// agent ≥ 1.24.0) — so a device that cannot open a console is never offered.
+// Linux needs a client in the acting tenant and a fresh terminal advertisement. Windows keeps its
+// existing capability gate and picker copy when the fleet has no Linux realtime transport.
 $modes   = mp_term_allowed_modes($role);
 $devices = [];
+$hasLinuxTransport = false;
 $st = tenant_prepare($pdo,
     'SELECT a.id, a.hostname, a.display_name, a.os_name, a.agent_version, a.capabilities_json,
-            a.last_seen_at, a.heartbeat_secs, c.name AS client_name
+            a.last_seen_at, a.heartbeat_secs, c.id AS owned_client_id, c.name AS client_name
        FROM agents a LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
       WHERE a.is_archived = 0 AND a.tenant_id = ?
       ORDER BY c.name IS NULL, c.name, a.hostname');
 $st->execute([$tenantId, $tenantId]);
 foreach ($modes ? $st->fetchAll() : [] as $a) {
-    if (!mp_agent_supports_capability($a, 'terminal')) continue;
+    if (!empty($a['owned_client_id']) && mp_agent_supports_capability($a, 'linux_realtime_ws')) $hasLinuxTransport = true;
+    if (!mp_agent_supports_capability($a, 'terminal') && (empty($a['owned_client_id']) || !mp_term_linux_ready($a))) continue;
     $devices[] = $a;
 }
 
@@ -81,8 +82,13 @@ layout_header('Terminal', $user, true, false, $wsOrigin);
 <link rel="stylesheet" href="assets/vendor/xterm/xterm.css?v=5.5.0">
 <link rel="stylesheet" href="assets/css/terminal.css?v=<?= e(MP_ASSET_VER) ?>-t1">
 <div class="page-head"><h2>Terminal</h2><?= mp_help_link($user, 'mp-terminal') ?></div>
+<?php if ($hasLinuxTransport): ?>
+<p class="page-sub">Open an administrator terminal on a Windows or Linux computer. Commands have full system rights. A session
+  closes after 15 minutes without typing, or after 2 hours.</p>
+<?php else: ?>
 <p class="page-sub">Type commands on a Windows computer as they run. Commands have full system rights. A session
   closes after 15 minutes without typing, or after 2 hours.</p>
+<?php endif; ?>
 
 <div class="mp-panel is-info" role="note">
   <div class="mp-panel-title">Sessions are not recorded</div>
@@ -105,8 +111,12 @@ layout_header('Terminal', $user, true, false, $wsOrigin);
   <section class="card" id="mp-term-picker">
     <div class="card-head"><h3>Choose a computer</h3></div>
     <?php if (!$devices): ?>
+      <?php if ($hasLinuxTransport): ?>
+      <p class="muted">No computers can open a terminal yet. A computer needs a supported agent with its terminal available.</p>
+      <?php else: ?>
       <p class="muted">No computers can open a terminal yet. It needs a Windows computer with a current
         Milepost agent that is online.</p>
+      <?php endif; ?>
     <?php else: ?>
       <?php if (!$anyOnline): ?>
         <p class="alert alert-info">Every computer that can open a terminal is offline right now.</p>
@@ -137,7 +147,7 @@ layout_header('Terminal', $user, true, false, $wsOrigin);
             </div>
             <?php $filled = $online && $wsUrl !== '' && !$primaryGiven; if ($filled) $primaryGiven = true; ?>
             <button type="button" class="btn-sm <?= $filled ? 'btn-primary' : 'btn-ghost' ?>" data-term-open="<?= (int)$a['id'] ?>"
-                    data-name="<?= e($name) ?>"<?= ($online && $wsUrl !== '') ? '' : ' disabled' ?>>
+                    data-platform="<?= e(mp_agent_platform($a)) ?>" data-name="<?= e($name) ?>"<?= ($online && $wsUrl !== '') ? '' : ' disabled' ?>>
               Open terminal
             </button>
             <?php // Why the button is off, under it. (Where the terminal is not set up, the note above says so.) ?>

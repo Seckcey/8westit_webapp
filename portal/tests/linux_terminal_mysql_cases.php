@@ -1,0 +1,106 @@
+<?php
+/** Cases for the disposable rt_hello_mysql_test.php schema. Only the realtime peer and page chrome are stand-ins. */
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli' || !isset($p, $linuxId, $root, $linuxKid)) exit(2);
+
+$config['terminal'] = ['key_secret'=>$termSeed];
+$config['realtime'] = ['enabled'=>true, 'agent_ws_url'=>'wss://rt.8westit.com/agent'];
+$config['service_secret'] = bin2hex(random_bytes(32));
+au_config_save();
+$missingReport = rth_beat($linuxToken, ['agent_version'=>'0.3.0']);
+au_check(!isset($missingReport['realtime_url']), 'Linux needs a current transport advertisement to receive the WebSocket address');
+$r = rth_beat($linuxToken, ['terminal_key_id'=>$linuxKid] + $linuxBeat);
+au_check(($r['realtime_url'] ?? null) === $config['realtime']['agent_ws_url'], 'the authenticated Linux heartbeat advertises the terminal transport');
+foreach (['terminal', 'terminal_open'] as $page) copy(__DIR__.'/../public/'.$page.'.php', $root.'/public/'.$page.'.php');
+file_put_contents($root.'/lib/render.php', <<<'PHP'
+<?php
+require_once __DIR__.'/auth.php';
+require_once __DIR__.'/capabilities.php';
+const MP_ASSET_VER = 'test';
+function layout_header(...$args): void {}
+function layout_footer(): void {}
+PHP);
+file_put_contents($root.'/lib/help_page.php', '<?php function mp_help_link(...$args): string { return ""; }');
+file_put_contents($root.'/lib/realtime.php', <<<'PHP'
+<?php
+function rt_enabled(): bool { return true; }
+function rt_presence(array $ids, int $tenant): array { return array_fill_keys($ids, ['online'=>true]); }
+function rt_agent_online(int $id, int $tenant): bool {
+    if (getenv('MP_TEST_BEFORE_PRESENCE') === '1') throw new RuntimeException('Forbidden request reached presence');
+    return true;
+}
+function rt_call(string $method, string $path, array $body, string $query = '', int $timeout = 0): array {
+    if ($path === '/svc-term-close') return ['ok'=>true, 'closed'=>true];
+    if ($path !== '/svc-term-open' || getenv('MP_TEST_NO_OPEN') === '1') throw new RuntimeException('Unexpected service call');
+    $stmt = db()->prepare('SELECT * FROM agents WHERE id=? AND tenant_id=?');
+    $stmt->execute([$body['agent_id'], tenant_require()]);
+    $key = mp_term_agent_key($stmt->fetch());
+    $pub = base64_decode(cfg('native_agent_management')['update_public_key'], true);
+    $grant = mp_term_verify_grant_v3($key, $pub, $body['grant'], $body['agent_id'], time());
+    if ($grant === null || $grant['tenant_id'] !== tenant_require() || $grant['user_id'] !== (int)current_user()['id']) {
+        throw new RuntimeException('Invalid grant or principal binding');
+    }
+    $proof = mp_term_ack_proof($key, $grant['snonce'], 'system', 0, '');
+    return ['ok'=>true, 'sid'=>'test-session', 'mode'=>'system', 'session'=>0, 'user'=>'',
+        'proof'=>getenv('MP_TEST_BAD_ACK') === '1' ? str_repeat('0',64) : $proof];
+}
+PHP);
+$session = ['uid'=>7, 'csrf'=>'fixture'];
+$post = ['csrf'=>'fixture', 'action'=>'open', 'mode'=>'system', 'agent_id'=>(string)$linuxId, 'confirm'=>'Synthetic 0.3.0'];
+$openLinux = static fn(array $fields = [], array $env = [], int $uid = 7) => au_page('terminal_open.php',
+    ['method'=>'POST', 'session'=>['uid'=>$uid] + $session, 'post'=>$fields + $post, 'env'=>$env]);
+$setCaps = static function (int $id, array $caps) use ($p): void {
+    $p->prepare('UPDATE agents SET capabilities_json=? WHERE id=?')->execute([json_encode($caps), $id]);
+};
+$ready = rth_caps($linuxId);
+$r = $openLinux(['mode'=>'user'], ['MP_TEST_BEFORE_PRESENCE'=>'1']);
+au_check(empty($r['ok']) && !isset($r['ticket']) && rth_audits($linuxId, 'terminal_open') === []
+    && rth_audits($linuxId, 'terminal_close') === [], 'a refused Linux shell mode writes no open or close row');
+$r = $openLinux();
+au_check(($r['ok'] ?? false) && isset($r['ticket'], $r['session_ref']) && !isset($r['grant']), 'a Linux admin open returns only the browser ticket and session metadata');
+au_check(rth_audits($linuxId, 'terminal_opened') === ['mode=system proof=signed'], 'the verified Linux ack is audited');
+$closed = $openLinux(['action'=>'close', 'ref'=>$r['session_ref'], 'reason'=>'user_close', 'duration_secs'=>'3']);
+au_check(!empty($closed['ok']) && rth_audits($linuxId, 'terminal_close') === ['mode=system reason=user_close duration=3'], 'a Linux close matches the owner and reference');
+$badAck = $openLinux([], ['MP_TEST_BAD_ACK'=>'1']);
+au_check(empty($badAck['ok']) && !isset($badAck['ticket']) && in_array('mode=system reason=ack_invalid duration=0', rth_audits($linuxId, 'terminal_close'), true), 'a forged Linux ack gets no ticket and closes the audit pair');
+foreach ([['mode'=>'user'], ['confirm'=>'mismatch']] as $fields) {
+    $r = $openLinux($fields, ['MP_TEST_BEFORE_PRESENCE'=>'1']);
+    au_check(empty($r['ok']) && !isset($r['ticket']), 'Linux refuses the wrong shell or typed name before contacting the backend');
+}
+au_check(empty($openLinux([], ['MP_TEST_BEFORE_PRESENCE'=>'1'], 8)['ok']), 'a technician cannot open a Linux shell');
+foreach ([['terminal','terminal_v2','token_rotated_v2'], array_diff($ready, ['token_rotated_v2']),
+    array_diff($ready, ['linux_terminal']), array_diff($ready, ['linux_realtime_ws']), array_diff($ready, ['linux_terminal_key_id:'.$linuxKid])] as $caps) {
+    $setCaps($linuxId, array_values($caps));
+    $r = $openLinux([], ['MP_TEST_BEFORE_PRESENCE'=>'1']);
+    au_check(empty($r['ok']) && !isset($r['ticket']), 'incomplete Linux readiness refuses before presence or a legacy grant');
+}
+$setCaps($linuxId, $ready);
+$config['terminal']['key_secret'] = bin2hex(random_bytes(32)); au_config_save();
+au_check(empty($openLinux([], ['MP_TEST_BEFORE_PRESENCE'=>'1'])['ok']), 'changing the portal terminal key invalidates an older heartbeat receipt');
+$config['terminal']['key_secret'] = $termSeed;
+$signing = $config['native_agent_management'];
+foreach ([[], ['update_public_key'=>base64_encode(random_bytes(32))] + $signing] as $badAuthority) {
+    $config['native_agent_management'] = $badAuthority; au_config_save();
+    $r = $openLinux([], ['MP_TEST_NO_OPEN'=>'1']);
+    au_check(empty($r['ok']) && !isset($r['ticket']) && str_contains($r['error'] ?? '', 'signing'), 'absent or mismatched signing authority refuses before dispatch');
+}
+$config['native_agent_management'] = $signing; au_config_save();
+
+// Give the other tenant an independently ready device, including its own matching key receipt.
+$foreignKid = mp_term_key_id(mp_term_key_hex($termSeed, 20, au_agent(20)['auth_token_hash']));
+$foreignCaps = array_values(array_diff($ready, [MP_LINUX_TERM_KEY_RECEIPT.$linuxKid]));
+$foreignCaps[] = MP_LINUX_TERM_KEY_RECEIPT.$foreignKid;
+$p->prepare("UPDATE agents SET os_name='Linux',agent_version='0.3.0',display_name='Other device',capabilities_json=? WHERE id=20")->execute([json_encode($foreignCaps)]);
+$missing = $openLinux(['agent_id'=>'999999'], ['MP_TEST_BEFORE_PRESENCE'=>'1']);
+$foreign = $openLinux(['agent_id'=>'20', 'confirm'=>'Other device'], ['MP_TEST_BEFORE_PRESENCE'=>'1']);
+au_check($foreign === $missing && ($foreign['error'] ?? '') === 'Not found' && rth_audits(20, 'terminal_open') === [], 'another tenant gives the identical not-found response and produces no audit, grant or ticket');
+$html = au_page('terminal.php', ['session'=>$session]);
+au_check(is_string($html) && str_contains($html, 'data-term-open="'.$linuxId.'"') && str_contains($html, 'data-platform="linux"')
+    && !str_contains($html, 'data-term-open="20"') && !str_contains($html, 'Other device'), 'the real picker shows only the owned Linux computer');
+$techPage = au_page('terminal.php', ['session'=>['uid'=>8] + $session]);
+au_check(is_string($techPage) && !str_contains($techPage, 'data-term-open="'.$linuxId.'"'), 'a technician cannot see a Linux open control');
+au_check(str_contains($html, 'Windows or Linux computer'), 'the mixed fleet picker describes both platforms');
+$setCaps($linuxId, []);
+$windowsPage = au_page('terminal.php', ['session'=>$session]);
+au_check(is_string($windowsPage) && str_contains($windowsPage, 'Type commands on a Windows computer as they run.')
+    && !str_contains($windowsPage, 'data-platform="linux"'), 'the picker keeps its Windows message with no owned Linux transport');

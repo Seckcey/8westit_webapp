@@ -1,10 +1,10 @@
 'use strict';
 
 /**
- * Phase 6.4 — interactive terminal relay (browser ⇄ agent ConPTY over milepost.v1).
+ * Interactive terminal relay between browser and agent over milepost.v1.
  *
  * Adds the browser-facing side of the terminal to the RT backend:
- *  - grant/ticket verification (portal-minted, HMAC over a derived subkey),
+ *  - grant shape checks and cryptographic verification of the portal's browser ticket,
  *  - the /term browser connection (term_hello auth, then term_in/term_resize in,
  *    term_ready/term_out/term_close out),
  *  - the session registry {sid → session}, in-memory only (source-of-truth principle),
@@ -41,8 +41,8 @@
  *  - snonce = b64url(16 random bytes), 22 chars, minted once per open and embedded in
  *             BOTH tokens — the backend pairs a browser socket to the pending session
  *             on it (and cross-checks the ticket's agent_id/tenant_id).
- *  - grant parse = 7 dot parts, v1, positive-decimal ids/exp, snonce shape, 64-lower-hex
- *             sig, now < exp ≤ now + 300 s (mint is ≤ 120 s; slack only).
+ *  - Grant shapes have 7 (v1), 9 (v2) or 10 (v3) dot-separated parts.
+ *    Each requires now < exp ≤ now + 150 s. The v3 domain and frame contract are in docs/LINUX_TERMINAL.md.
  *  - ticket verify = exact key set, v===1, exact purpose, positive-int ids/iat/exp, snonce
  *             shape, 0 < exp-iat ≤ the TTL cap, now < exp (exclusive),
  *             iat ≤ now + 30 s clock skew.
@@ -56,10 +56,12 @@ const TERM_SUBKEY_CONTEXT = 'milepost-terminal-v1';
 const TERM_GRANT_KEY_CONTEXT = 'milepost-terminal-grant-v1';
 // Grant v2 (docs/TERMINAL_USER_SHELL_DESIGN.md §5): mode + role inside the signature, signed with a
 // per-agent term_key rooted in a portal-only secret this backend never sees. The backend routes and
-// shape-checks only; it cannot derive the key (it knows the agent token, which is not enough).
+// shape-checks only. Hello v2 sends a derived credential to this service.
 const TERM_GRANT_V2_KEY_CONTEXT = 'milepost-term-v2|';
 const GRANT_MODES = ['system', 'user'];
 const GRANT_ROLES = ['admin', 'tech'];
+const V3_OPEN_REASONS = new Set(['unsupported', 'grant_invalid', 'busy', 'conpty_failed', 'error']);
+const V3_CLOSE_REASONS = new Set(['user_close', 'shell_exited', 'socket_lost', 'idle', 'max_age', 'error']);
 // The agent's signed open answer (§6), relayed to the portal untouched after a shape check.
 const ACK_USER_RE = /^[A-Za-z0-9 ._@\\-]{1,64}$/;
 const ACK_SESSION_MAX = 2147483647;
@@ -181,6 +183,12 @@ function parseGrant(token, now) {
     [, agentId, userId, tenantId, mode, role, snonce, exp, sig] = parts;
     version = 2;
     if (!GRANT_MODES.includes(mode) || !GRANT_ROLES.includes(role)) return { ok: false };
+  } else if (parts.length === 10 && parts[0] === 'v3') {
+    [, agentId, userId, tenantId, mode, role, snonce, exp, sig] = parts;
+    version = 3;
+    if (mode !== 'system' || role !== 'admin' || !/^[a-f0-9]{128}$/.test(parts[9])) return { ok: false };
+    // v3 has a single encoding for every ID and 16-byte nonce.
+    if ([agentId, userId, tenantId, exp].some(n => n.startsWith('0')) || !/[AQgw]$/.test(snonce)) return { ok: false };
   } else {
     return { ok: false };
   }
@@ -202,8 +210,8 @@ function parseGrant(token, now) {
       || !Number.isSafeInteger(grant.exp) || grant.exp <= 0) return { ok: false };
   if (grant.exp <= now) return { ok: false }; // expired (exclusive boundary)
   if (grant.exp - now > GRANT_MAX_FUTURE_SECS) return { ok: false }; // absurd future
-  // v1 keeps its exact historical shape; v2 adds what it names (v1 means SYSTEM + admin).
-  if (version === 2) Object.assign(grant, { version, mode, role });
+  // v1 keeps its historical shape. Later versions carry an explicit mode and role.
+  if (version >= 2) Object.assign(grant, { version, mode, role });
   return { ok: true, grant };
 }
 
@@ -339,6 +347,9 @@ class TerminalManager {
     if (!conn || conn.state !== 'online') {
       return Promise.resolve({ status: 'refused', reason: 'agent_offline' });
     }
+    if (v.grant.version === 3 && (conn.helloVersion !== 2 || conn.tenantId !== v.grant.tenant_id)) {
+      return Promise.resolve({ status: 'refused', reason: 'grant_invalid' });
+    }
     if (this.countForAgent(agentId) >= this.maxSessions || this.bySnonce.has(v.grant.snonce)) {
       return Promise.resolve({ status: 'refused', reason: 'busy' });
     }
@@ -375,7 +386,7 @@ class TerminalManager {
         resolve,
         timer: setTimeout(() => {
           this.log.warn('term_open ack timeout', { agent_id: agentId, sid });
-          this._finishOpen(session, { status: 'refused', reason: 'conpty_failed' });
+          this._finishOpen(session, { status: 'refused', reason: 'conpty_failed' }, { toAgent: session.grantVersion === 3 });
         }, this.openTimeoutSecs * 1000),
       };
       if (session.ackWaiter.timer.unref) session.ackWaiter.timer.unref();
@@ -413,8 +424,7 @@ class TerminalManager {
     } else {
       // Refused/timed-out open: tell an early-attached browser honestly, then drop.
       const reason = result.reason || 'error';
-      // The agent already refused (or never answered) — except when IT accepted but its answer
-      // failed the check, which must also stop the shell it started (opts.toAgent).
+      // A bad proof or a lost v3 ack can leave a shell running. Cancel that open on its owner.
       this.closeSession(session.sid, reason, { toAgent: opts.toAgent === true });
     }
     resolve(result);
@@ -457,8 +467,8 @@ class TerminalManager {
         // ref must bind the ack to OUR term_open id (spec §1).
         if (session.state !== 'pending' || env.ref !== session.openId) return;
         if (d.accepted === true) {
-          if (session.grantVersion === 2) {
-            // A v2 open must carry the agent's signed answer for the grant's mode. Without one
+          if (session.grantVersion >= 2) {
+            // A signed open must carry the agent's signed answer for the grant's mode. Without one
             // the session is torn down on both sides and the portal is told ack_invalid.
             const ack = parseAckProof(d, session.mode);
             if (!ack) {
@@ -471,7 +481,8 @@ class TerminalManager {
           }
           this._finishOpen(session, { status: 'opened', sid: session.sid });
         } else {
-          this._finishOpen(session, { status: 'refused', reason: String(d.reason || 'conpty_failed') });
+          const reason = session.grantVersion === 3 && !V3_OPEN_REASONS.has(d.reason) ? 'error' : String(d.reason || 'conpty_failed');
+          this._finishOpen(session, { status: 'refused', reason });
         }
         break;
       case 'term_out':
@@ -479,7 +490,7 @@ class TerminalManager {
         if (session.browser) session.browser.sendOut(d.data);
         break;
       case 'term_close':
-        this.closeSession(session.sid, String(d.reason || 'error'), {
+        this.closeSession(session.sid, session.grantVersion === 3 && !V3_CLOSE_REASONS.has(d.reason) ? 'error' : String(d.reason || 'error'), {
           toAgent: false,
           exitCode: Number.isInteger(d.exit_code) ? d.exit_code : undefined,
         });

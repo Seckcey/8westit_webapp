@@ -7,7 +7,7 @@
  *
  * The fixture (schema, migrations, config, endpoint runner) is the one agent_update_policy_mysql_test.php
  * uses, so both exercise the same heartbeat. What matters here:
- *   - enroll.php records the marker for agent 1.27.0+ and for nobody else, replaces the token on a
+ *   - enroll.php records the marker for Windows 1.27.0+ and Linux 0.3.0+, replaces the token on a
  *     re-enrollment and audits it;
  *   - heartbeat.php never takes the marker from the agent, revokes it for an older version, sends the
  *     terminal key only to a rotated agent that can hold one and reports no (or a wrong) key id, stores
@@ -17,6 +17,7 @@
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
+require_once __DIR__ . '/require_nonroot_signer.php';
 require_once __DIR__ . '/sql_file.php';
 $host=(string)getenv('MILEPOST_TEST_DB_HOST');$user=(string)getenv('MILEPOST_TEST_DB_USER');
 $pass=(string)getenv('MILEPOST_TEST_DB_PASS');$base=(string)getenv('MILEPOST_TEST_DB_NAME');
@@ -85,9 +86,9 @@ function au_heartbeat(int $id,string $version,?array $caps=null):array{
 require_once $root.'/lib/terminal_grant.php';
 require_once $root.'/lib/rt_hello.php';
 function rth_caps(int $id): array { $c = json_decode((string)(au_agent($id)['capabilities_json'] ?? ''), true); return is_array($c) ? $c : []; }
-function rth_enroll(string $uid, string $version): array {
+function rth_enroll(string $uid, string $version, string $os = 'Windows 11'): array {
     $r = au_page('api/enroll.php', ['method'=>'POST'], ['enrollment_key'=>str_repeat('a',64), 'agent_uid'=>$uid, 'hostname'=>'Synthetic '.$version,
-        'os_name'=>'Windows 11', 'os_version'=>'test', 'agent_version'=>$version]);
+        'os_name'=>$os, 'os_version'=>'test', 'agent_version'=>$version]);
     if (!is_array($r) || empty($r['ok']) || !is_string($r['token'] ?? null)) throw new RuntimeException('enroll did not return a token');
     return $r;
 }
@@ -166,6 +167,19 @@ au_check(rth_caps($idPre) === ['token_rotated_v2'], 'fixture: a rotated agent');
 rth_beat($pre['token'], ['agent_version'=>'1.27.0-beta', 'capabilities'=>['terminal','terminal_v2_capable']]);
 au_check(!in_array('token_rotated_v2', rth_caps($idPre), true) && rth_audits($idPre, 'token_rotation_revoked') === ['reason=version_unknown'],
     'a pre-release version tag drops the marker and is audited');
+
+$uidUnknown = '00000000-0000-4000-8000-000000000311';
+$unknown = rth_enroll($uidUnknown, '1.27.0');
+$idUnknown = rth_id($uidUnknown);
+au_check(rth_caps($idUnknown) === ['token_rotated_v2'], 'the unrecognized-platform case starts with a stored marker');
+$p->prepare('UPDATE agents SET os_name=? WHERE id=?')->execute(['Unclassified device', $idUnknown]);
+$unknownReport = ['agent_version'=>'1.27.0', 'capabilities'=>['token_rotated_v2', 'terminal_v2_capable', 'linux_terminal_key']];
+$r = rth_beat($unknown['token'], $unknownReport);
+au_check(($r['ok'] ?? false) && !isset($r['terminal_key']) && !isset($r['rotate_token'])
+    && !in_array('token_rotated_v2', rth_caps($idUnknown), true), 'an unrecognized os_name cannot keep the marker or receive a terminal key');
+rth_beat($unknown['token'], $unknownReport);
+au_check(rth_audits($idUnknown, 'token_rotation_revoked') === ['reason=platform_unknown'],
+    'the stored unrecognized platform is audited once even when the reported version is current');
 
 /* ── the data-folder report is recorded once a day ── */
 rth_beat($new['token'], ['agent_version'=>'1.27.0', 'data_acl'=>'failed']);
@@ -276,9 +290,39 @@ au_check(empty($r['ok']) && count(rth_audits($idLoud, 'token_rotation_refused'))
 $uidFresh = '00000000-0000-4000-8000-000000000307';
 au_check(!empty(rth_enroll($uidFresh, '1.27.0')['ok']), 'so a new computer at the same address still enrolls');
 
+// Linux enrollment, HTTPS-only key delivery, local withdrawal and loss of the rotation marker.
+$linuxUid = '00000000-0000-4000-8000-000000000390';
+$oldLinux = rth_enroll($linuxUid, '0.2.9', 'Linux');
+$linuxId = rth_id($linuxUid);
+$linuxCaps = ['linux_realtime_ws', 'linux_terminal_key', 'linux_terminal'];
+$linuxBeat = ['agent_version'=>'0.3.0', 'capabilities'=>$linuxCaps];
+$r = rth_beat($oldLinux['token'], $linuxBeat);
+au_check(!empty($r['rotate_token']) && !isset($r['terminal_key']) && !in_array('linux_terminal', rth_caps($linuxId), true), 'an upgraded Linux agent must rotate before getting a key');
+$linux = rth_enroll($linuxUid, '0.3.0', 'Linux');
+$linuxToken = $linux['token'];
+$linuxKey = mp_term_key_hex($termSeed, $linuxId, hash('sha256', $linuxToken));
+$linuxKid = mp_term_key_id($linuxKey);
+au_check($linuxToken !== $oldLinux['token'] && rth_caps($linuxId) === ['token_rotated_v2'], 'Linux re-enrollment retires the old bearer and records the marker');
+$r = rth_beat($linuxToken, ['capabilities'=>['terminal_v2_capable','terminal_v2']] + $linuxBeat);
+au_check(!isset($r['terminal_key']), 'Windows capability names cannot obtain a Linux terminal key');
+$r = rth_beat($linuxToken, $linuxBeat);
+au_check(($r['terminal_key'] ?? null) === $linuxKey && !in_array('linux_terminal', rth_caps($linuxId), true), 'the first Linux handshake sends a key and withholds readiness');
+$r = rth_beat($linuxToken, ['terminal_key_id'=>$linuxKid] + $linuxBeat);
+au_check(!isset($r['terminal_key']) && in_array('linux_terminal', rth_caps($linuxId), true), 'a Linux heartbeat with the current key ID can advertise its terminal');
+$r = rth_beat($linuxToken, ['terminal_key_id'=>'wrong', 'capabilities'=>[...$linuxCaps, MP_LINUX_TERM_KEY_RECEIPT.$linuxKid]] + $linuxBeat);
+au_check(($r['terminal_key'] ?? null) === $linuxKey && !in_array('linux_terminal', rth_caps($linuxId), true)
+    && !in_array(MP_LINUX_TERM_KEY_RECEIPT.$linuxKid, rth_caps($linuxId), true), 'a stale Linux key ID withdraws readiness even with a caller-supplied receipt');
+rth_beat($linuxToken, ['terminal_key_id'=>$linuxKid] + $linuxBeat);
+rth_beat($linuxToken, ['agent_version'=>'0.3.0']);
+au_check(!in_array('linux_terminal', rth_caps($linuxId), true) && in_array('token_rotated_v2', rth_caps($linuxId), true), 'a missing Linux capability report withdraws the shell while retaining rotation');
+rth_beat($linuxToken, ['terminal_key_id'=>$linuxKid, 'capabilities'=>['linux_realtime_ws','linux_terminal_key']] + $linuxBeat);
+au_check(!in_array('linux_terminal', rth_caps($linuxId), true), 'an agent with the policy off can hold a key without advertising a shell');
+rth_beat($linuxToken, ['terminal_key_id'=>$linuxKid] + $linuxBeat);
+
 /* ── no terminal.key_secret: no key, ever ── */
 unset($config['terminal']); au_config_save();
 $r = rth_beat($new['token'], ['agent_version'=>'1.27.0', 'capabilities'=>['terminal','terminal_v2_capable','terminal_v2'], 'terminal_key_id'=>$kid]);
 au_check(!isset($r['terminal_key']) && !in_array('terminal_v2', rth_caps($idNew), true) && in_array('token_rotated_v2', rth_caps($idNew), true),
     'with no key secret configured, no key is sent and terminal_v2 is not stored');
+require __DIR__ . '/linux_terminal_mysql_cases.php';
 echo "RT hello MySQL: $checks checks passed\n";

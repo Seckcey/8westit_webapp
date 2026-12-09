@@ -129,7 +129,7 @@ test('enrollment and heartbeat cannot retain a prior installation execution surf
   // it holds either NULL or only the server-only token-rotation marker, never an execution surface.
   assert.match(ENROLL, /agent_version=\?, capabilities_json=\?, rustdesk_status_json=NULL,\s*client_id=COALESCE/,
     're-attachment must clear the prior binary capability set and remote-readiness generation');
-  assert.match(ENROLL, /\$enrollCaps = mp_enroll_capabilities_json\(\$ver\);/, 'the stored value comes only from the enrolling version');
+  assert.match(ENROLL, /\$enrollCaps = mp_enroll_capabilities_json\(\$ver, mp_platform_from_os_name\(\$osName\)\);/, 'the stored value comes from the enrolling version and its platform floor');
   const lib = fs.readFileSync(path.join(REPO_ROOT, 'portal/lib/rt_hello.php'), 'utf8');
   assert.match(lib, /return json_encode\(\[MP_TOKEN_ROTATED_MARKER\]\);/, 'which is NULL or the rotation marker alone');
   assert.match(HEARTBEAT, /isset\(\$in\['capabilities'\]\) && is_array\(\$in\['capabilities'\]\)/);
@@ -139,7 +139,8 @@ test('enrollment and heartbeat cannot retain a prior installation execution surf
     'explicit [] must not preserve stale capabilities');
   assert.match(HEARTBEAT, /capabilities_json\s+= CASE WHEN \? <> \\'\\' THEN \? ELSE capabilities_json\s+END/,
     'an absent capabilities key must preserve storage for legacy agents');
-  assert.match(HEARTBEAT, /\$windowsV3Heartbeat = mp_agent_platform\(\$agent\) === 'windows'[\s\S]*rustdesk_readiness_repair_supported\(\$ver\)[\s\S]*rustdesk_readiness_repair_supported\(\(string\)\(\$agent\['agent_version'\]/,
+  assert.equal((HEARTBEAT.match(/\bmp_agent_platform\(/g) || []).length, 1, 'derive the heartbeat platform once');
+  assert.match(HEARTBEAT, /\$heartbeatPlatform = mp_agent_platform\(\$agent\);[\s\S]*\$windowsV3Heartbeat = \$heartbeatPlatform === 'windows'[\s\S]*rustdesk_readiness_repair_supported\(\$ver\)[\s\S]*rustdesk_readiness_repair_supported\(\(string\)\(\$agent\['agent_version'\]/,
     'current Windows v3 detection must use either incoming or authenticated prior version');
   assert.match(HEARTBEAT, /if \(\$rdStatusReported \|\| \$windowsV3Heartbeat\)[\s\S]*mp_remote_status_sanitize\(/,
     'a Windows v3 status omission must overwrite stale readiness with a current receipt');

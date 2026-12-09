@@ -66,7 +66,7 @@ test('enroll.php: a rotation is never refused before its key is evaluated, so a 
 });
 
 test('the portal never stops asking for a rotation that is owed, and the computer page says why one was refused', () => {
-  assert.match(HB, /if \(mp_rotation_needed\(\$ver !== '' \? \$ver : \(string\)\(\$agent\['agent_version'\] \?\? ''\), \$rotated\)\) \$resp\['rotate_token'\] = true;/,
+  assert.match(HB, /if \(mp_rotation_needed\(\$ver !== '' \? \$ver : \(string\)\(\$agent\['agent_version'\] \?\? ''\), \$rotated, \$heartbeatPlatform\)\) \$resp\['rotate_token'\] = true;/,
     'the rotate directive is sent whenever a rotation is owed');
   assert.doesNotMatch(HB + LIB, /mp_rotation_directive|MP_ROTATION_REFUSED_QUIET_SECS/, 'a refusal on record never silences it');
   assert.doesNotMatch(stripPhp(HB), /token_rotation_refused|mp_rotation_refusals_since|mp_rotation_last_refusal/, 'the heartbeat does not read refusals at all');

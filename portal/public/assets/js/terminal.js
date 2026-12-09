@@ -90,9 +90,9 @@
       case 'idle':          return 'Closed after 15 minutes without input.';
       case 'max_age':       return 'Closed at the 2-hour session limit.';
       case 'busy':          return 'The device already has 2 terminal sessions open.';
-      case 'unsupported':   return 'This agent is too old for the terminal (needs agent 1.24.0 or newer).';
+      case 'unsupported':   return S && S.platform === 'linux' ? 'The root terminal is unavailable on this Linux computer.' : 'This agent is too old for the terminal (needs agent 1.24.0 or newer).';
       case 'grant_invalid': return 'The session grant expired — reopen the terminal.';
-      case 'conpty_failed': return 'The device could not start a console session.';
+      case 'conpty_failed': return S && S.platform === 'linux' ? 'This Linux computer could not start its root shell.' : 'The device could not start a console session.';
       case 'agent_offline': return 'The device is offline — no live real-time connection.';
       case 'user_close':    return 'You closed the session.';
       default: {
@@ -284,21 +284,22 @@
   /* ── open ────────────────────────────────────────────────────────────────────────────────── */
   // The typed confirmation, in the shared in-page dialog (assets/js/confirm.js). terminal_open.php checks
   // the typed name again and refuses a mismatch, so this only asks.
-  function askThenOpen(agentId, name) {
+  function askThenOpen(agentId, name, platform) {
     if (S || typeof window.mpConfirm !== 'function') return;
     window.mpConfirm({
       title: 'Open the admin shell on ' + name + '?',
-      body: 'This opens PowerShell as SYSTEM. Commands have full control of the computer.',
+      body: platform === 'linux' ? 'This opens a root shell on this Linux computer. Commands have full control of the computer.'
+        : 'This opens PowerShell as SYSTEM. Commands have full control of the computer.',
       ok: 'Open admin shell',
       danger: true,
       field: { label: 'Type the computer name to continue', value: '' }
     }).then(function (typed) {
       if (typeof typed !== 'string') return;
-      openSession(agentId, name, typed);
+      openSession(agentId, name, typed, platform);
     });
   }
 
-  function openSession(agentId, name, typed) {
+  function openSession(agentId, name, typed, platform) {
     if (S) return;
     sessionCard.hidden = false;
     deviceEl.textContent = name;
@@ -310,7 +311,7 @@
     var cols = term.cols || 80, rows = term.rows || 24;
     setStatus('Requesting authorization…');
 
-    S = { agentId: agentId, mode: 'system', ref: '', ws: null, sid: '', startedAt: 0, lastInput: 0, closed: false, closeAudited: false };
+    S = { agentId: agentId, mode: 'system', platform: platform, ref: '', ws: null, sid: '', startedAt: 0, lastInput: 0, closed: false, closeAudited: false };
     fetch('terminal_open.php', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -343,7 +344,7 @@
   for (var i = 0; i < openBtns.length; i++) {
     (function (btn) {
       btn.addEventListener('click', function () {
-        askThenOpen(parseInt(btn.getAttribute('data-term-open'), 10), btn.getAttribute('data-name') || 'device');
+        askThenOpen(parseInt(btn.getAttribute('data-term-open'), 10), btn.getAttribute('data-name') || 'device', btn.getAttribute('data-platform'));
       });
     })(openBtns[i]);
   }

@@ -18,7 +18,7 @@ function check(bool $cond, string $name): void {
 /* ── A. registry shape ─────────────────────────────────────────────────────────────── */
 $reg = mp_capabilities_registry();
 check(is_array($reg) && count($reg) >= 10, 'A1 registry has the v1 capability set');
-check(count($reg) === 47, 'the merged registry has exactly 47 capabilities');
+check(count($reg) === 50, 'the merged registry has exactly 50 capabilities');
 check(($reg['file_transfer'] ?? null) === ['label'=>'Administrator file transfer','platforms'=>['windows'],'min_version'=>null],
       'the planned Windows file transfer row has no released minimum');
 check(isset($reg['sensor_script_signals']), 'A2 the planned 6.1 sensor row exists (zero-support honesty)');
@@ -37,7 +37,16 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 34, 'A5 documented minimum versions include the Windows inbound watch');
+check(count($mins) === 37, 'A5 documented minimum versions include the three Linux terminal capabilities and the Windows inbound watch');
+foreach (['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key'] as $cap) {
+    check($reg[$cap]['platforms'] === ['linux'] && $reg[$cap]['min_version'] === '0.3.0', "$cap has its own Linux version line");
+    $row = ['os_name'=>'Linux', 'agent_version'=>'0.3.0', 'capabilities_json'=>json_encode([$cap])];
+    check(mp_agent_supports_capability($row, $cap), "$cap works on its first stable Linux build");
+    foreach (['0.2.9', '0.3.0-beta', ''] as $version) {
+        check(!mp_agent_supports_capability(['agent_version'=>$version] + $row, $cap), "$cap refuses an unsupported version");
+    }
+    check(!mp_agent_supports_capability(['os_name'=>'Windows'] + $row, $cap), "$cap stays off Windows");
+}
 check(($reg['rustdesk_inbound_watch_v1']['platforms'] ?? null) === ['windows']
       && $reg['rustdesk_inbound_watch_v1']['min_version'] === MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION,
       'the inbound watch uses the Windows release floor');

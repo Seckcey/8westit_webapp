@@ -5,7 +5,7 @@
  * Two actions, both behind the full gate chain:
  *
  *   action=open   Authorize ONE interactive terminal on ONE device (spec §3): validate the device
- *                 is tenant-owned, terminal-capable (agent ≥ 1.24.0 advertising 'terminal'), and
+ *                 is tenant-owned, terminal-capable for its platform, and
  *                 RT-online; audit terminal_open; mint the short-lived grant + ticket; hand the
  *                 grant to the RT backend (POST /svc-term-open over the existing service-signed
  *                 channel); and only then return the browser ticket + WSS URL. The browser's
@@ -21,9 +21,9 @@
  *   enforce_https → current_user (401) → admin/tech (403) → POST (405) → csrf_check
  *   → action (400) → [open: mode known (400) → role may open that mode (403; the SYSTEM shell is
  *   admin-only) → realtime on (503) → device owned + not archived (404) → typed confirmation
- *   matches the computer's name (400) → 'terminal' capability (409) → RT-online (409) → audit
- *   → mint (v2 when the agent advertises 'terminal_v2', else v1 = SYSTEM only) → backend open
- *   → v2: the agent's signed answer must match (else /svc-term-close, 502) → audit terminal_opened]
+ *   matches the computer's name (400) → platform readiness (409) → RT-online (409) → audit
+ *   → mint (Windows v1/v2 or Linux v3 only) → backend open
+ *   → v2/v3: verify the signed answer (else /svc-term-close, 502) → audit terminal_opened]
  *   / [close: device (404) → audit]
  *   Modes and roles: docs/TERMINAL_USER_SHELL_DESIGN.md.
  *
@@ -118,19 +118,20 @@ if ($confirm === null || !mp_term_confirm_matches($agent, $confirm)) {
     json_err('Type the computer\'s name to confirm which computer you are opening the shell on.', 400);
 }
 
-// Capability gate (spec §7): the button is hidden for incapable agents, and the endpoint refuses
-// honestly — a 1.23.x agent can never spawn ConPTY, so it is told apart from a refusal.
-if (!mp_agent_supports_capability($agent, 'terminal')) {
-    json_err('This agent is too old for the terminal (needs agent 1.24.0 or newer).', 409);
-}
-// An agent that advertises 'terminal_v2' speaks grant v2 and signs its answer (design §5–§6);
-// an older one gets the v1 grant, which means the SYSTEM shell and nothing else.
-// The v2 key is this agent's term_key (portal-only secret; design §5). heartbeat.php keeps
-// 'terminal_v2' stored only while the agent reports the current key id, so the capability means
-// "holds the right key". With terminal.key_secret unset there is no key and no v2 at all.
+$isLinux = mp_agent_platform($agent) === 'linux';
 $termKey    = mp_term_agent_key($agent);
-$signedOpen = $termKey !== '' && mp_agent_supports_capability($agent, 'terminal_v2')
-    && mp_token_rotated($agent['capabilities_json'] ?? null);   // its token never reached the RT backend
+if ($isLinux) {
+    if ($mode !== 'system') json_err('Choose the administrator shell on this Linux computer.', 400);
+    if (!mp_term_linux_ready($agent)) json_err('Update the Linux agent, turn on the terminal in the computer’s local settings, and wait for its next check-in.', 409);
+    if (!mp_term_linux_holds_key($agent, $termKey)) json_err('Wait for this computer’s next check-in, then try opening the terminal again.', 409);
+    $signedOpen = true;
+} else {
+    if (!mp_agent_supports_capability($agent, 'terminal')) {
+        json_err('This agent is too old for the terminal (needs agent 1.24.0 or newer).', 409);
+    }
+    $signedOpen = $termKey !== '' && mp_agent_supports_capability($agent, 'terminal_v2')
+        && mp_token_rotated($agent['capabilities_json'] ?? null);
+}
 if ($mode !== 'system' && !$signedOpen) {
     json_err('This agent cannot open that shell — update the Milepost agent first.', 409);
 }
@@ -156,13 +157,27 @@ $ref    = mp_term_session_ref($snonce);
 audit($uid, $agentId, 'terminal_open', mp_term_audit_open_detail($mode, $cols, $rows, $ref));
 
 $now    = time();
-// The grant is rooted in the agent's own token digest (agents.auth_token_hash) so the AGENT can
-// verify it — it never sees service_secret. A missing/malformed digest mints '' and fails closed.
-$grant  = $signedOpen
-    ? mp_term_mint_grant_v2($termKey, $agentId, $uid, $tenantId, $mode, $role, $snonce, $now)
-    : mp_term_mint_grant((string) ($agent['auth_token_hash'] ?? ''), $agentId, $uid, $tenantId, $snonce, $now);
-$ticket = mp_term_mint_ticket($secret, $agentId, $tenantId, $snonce, $now);
-if ($grant === '' || $ticket === '') json_err('Could not mint the terminal session grant.', 500);
+if ($isLinux) {
+    try {
+        $authority = cfg('native_agent_management', []);
+        $grant = mp_term_mint_grant_v3($termKey, $agentId, $uid, $tenantId, $mode, $role, $snonce, $now,
+            is_array($authority) ? $authority : [], dirname(__DIR__));
+        if ($grant === '') $ticket = '';
+        else $ticket = mp_term_mint_ticket($secret, $agentId, $tenantId, $snonce, $now);
+    } catch (Throwable) {
+        $ticket = '';
+    }
+    if ($ticket === '') {
+        audit($uid, $agentId, 'terminal_close', mp_term_audit_close_detail($mode, 'error', 0));
+        json_err('Terminal signing is unavailable. Ask your portal administrator to check the signing configuration.', 503);
+    }
+} else {
+    $grant = $signedOpen
+        ? mp_term_mint_grant_v2($termKey, $agentId, $uid, $tenantId, $mode, $role, $snonce, $now)
+        : mp_term_mint_grant((string) ($agent['auth_token_hash'] ?? ''), $agentId, $uid, $tenantId, $snonce, $now);
+    $ticket = mp_term_mint_ticket($secret, $agentId, $tenantId, $snonce, $now);
+    if ($grant === '' || $ticket === '') json_err('Could not mint the terminal session grant.', 500);
+}
 
 // Hand the grant to the backend over the existing service-signed channel (spec §4). The backend
 // resolves the agent's live socket, emits term_open, and answers after term_open_ack (10 s cap) —
@@ -183,9 +198,9 @@ if ($res === null || empty($res['ok'])) {
     $map = [
         'agent_offline' => 'This device is offline — no live real-time connection.',
         'busy'          => 'This device already has 2 terminal sessions open.',
-        'unsupported'   => 'This agent is too old for the terminal (needs agent 1.24.0 or newer).',
+        'unsupported'   => $isLinux ? 'The root terminal is unavailable on this Linux computer.' : 'This agent is too old for the terminal (needs agent 1.24.0 or newer).',
         'grant_invalid' => 'The session grant was rejected — reopen the terminal.',
-        'conpty_failed' => 'The device could not start a console session.',
+        'conpty_failed' => $isLinux ? 'This Linux computer could not start its root shell.' : 'The device could not start a console session.',
         'no_user_session'   => 'Nobody is signed in to this computer.',
         'ambiguous_session' => 'Several people are signed in to this computer and none is at its screen, so no shell was opened.',
         'user_is_admin'     => 'The person signed in to this computer is an administrator, so only an administrator can open their shell.',

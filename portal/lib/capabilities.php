@@ -85,6 +85,9 @@ function mp_capabilities_registry(): array
         'snmp_lldp_topology' => ['label' => 'SNMP LLDP topology (7.3)', 'platforms' => ['windows'], 'min_version' => '1.20.0'],
         'self_update_signed' => ['label' => 'Signed self-update (1.3)',      'platforms' => ['windows'],        'min_version' => null],
         'realtime_ws'        => ['label' => 'Real-time channel',             'platforms' => ['windows'],        'min_version' => null],
+        'linux_realtime_ws' => ['label' => 'Linux real-time channel', 'platforms' => ['linux'], 'min_version' => '0.3.0'],
+        'linux_terminal' => ['label' => 'Linux administrator terminal', 'platforms' => ['linux'], 'min_version' => '0.3.0'],
+        'linux_terminal_key' => ['label' => 'Linux terminal key handshake', 'platforms' => ['linux'], 'min_version' => '0.3.0'],
         // 1.10.0 = the first agent build shipping the 6.1a sampler (Worker.AdvertisedCapabilities
         // + AvPosture.cs) — the minimum is recorded where the codebase documents it, per doctrine.
         'sensor_av_posture' => ['label' => 'AV/EDR posture sensor (6.1a)', 'platforms' => ['windows'], 'min_version' => '1.10.0'],
@@ -259,11 +262,12 @@ function mp_agent_supports_capability(array $agentRow, string $capability): bool
     $platform = mp_agent_platform($agentRow);
     if ($platform === 'unknown' || !in_array($platform, $meta['platforms'], true)) return false;
     // Mac health v1 ships in 0.4.0. Its new ingestion contract requires a stable, supported build.
-    // Mac remote/companion reports and the Windows inbound watch likewise need a stable build.
+    // Mac remote/companion reports, the Windows inbound watch and the Linux terminal also need a stable build.
     // Other legacy capabilities retain their existing version/authorization contracts.
     if ($capability === 'macos_host_health' || str_starts_with($capability, 'native_')
         || in_array($capability, ['macos_rustdesk_managed_credential', 'macos_rustdesk_attended',
-            'macos_westy_companion', 'rustdesk_inbound_watch_v1'], true)) {
+            'macos_westy_companion', 'rustdesk_inbound_watch_v1',
+            'linux_realtime_ws', 'linux_terminal', 'linux_terminal_key'], true)) {
         $version = trim((string)($agentRow['agent_version'] ?? ''));
         if (preg_match('/^\d+\.\d+\.\d+$/D', $version) !== 1
             || version_compare($version, (string)$meta['min_version'], '<')) return false;

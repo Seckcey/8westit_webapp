@@ -7,6 +7,9 @@ require_once __DIR__ . '/update_policy_view.php';
 require_once __DIR__ . '/computer_confirm.php';
 require_once __DIR__ . '/computer_head.php';
 require_once __DIR__ . '/computer_activity.php';
+require_once __DIR__ . '/terminal_grant.php';
+require_once __DIR__ . '/rt_hello.php';
+require_once __DIR__ . '/realtime.php';
 
 function mp_native_workspace(array $ctx): void
 {
@@ -71,6 +74,7 @@ function mp_native_workspace(array $ctx): void
     <div class="ep-workspace" data-ep-workspace data-agent-id="<?= $id ?>">
       <?php // The one computer head, as on the Windows page: the way back up, the name, the actions and the facts.
       mp_computer_head(['page' => 'native', 'agent' => $agent, 'platform' => $platform, 'online' => $online, 'isAdmin' => $isAdmin,
+          'canTerminal' => $isAdmin && $online && mp_term_linux_ready($agent) && rt_enabled() && mp_term_ws_url() !== '',
           'remoteDecision' => $remoteDecision ?? [], 'liveUser' => $agent['last_user'] ?? null,
           'liveUptime' => $fresh ? ($data['uptime_seconds'] ?? null) : null, 'curVer' => (string)($agent['agent_version'] ?? ''),
           'system' => $os ?: ($platform === 'linux' ? 'Linux' : 'macOS'),

@@ -1,9 +1,9 @@
 <?php
 /**
- * Milepost — Phase 6.4: real-time ConPTY terminal grant + ticket minting/verification (PURE).
+ * Portal terminal grants, browser tickets and signed open acknowledgments.
  *
- * Spec: docs/PHASE_6_4_REALTIME_TERMINAL.md §3. Two short-lived, portal-minted HMAC tokens
- * authorize one interactive terminal session between a browser and a Windows agent:
+ * The legacy Windows construction below and grant v2 are documented in docs/TERMINAL_USER_SHELL_DESIGN.md.
+ * Linux v3 adds the native authority's Ed25519 signature. Its byte layout is in docs/LINUX_TERMINAL.md.
  *
  *   - the GRANT (≤120 s) goes to the RT backend in the portal's POST /svc-term-open body; the
  *     backend forwards it as term_open.d.grant; the AGENT verifies HMAC+expiry before any ConPTY
@@ -298,16 +298,34 @@ function mp_term_key_id(string $termKeyHex): string
  *                             current key is sent, so the next heartbeat can report the right id.
  * Returns [capabilities, key to send or ''].
  */
-function mp_term_heartbeat_key(array $caps, $reportedId, string $termKeyHex): array
+function mp_term_heartbeat_key(array $caps, $reportedId, string $termKeyHex, string $platform): array
 {
-    $strip = static fn(array $c): array => array_values(array_filter($c,
-        static fn($x) => $x !== 'terminal_v2' && $x !== 'terminal_v2_capable'));
-    if ($termKeyHex === '') return [$strip($caps), ''];
-    $capable = in_array('terminal_v2_capable', $caps, true) || in_array('terminal_v2', $caps, true);
-    if (!$capable) return [$caps, ''];
+    $windows = ['terminal_v2', 'terminal_v2_capable'];
+    $linux = ['linux_terminal', 'linux_terminal_key'];
+    $accepted = match ($platform) { 'windows' => $windows, 'linux' => $linux, default => [] };
+    $caps = array_values(array_diff($caps, array_diff(array_merge($windows, $linux), $accepted)));
+    if (!array_intersect($accepted, $caps)) return [$caps, ''];
     $expected = mp_term_key_id($termKeyHex);
-    if (is_string($reportedId) && $expected !== '' && hash_equals($expected, $reportedId)) return [$caps, ''];
-    return [$strip($caps), $termKeyHex];
+    if (is_string($reportedId) && $expected !== '' && hash_equals($expected, $reportedId)) {
+        if ($platform === 'linux' && in_array('linux_terminal', $caps, true)) $caps[] = MP_LINUX_TERM_KEY_RECEIPT . $expected;
+        return [$caps, ''];
+    }
+    return [array_values(array_diff($caps, $accepted)), $expected !== '' ? $termKeyHex : ''];
+}
+
+/** Only a confirmed Linux terminal advertisement can offer the root shell. */
+function mp_term_linux_ready(array $agent): bool
+{
+    return mp_agent_supports_capability($agent, 'linux_terminal') && mp_agent_supports_capability($agent, 'linux_realtime_ws')
+        && mp_token_rotated($agent['capabilities_json'] ?? null);
+}
+
+/** A config key change between heartbeats invalidates the old receipt immediately. */
+function mp_term_linux_holds_key(array $agent, string $termKeyHex): bool
+{
+    $id = mp_term_key_id($termKeyHex);
+    $caps = json_decode((string)($agent['capabilities_json'] ?? ''), true);
+    return $id !== '' && is_array($caps) && in_array(MP_LINUX_TERM_KEY_RECEIPT . $id, $caps, true);
 }
 
 /** The raw 32-byte v2 signing key from a term_key, or '' when it is not 64 lowercase hex chars. */
@@ -355,6 +373,39 @@ function mp_term_verify_grant_v2(string $termKeyHex, string $grant, int $now): ?
         'agent_id' => (int) $agentId, 'user_id' => (int) $userId, 'tenant_id' => (int) $tenantId,
         'mode' => $mode, 'role' => $role, 'snonce' => $snonce, 'exp' => $expN,
     ];
+}
+
+/** Linux uses the exact v2 HMAC preimage and a second signature that only the portal can issue. */
+function mp_term_mint_grant_v3(string $termKeyHex, int $agentId, int $userId, int $tenantId,
+                               string $mode, string $role, string $snonce, int $now, array $authority, string $portalRoot): string
+{
+    $key = mp_term_grant_key_v2($termKeyHex);
+    if ($key === '' || $mode !== 'system' || $role !== 'admin' || $now <= 0
+        || max($agentId, $userId, $tenantId) > 9007199254740991 || $now > 9007199254740991 - MP_TERM_GRANT_TTL) return '';
+    $fields = implode('.', [$agentId, $userId, $tenantId, $mode, $role, $snonce, $now + MP_TERM_GRANT_TTL]);
+    $payload = 'v2.' . $fields;
+    try {
+        require_once __DIR__ . '/native_update.php';
+        $signature = MpNativeAuthority::linuxTerminal($payload, $authority, $portalRoot);
+    } catch (Throwable) {
+        return '';
+    }
+    return 'v3.' . $fields . '.' . hash_hmac('sha256', $payload, $key) . '.' . $signature;
+}
+
+/** Reference verifier for the combined agent and helper checks. The helper supplies its own trusted ID. */
+function mp_term_verify_grant_v3(string $termKeyHex, string $publicKey, string $grant, int $expectedAgentId, int $now): ?array
+{
+    if (strlen($grant) > MP_TERM_GRANT_MAX_LEN || strlen($publicKey) !== 32 || !function_exists('sodium_crypto_sign_verify_detached')) return null;
+    $parts = explode('.', $grant);
+    if (count($parts) !== 10 || $parts[0] !== 'v3' || preg_match('/^[a-f0-9]{128}$/D', $parts[9]) !== 1) return null;
+    require_once __DIR__ . '/native_update.php';
+    $payload = 'v2.' . implode('.', array_slice($parts, 1, 7));
+    if (preg_match(MpNativeAuthority::TERMINAL_PAYLOAD, $payload) !== 1) return null;
+    $claims = mp_term_verify_grant_v2($termKeyHex, $payload . '.' . $parts[8], $now);
+    if ($claims === null || $claims['agent_id'] !== $expectedAgentId
+        || max($claims['agent_id'], $claims['user_id'], $claims['tenant_id'], $claims['exp']) > 9007199254740991) return null;
+    return sodium_crypto_sign_verify_detached(hex2bin($parts[9]), MpNativeAuthority::TERMINAL_CONTEXT . $payload, $publicKey) ? $claims : null;
 }
 
 /** True for a Windows user name the audit may hold: [A-Za-z0-9 ._@\-] and backslash, 1–64 chars. */

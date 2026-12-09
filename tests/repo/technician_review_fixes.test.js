@@ -300,7 +300,7 @@ test('Terminal: reachable from the computer, with a filter, and still opened onl
   assert.ok(!/['"]terminal_open\.php|data-term-open/.test(agent + read('portal/lib/computer_head.php')) && !read('portal/lib/agent_workspace.php').includes('terminal'), 'the computer page opens no session');
   // the page: its own gates are where they were
   assert.match(terminal, /if \(!in_array\(\$role, \['admin', 'tech'\], true\)\) \{\n    http_response_code\(403\);/);
-  assert.ok(terminal.includes("if (!mp_agent_supports_capability($a, 'terminal')) continue;"));
+  assert.ok(terminal.includes("if (!mp_agent_supports_capability($a, 'terminal') && (empty($a['owned_client_id']) || !mp_term_linux_ready($a))) continue;"));
   // each card can be named in the address, and says why its button is off
   assert.ok(terminal.includes('<div class="mp-term-device" id="computer-<?= (int)$a[\'id\'] ?>" data-term-card'));
   assert.ok(terminal.includes('data-term-text="<?= e(mb_strtolower($name . \' \' . $client)) ?>"'));

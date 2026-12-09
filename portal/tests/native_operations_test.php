@@ -1,8 +1,10 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/require_nonroot_signer.php';
 require_once __DIR__ . '/../lib/native_contract.php';
 require_once __DIR__ . '/../lib/native_telemetry.php';
 require_once __DIR__ . '/../lib/native_update.php';
+require_once __DIR__ . '/../lib/terminal_grant.php';
 require_once __DIR__ . '/../lib/native_westy.php';
 $checks = 0;
 function native_check(bool $ok, string $name): void { global $checks; $checks++; if (!$ok) throw new RuntimeException($name); }
@@ -65,6 +67,12 @@ $manifest=mp_native_release_manifest($release,'linux','amd64',1000);
 native_check($manifest['expires_at']===2800 && $manifest['artifact_path']==='/api/native_update.php?artifact=1&arch=amd64&version=0.2.0','release signed identity includes architecture/version and expiry');
 native_refuses(fn()=>mp_native_release_manifest($release,'windows','amd64',1000),'native release cannot publish Windows');
 native_refuses(fn()=>mp_native_release_manifest(array_replace($release,['package_version'=>'0.1.0-1']),'linux','amd64',1000),'binary/package version mismatch refused');
+$checkGoVerifier = in_array('--go-verifier', $argv ?? [], true);
+if ($checkGoVerifier && !function_exists('sodium_crypto_sign_keypair')) throw new RuntimeException('The domain test requires sodium.');
+if ($checkGoVerifier) {
+    $go = proc_open(['go', 'version'], [1=>STDOUT, 2=>STDERR], $pipes);
+    if (!is_resource($go) || proc_close($go) !== 0) throw new RuntimeException('--go-verifier requires Go on PATH.');
+}
 if (function_exists('sodium_crypto_sign_keypair')) {
     $root = sys_get_temp_dir() . '/mp-native-key-test-' . bin2hex(random_bytes(8));
     mkdir($root,0700); mkdir($root.'/portal',0700); $keyPath=$root.'/signing.key';
@@ -75,6 +83,88 @@ if (function_exists('sodium_crypto_sign_keypair')) {
         native_check(sodium_crypto_sign_verify_detached(base64_decode($signed['signature_b64']),base64_decode($signed['manifest_b64']),$public),'release signature verifies exact bytes');
         native_check(!sodium_crypto_sign_verify_detached(base64_decode($signed['signature_b64']),base64_decode($signed['manifest_b64']).' ',$public),'changed release bytes fail signature');
         native_refuses(fn()=>mp_native_release_sign($manifest,['update_signing_key_file'=>$keyPath,'update_public_key'=>base64_encode(random_bytes(32))],$root.'/portal'),'changed trust key refused');
+        $authority = ['update_signing_key_file' => $keyPath, 'update_public_key' => base64_encode($public)];
+        $termKey = bin2hex(random_bytes(32));
+        $nonce = mp_term_new_snonce();
+        $mint = static fn($cfg, $mode = 'system', $role = 'admin') =>
+            mp_term_mint_grant_v3($termKey, 17, 7, 3, $mode, $role, $nonce, 1000, $cfg, $root.'/portal');
+        $grant = $mint($authority);
+        $pubText = $authority['update_public_key'];
+        native_check($mint(['update_public_key'=>substr($pubText, 0, 12)."\n".substr($pubText, 12)] + $authority) === '',
+            'a public-key encoding the installer and helper refuse cannot authorize a grant');
+        $badKey = $secret;
+        $badKey[0] = chr(ord($badKey[0]) ^ 1);
+        try {
+            file_put_contents($keyPath, base64_encode($badKey));
+            native_check($mint($authority) === '', 'a damaged signing seed refuses even when its embedded public bytes still match');
+        } finally {
+            sodium_memzero($badKey);
+            file_put_contents($keyPath, base64_encode($secret));
+        }
+        $parts = explode('.', $grant);
+        $payload = "v2.17.7.3.system.admin.$nonce.1120";
+        $message = 'milepost-linux-terminal-grant-v3|' . $payload;
+        native_check(count($parts) === 10 && $parts[0] === 'v3' && $parts[8] === hash_hmac('sha256', $payload, hex2bin($termKey))
+            && sodium_crypto_sign_verify_detached(hex2bin($parts[9]), $message, $public), 'v3 binds both independent signatures to the same fields');
+        $verify = static fn($g, $now = 1000, $id = 17) => mp_term_verify_grant_v3($termKey, $public, $g, $id, $now);
+        native_check($verify($grant) === ['agent_id'=>17, 'user_id'=>7, 'tenant_id'=>3, 'mode'=>'system', 'role'=>'admin', 'snonce'=>$nonce, 'exp'=>1120],
+            'the helper identity and the entire grant round trip');
+        native_check($verify($grant, 1119) !== null && $verify($grant, 1120) === null && $verify($grant, 969) === null
+            && $verify($grant, 970) !== null && $verify($grant, 1000, 18) === null, 'exclusive expiry, maximum future and local device binding');
+        foreach ([1=>'18', 2=>'8', 3=>'4', 4=>'user', 5=>'tech', 6=>mp_term_new_snonce(), 7=>'1119', 8=>str_repeat('0',64), 9=>str_repeat('a',128)] as $i=>$changed) {
+            native_check($verify(implode('.', array_replace($parts, [$i=>$changed]))) === null, 'changing grant field '.$i.' refuses');
+        }
+        $macOnly = mp_term_mint_grant_v2($termKey, 17, 7, 3, 'system', 'admin', $nonce, 1000);
+        native_check($verify($macOnly) === null && $verify($macOnly.'.'.$parts[9]) === null, 'a v2 grant cannot authorize the helper');
+        $releaseBytes = base64_decode($signed['manifest_b64']);
+        $releaseSig = base64_decode($signed['signature_b64']);
+        native_check(!sodium_crypto_sign_verify_detached(hex2bin($parts[9]), $releaseBytes, $public) && json_decode($message) === null,
+            'a grant signature cannot sign a release manifest and the signed grant bytes are not release JSON');
+        native_check($verify(implode('.', array_replace($parts, [9=>bin2hex($releaseSig)]))) === null,
+            'even with a valid agent HMAC a real signed release cannot authorize a terminal');
+        $macReleases = [];
+        foreach (['amd64', 'arm64'] as $arch) {
+            $macManifest = mp_native_release_manifest(['version'=>'9.0.0'] + $release, 'macos', $arch, 1000);
+            $macReleases[$arch] = mp_native_release_sign($macManifest, $authority, $root.'/portal');
+        }
+        foreach (['linux'=>$signed] + $macReleases as $target=>$envelope) {
+            $signature = base64_decode($envelope['signature_b64'], true);
+            native_check($verify(json_encode($envelope, JSON_THROW_ON_ERROR)) === null
+                && $verify(implode('.', array_replace($parts, [9=>bin2hex($signature)]))) === null,
+                $target.' signed release envelope and its signature both refuse as a terminal grant');
+        }
+        native_check($mint([]) === '' && $mint(['update_public_key'=>base64_encode(random_bytes(32))] + $authority) === ''
+            && $mint($authority, 'user') === '' && $mint($authority, 'system', 'tech') === '', 'unavailable authority or unauthorized mode or role never mint');
+        if ($checkGoVerifier) {
+            $goStarted = hrtime(true);
+            $dir = $root.'/go';
+            mkdir($dir, 0700);
+            try {
+                copy(__DIR__.'/../../agent-linux/cmd/milepost-helper/update_contract.go', $dir.'/update_contract.go');
+                copy(__DIR__.'/fixtures/linux_terminal_domains_test.go', $dir.'/linux_terminal_domains_test.go');
+                file_put_contents($dir.'/vectors.json', json_encode(['PublicKey'=>base64_encode($public),
+                    'Manifest'=>$signed['manifest_b64'], 'Release'=>$signed['signature_b64'], 'Grant'=>$grant,
+                    'Now'=>$manifest['issued_at'], 'Mac'=>$macReleases], JSON_THROW_ON_ERROR));
+                $process = proc_open(['go', 'test', '-count=1', 'update_contract.go', 'linux_terminal_domains_test.go'],
+                    [1=>STDOUT, 2=>STDERR], $pipes, $dir);
+                native_check(is_resource($process) && proc_close($process) === 0, 'the actual Go update verifier enforces both signature domains');
+
+                $macDir = dirname(__DIR__, 2).'/agent-mac';
+                $overlay = $dir.'/mac-overlay.json';
+                file_put_contents($overlay, json_encode(['Replace'=>[
+                    $macDir.'/portal_terminal_domains_test.go'=>__DIR__.'/fixtures/mac_terminal_domains_test.go',
+                ]], JSON_THROW_ON_ERROR));
+                $process = proc_open(['go', 'test', '-overlay='.$overlay, '-count=1', '-run', '^TestMacPortalSigningDomains$',
+                    '.', '-args', '-terminal-vectors='.$dir.'/vectors.json'], [1=>STDOUT, 2=>STDERR], $pipes, $macDir);
+                native_check(is_resource($process) && proc_close($process) === 0, 'the shipped Mac release verifier refuses portal terminal signatures');
+                printf("Linux and Mac Go signature checks: %.3f seconds\n", (hrtime(true) - $goStarted) / 1e9);
+            } finally {
+                foreach (['mac-overlay.json', 'vectors.json', 'linux_terminal_domains_test.go', 'update_contract.go'] as $file) {
+                    if (is_file($dir.'/'.$file)) unlink($dir.'/'.$file);
+                }
+                rmdir($dir);
+            }
+        }
     } finally { sodium_memzero($secret); sodium_memzero($pair); unlink($keyPath); rmdir($root.'/portal'); rmdir($root); }
 }
 $legacyApp=['mode'=>'legacy','user'=>'www-data','group'=>'www-data','uid'=>33,'gid'=>33];

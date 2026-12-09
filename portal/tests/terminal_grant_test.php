@@ -344,21 +344,21 @@ t('I: opened detail never echoes a bad user name',
    'terminal_v2' (kept only with the current key id) is what v2 minting needs. ──────────────────── */
 $caps = ['exec', 'terminal', 'terminal_v2_capable', 'terminal_v2'];
 $bare = ['exec', 'terminal'];
-t('J: matching key id keeps both capabilities and sends nothing', mp_term_heartbeat_key($caps, $TK_ID, $TK_HEX) === [$caps, '']);
+t('J: matching key id keeps both capabilities and sends nothing', mp_term_heartbeat_key($caps, $TK_ID, $TK_HEX, 'windows') === [$caps, '']);
 t('J: bootstrap: a capable agent with no key yet is sent the key, and nothing v2 is stored',
-    mp_term_heartbeat_key(['exec', 'terminal', 'terminal_v2_capable'], null, $TK_HEX) === [$bare, $TK_HEX]);
+    mp_term_heartbeat_key(['exec', 'terminal', 'terminal_v2_capable'], null, $TK_HEX, 'windows') === [$bare, $TK_HEX]);
 t('J: a capable agent reporting the right id keeps what it claimed (capable only: no v2 minting yet)',
-    mp_term_heartbeat_key(['exec', 'terminal', 'terminal_v2_capable'], $TK_ID, $TK_HEX) === [['exec', 'terminal', 'terminal_v2_capable'], '']);
-t('J: a missing key id strips both and sends the key', mp_term_heartbeat_key($caps, null, $TK_HEX) === [$bare, $TK_HEX]);
+    mp_term_heartbeat_key(['exec', 'terminal', 'terminal_v2_capable'], $TK_ID, $TK_HEX, 'windows') === [['exec', 'terminal', 'terminal_v2_capable'], '']);
+t('J: a missing key id strips both and sends the key', mp_term_heartbeat_key($caps, null, $TK_HEX, 'windows') === [$bare, $TK_HEX]);
 t('J: a stale (rotated) key id strips both and sends the new key',
-    mp_term_heartbeat_key($caps, mp_term_key_id(mp_term_key_hex($TK_SEED, 42, hash('sha256', 'old token'))), $TK_HEX) === [$bare, $TK_HEX]);
-t('J: a non-string key id strips both', mp_term_heartbeat_key($caps, ['x'], $TK_HEX)[0] === $bare);
-t('J: reporting the key itself instead of its id does not count', mp_term_heartbeat_key($caps, $TK_HEX, $TK_HEX)[0] === $bare);
-t('J: no key (no secret, or no rotation marker): both stripped, nothing sent', mp_term_heartbeat_key($caps, $TK_ID, '') === [$bare, '']);
+    mp_term_heartbeat_key($caps, mp_term_key_id(mp_term_key_hex($TK_SEED, 42, hash('sha256', 'old token'))), $TK_HEX, 'windows') === [$bare, $TK_HEX]);
+t('J: a non-string key id strips both', mp_term_heartbeat_key($caps, ['x'], $TK_HEX, 'windows')[0] === $bare);
+t('J: reporting the key itself instead of its id does not count', mp_term_heartbeat_key($caps, $TK_HEX, $TK_HEX, 'windows')[0] === $bare);
+t('J: no key (no secret, or no rotation marker): both stripped, nothing sent', mp_term_heartbeat_key($caps, $TK_ID, '', 'windows') === [$bare, '']);
 t('J: terminal_v2_capable alone can never stand in for the key: with no key it is stripped',
-    mp_term_heartbeat_key(['terminal_v2_capable'], $TK_ID, '') === [[], '']);
-t('J: an agent that is not capable is never sent a key', mp_term_heartbeat_key($bare, null, $TK_HEX) === [$bare, '']);
-t('J: a bare terminal_v2 claim without the right id is stripped', mp_term_heartbeat_key(['exec', 'terminal_v2'], 'wrong', $TK_HEX) === [['exec'], $TK_HEX]);
+    mp_term_heartbeat_key(['terminal_v2_capable'], $TK_ID, '', 'windows') === [[], '']);
+t('J: an agent that is not capable is never sent a key', mp_term_heartbeat_key($bare, null, $TK_HEX, 'windows') === [$bare, '']);
+t('J: a bare terminal_v2 claim without the right id is stripped', mp_term_heartbeat_key(['exec', 'terminal_v2'], 'wrong', $TK_HEX, 'windows') === [['exec'], $TK_HEX]);
 foreach (['no_user_session', 'ambiguous_session', 'user_is_admin', 'user_token_failed', 'mode_unsupported', 'ack_invalid'] as $r) {
     t("I: close vocabulary covers $r", in_array($r, mp_term_close_reasons(), true));
 }

@@ -149,7 +149,7 @@ refused_check(!function_exists('mp_rotation_directive') && !defined('MP_ROTATION
     'a refusal on record never silences the heartbeat\'s rotate request (there is no such rule)');
 
 /* ── the notice on the computer page ── */
-$owes = ['id' => 51, 'tenant_id' => 7, 'agent_version' => '1.27.0', 'capabilities_json' => '["terminal"]'];
+$owes = ['id' => 51, 'tenant_id' => 7, 'os_name' => 'Windows', 'agent_version' => '1.27.0', 'capabilities_json' => '["terminal"]'];
 $notice = mp_rotation_refusal_notice($pdo, $owes, $NOW);
 refused_check($notice === ['reason' => 'customer_enrollment_authority', 'text' => mp_rotation_refusal_text('customer_enrollment_authority'), 'at' => $at(60)],
     'a computer that still owes a rotation and was refused shows the newest reason');

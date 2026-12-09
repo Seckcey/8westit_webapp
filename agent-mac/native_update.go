@@ -56,7 +56,7 @@ func prepareNativeUpdate(ctx context.Context, c *client, jobID int64) (string, s
 	if err := decodeClosedJSON(body, &envelope); err != nil || !envelope.OK {
 		return "", "Update manifest response is invalid.", fmt.Errorf("invalid update envelope")
 	}
-	manifest, err := verifyNativeManifestEnvelope(envelope.ManifestB64, envelope.SignatureB64, time.Now())
+	manifest, err := nativeUpdateKeyReader(loadNativeUpdateKey).verifyNativeManifestEnvelope(envelope.ManifestB64, envelope.SignatureB64, time.Now())
 	if err != nil {
 		return "", "Signed update manifest was refused: " + err.Error(), err
 	}
@@ -101,9 +101,12 @@ func prepareNativeUpdate(ctx context.Context, c *client, jobID int64) (string, s
 	return nonce, "Verified update " + manifest.Version + " was handed to the recovery watchdog.", nil
 }
 
-func verifyNativeManifestEnvelope(manifestB64, signatureB64 string, now time.Time) (nativeReleaseManifest, error) {
+// Update preparation and the watchdog both read the installed key on every verification.
+type nativeUpdateKeyReader func(string) (ed25519.PublicKey, error)
+
+func (readKey nativeUpdateKeyReader) verifyNativeManifestEnvelope(manifestB64, signatureB64 string, now time.Time) (nativeReleaseManifest, error) {
 	var manifest nativeReleaseManifest
-	key, err := loadNativeUpdateKey(nativeUpdateKeyPath)
+	key, err := readKey(nativeUpdateKeyPath)
 	if err != nil {
 		return manifest, fmt.Errorf("secure update key unavailable")
 	}
@@ -115,7 +118,7 @@ func verifyNativeManifestEnvelope(manifestB64, signatureB64 string, now time.Tim
 	if err != nil || len(signature) != ed25519.SignatureSize {
 		return manifest, fmt.Errorf("signature encoding invalid")
 	}
-	if !ed25519.Verify(key, manifestBytes, signature) {
+	if len(key) != ed25519.PublicKeySize || !ed25519.Verify(key, manifestBytes, signature) {
 		return manifest, fmt.Errorf("signature verification failed")
 	}
 	if err := decodeClosedJSON(manifestBytes, &manifest); err != nil {
