@@ -109,6 +109,7 @@ jobs:
           persist-credentials: false
           # The PR merge ref brings both parents and their common history.
           fetch-depth: 0
+          filter: blob:none
           sparse-checkout: tools/ci
       - name: Set up Node
         id: node
@@ -162,7 +163,7 @@ jobs:
   module-product:
     name: Installed Windows module fetcher
     needs: changes
-    if: needs.changes.outputs.product == 'true'
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.product == 'true') }}
     runs-on: windows-2022
     timeout-minutes: 65
     steps:
@@ -199,7 +200,7 @@ jobs:
   core-product:
     name: Core MSI (${{ matrix.scenario }} on ${{ matrix.os }})
     needs: changes
-    if: needs.changes.outputs.product == 'true'
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.product == 'true') }}
     strategy:
       fail-fast: false
       matrix:
@@ -245,7 +246,7 @@ jobs:
   agent-windows:
     name: Windows agent build + assertion harness
     needs: changes
-    if: needs.changes.outputs.harness == 'true'
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.harness == 'true') }}
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
@@ -326,7 +327,7 @@ jobs:
   windows-conpty:
     name: Windows 2025 ConPTY runtime lifecycle
     needs: changes
-    if: needs.changes.outputs.product == 'true'
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.product == 'true') }}
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -363,7 +364,7 @@ jobs:
   authenticode-readiness:
     name: Authenticode readiness
     needs: changes
-    if: needs.changes.outputs.product == 'true'
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.product == 'true') }}
     runs-on: windows-2022
     timeout-minutes: 40
     steps:
@@ -466,11 +467,11 @@ jobs:
     name: Signed 1.28.0 to ${{ inputs.successor_run_id != '' && 'signed successor' || 'core' }} (${{ matrix.scenario }})
     needs: changes
     if: >-
-      needs.changes.outputs.product == 'true' &&
+      ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.product == 'true') &&
       github.event_name == 'workflow_dispatch' &&
       ((inputs.signing_run_id != '' && inputs.signing_artifact != '' && inputs.predecessor_file != '' && inputs.predecessor_sha256 != '') ||
        inputs.successor_run_id != '' || inputs.successor_artifact != '' || inputs.successor_commit != '' ||
-       inputs.successor_sha256 != '' || inputs.successor_catalog_sha256 != '' || inputs.successor_thumbprint != '')
+       inputs.successor_sha256 != '' || inputs.successor_catalog_sha256 != '' || inputs.successor_thumbprint != '') }}
     permissions:
       contents: read
       actions: read
@@ -572,7 +573,7 @@ jobs:
   installed-updater:
     name: Installed Windows updater (${{ matrix.group }})
     needs: changes
-    if: needs.changes.outputs.product == 'true'
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.product == 'true') }}
     runs-on: windows-2022
     timeout-minutes: 44
     strategy:
@@ -608,7 +609,7 @@ jobs:
   direct-msi-product:
     name: Direct signed MSI download and enrollment
     needs: changes
-    if: needs.changes.outputs.product == 'true'
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.product == 'true') }}
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
@@ -632,7 +633,7 @@ jobs:
   lan-install-product:
     name: LAN install on the sending runner
     needs: changes
-    if: needs.changes.outputs.product == 'true'
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.product == 'true') }}
     runs-on: windows-2022
     timeout-minutes: 30
     steps:

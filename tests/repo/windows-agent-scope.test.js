@@ -95,7 +95,7 @@ test('pull request and push paths each equal the exported Windows scope', async 
 
 const jobs = field(workflow, 'jobs').children;
 
-test('every Windows job depends on the scope job and checks its assigned output', () => {
+test('Windows job gates honor cancellation, scope failures and their assigned output', () => {
   assert.equal(jobs[0], 'changes:');
   assert.equal(field(field(jobs, 'changes').children, 'name').value, 'Windows agent scope');
   for (const header of jobs.filter(line => !line.startsWith(' '))) {
@@ -105,12 +105,18 @@ test('every Windows job depends on the scope job and checks its assigned output'
     const job = field(jobs, id).children;
     assert.ok(list(field(job, 'needs')).includes('changes'), id + ' needs changes');
     const condition = field(job, 'if');
-    const expression = [condition.value, ...condition.children].join(' ');
+    const expression = (condition.children.length ? condition.children.join(' ') : condition.value)
+      .trim().replace(/\s+/g, ' ');
+    assert.doesNotMatch(expression, /\balways\s*\(/i, id);
     const output = id === 'agent-windows' ? 'harness' : 'product';
-    assert.ok(expression.includes('needs.changes.outputs.' + output + " == 'true'"), id);
+    let expected = `!cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.${output} == 'true')`;
     if (id === 'signed-predecessor') {
-      assert.match(expression, /outputs\.product == 'true' && github\.event_name == 'workflow_dispatch' &&/);
+      expected += " && github.event_name == 'workflow_dispatch' && " +
+        "((inputs.signing_run_id != '' && inputs.signing_artifact != '' && inputs.predecessor_file != '' && inputs.predecessor_sha256 != '') || " +
+        "inputs.successor_run_id != '' || inputs.successor_artifact != '' || inputs.successor_commit != '' || " +
+        "inputs.successor_sha256 != '' || inputs.successor_catalog_sha256 != '' || inputs.successor_thumbprint != '')";
     }
+    assert.equal(expression, '${{ ' + expected + ' }}', id);
   }
 });
 
