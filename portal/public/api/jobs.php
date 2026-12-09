@@ -249,11 +249,7 @@ if ($method === 'GET') {
                     }
                 }
                 if ($claimAllowed && mp_native_is_job((string)$candidate['job_type'])) {
-                    $claimAllowed = mp_native_claim_allowed($pdo, $claimAgent, $candidate);
-                    if (!$claimAllowed) {
-                        $refuse = $pdo->prepare(script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW(), output=? WHERE id=? AND agent_id=? AND status="queued"/*script_run_legacy*/'));
-                        $refuse->execute(['Native operation authorization expired or changed.', (int)$candidate['id'], (int)$claimAgent['id']]);
-                    }
+                    $claimAllowed = mp_native_claim_or_expire($pdo, $claimAgent, $candidate);
                 }
                 if ($claimAllowed && !mp_native_is_job((string)$candidate['job_type'])
                     && ($coordinateShell ?? repair_execution_required($pdo,(int)$claimAgent['id']))) {

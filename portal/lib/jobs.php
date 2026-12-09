@@ -96,10 +96,21 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
     $vals   = ['?', '?', '?', '?'];
     $params = [$agentId, $createdBy, $jobType, $payload];
     // Outside an AI scope nothing changes: no stamp and no tenant requirement of its own.
-    $staffId=ai_staff_current()===null?null:ai_staff_stamp($pdo,tenant_require());
-    if($staffId!==null){
-        // S3 pin: only the existing Windows diagnostic/recipe transports are AI staff jobs.
-        if(!in_array($jobType,['powershell','cmd'],true)||isset($opts['script_run_id']))throw new AiStaffRefused('ai_job_type');
+    $staffId = ai_staff_current() === null ? null : ai_staff_stamp($pdo, tenant_require());
+    if ($staffId !== null) {
+        if ($jobType === 'macos_operation') {
+            require_once __DIR__ . '/native_contract.php';
+        }
+        $macServices = $jobType === 'macos_operation' && $payload === MP_NATIVE_MAC_SERVICES_PAYLOAD
+            && !array_key_exists('script_run_id', $opts);
+        if ((!in_array($jobType, ['powershell', 'cmd'], true) && !$macServices) || isset($opts['script_run_id']))
+            throw new AiStaffRefused('ai_job_type');
+        if ($macServices) {
+            require_once __DIR__ . '/westy_mac_services.php';
+            if (!westy_mac_services_mint_receipt($pdo, $agentId, $createdBy, $opts)) {
+                throw new AiStaffRefused('ai_job_type');
+            }
+        }
         $cols[]='created_by_ai_staff_id';$vals[]='?';$params[]=$staffId;
     }
     $linkedRun = array_key_exists('script_run_id', $opts);

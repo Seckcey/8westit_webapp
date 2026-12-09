@@ -59,7 +59,7 @@ test('the route table is data: anchored entries, two modes, and intake reads not
     const routes = read('westy_routes.php');
     const table = between(routes, 'const WESTY_ALERT_ROUTES = [', '];');
     const entries = table.split('\n').slice(1).map(line => line.trim()).filter(Boolean);
-    assert.equal(entries.length, 14);
+    assert.equal(entries.length, 15);
     // Exact entry and closed patterns: a generic pattern could otherwise admit custom keys without naming them.
     assert.deepEqual(entries.filter(entry => entry.includes('custom_')), [
         "['key' => 'custom_restart_overdue_days:Windows', 'mode' => 'standard'],",
@@ -79,6 +79,7 @@ test('the route table is data: anchored entries, two modes, and intake reads not
         "['key' => 'win_patch_install_failed', 'mode' => 'diagnose_only'],",
         "['pattern' => '/^eventlog_error_count:[A-Za-z0-9 ._-]{1,64}$/D', 'mode' => 'diagnose_only'],",
         "['key' => 'script_signal', 'mode' => 'diagnose_only'],",
+        "['key' => 'native_failed_services', 'mode' => 'diagnose_only'],",
     ]);
     for (const metric of ['cpu','mem']) {
         assert.ok(entries.includes("['key' => 'baseline:" + metric + "', 'mode' => 'standard'],"));
@@ -86,5 +87,5 @@ test('the route table is data: anchored entries, two modes, and intake reads not
     assert.doesNotMatch(table, /baseline:disk|offline|win_updates_critical_pending_days|win_reboot_pending_days|snmp|netalert|netrule/);
     const intake = read('westy_automatic_queue.php');
     assert.match(between(intake, 'function westy_automatic_rule_supported(', '\n}\n'),
-        /require_once __DIR__\.'\/westy_routes\.php';\s*return westy_route_mode\(\$rule\)!==null;/);
+        /require_once __DIR__\.'\/westy_routes\.php';\s*return westy_route_mode\(\$rule,\$platform\)!==null;/);
 });

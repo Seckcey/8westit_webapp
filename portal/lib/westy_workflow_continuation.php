@@ -252,6 +252,8 @@ function westy_continuation_history(PDO $pdo,array $w): array
     if(!$s||$s['workflow_key']!==$w['id']||(int)$s['agent_id']!==(int)$w['agent_id']||$s['closed_at']===null
         ||!in_array($s['status'],['done','aborted','error'],true))throw new RuntimeException('continuation_session_not_closed');
     $item=tenant_query($pdo,'SELECT * FROM westy_alert_queue_items WHERE tenant_id=? AND session_id=?'.$lock,[$tid,$sid])->fetch(PDO::FETCH_ASSOC);
+    if (($item['rule_key']??null)==='native_failed_services' && westy_queue_is_automatic($pdo,$item['queue_id']))
+        throw new RuntimeException('continuation_binding_changed');
     $queue=$item?westy_queue_get($pdo,$item['queue_id']):null;
     if(!$item||!$queue||$item['status']!=='needs_human'||!in_array($item['reason'],['needs_human','execution_unknown','time_limit'],true)||$item['finished_at']===null
         ||(int)$item['alert_id']!==(int)$w['alert_id']||(int)$item['agent_id']!==(int)$w['agent_id']

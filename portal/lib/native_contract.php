@@ -3,6 +3,11 @@
 declare(strict_types=1);
 require_once __DIR__ . '/capabilities.php';
 
+// Exact wire bytes produced by mp_native_payload_normalize() for the unattended Mac check.
+const MP_NATIVE_MAC_SERVICES_PAYLOAD = '{"schema":"milepost.native_job.v1","operation":"services","args":{},"timeout_seconds":30}';
+const MP_NATIVE_MAC_SERVICES_CLAIM_SECONDS = 300;
+const MP_NATIVE_MAC_SERVICES_RESULT_SECONDS = 180;
+
 function mp_native_is_job(string $type): bool
 {
     return in_array($type, ['linux_operation', 'macos_operation'], true);

@@ -517,9 +517,9 @@ check(in_array(westy_queue_get($p,$q['id'])['status'],['stopping','stopped'],tru
     &&(int)$p->query('SELECT changed_by FROM westy_automatic_intake WHERE tenant_id=1')->fetchColumn()===2,'T34 control: the same tick stops the queue once that person may stop it');
 
 // T30 exact same authorized job mint outside and inside a staff scope.
-// Every job type the product knows except the two diagnostic transports, the isolation types included.
+// No other type accepts arbitrary bytes, including macos_operation.
 $resetS3();$otherTypes=array_values(array_diff(array_keys(mp_job_requirements()),['powershell','cmd']));
-check(count($otherTypes)>=2,'T30 the product has job types beyond the two AI staff may mint');
+check(count($otherTypes)>=2,'T30 the product has job types beyond the two Windows diagnostic types');
 $human=0;$controlType=null;
 foreach($otherTypes as $type){try{$human=mp_job_insert($p,3,1,$type,'{}');$controlType=$type;break;}catch(Throwable){}}
 check($human>0,'T30 authorized human job type positive control');
@@ -529,5 +529,59 @@ foreach($otherTypes as $type){
     try{ai_staff_scope($p,$a,static fn()=>mp_job_insert($p,3,1,$type,'{}'));}catch(AiStaffRefused $e){$reason=$e->getMessage();}
     check($reason==='ai_job_type','T30 staff allowlist refuses '.($type===$controlType?'the type a person just minted':'a non-diagnostic type').' at the canonical job writer');
 }
+foreach ([
+    ['macos_operation','command',['script'=>'synthetic']],
+    ['macos_operation','service_control',['name'=>'synthetic.service','action'=>'restart']],
+    ['macos_operation','services',['names'=>['synthetic.service']]],
+    ['macos_operation','services',['names'=>[]]],
+    ['macos_operation','diagnostics',[]],
+    ['linux_operation','services',[]],
+] as [$type,$operation,$args]) {
+    $payload=json_encode(['schema'=>'milepost.native_job.v1','operation'=>$operation,'args'=>(object)$args,'timeout_seconds'=>30],JSON_THROW_ON_ERROR);
+    $reason=null;
+    try{ai_staff_scope($p,$a,static fn()=>mp_job_insert($p,3,1,$type,$payload));}catch(AiStaffRefused $e){$reason=$e->getMessage();}
+    check($reason==='ai_job_type','T30 staff refuses '.$type.' '.$operation.' outside the one native payload');
+}
 check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===$jobsBefore,'T30 no refused type minted a job');
+// Exercise the positive writer control through a real native receipt and the same staff scope.
+$resetS3();
+require_once $root.'/lib/native_management.php';
+$p->exec('ALTER TABLE clients ADD UNIQUE KEY mac_fixture_client (tenant_id,id)');
+mp_test_execute_sql_file($p,mp_test_migration('2026-09-24_native_agent_operations.sql'));
+$p->exec("UPDATE agents SET os_name='macOS',agent_version='0.5.0',capabilities_json='[\"native_jobs_macos\"]' WHERE tenant_id=1 AND id=3");
+$GLOBALS['CONFIG']['native_agent_management']=['pilot_customers'=>[['tenant_id'=>1,'client_id'=>1]]];
+$serviceInput=['schema'=>'milepost.native_job.v1','operation'=>'services','args'=>[],'timeout_seconds'=>30];
+$reason=null;
+try {
+    ai_staff_scope($p,$a,static fn()=>mp_native_request($p,3,1,bin2hex(random_bytes(16)),array_replace($serviceInput,['args'=>['names'=>null]]),''));
+} catch (AiStaffRefused $e) { $reason=$e->getMessage(); }
+check($reason==='ai_job_type','T30 normalization cannot discard supplied arguments in a staff request');
+$unboundKey=bin2hex(random_bytes(16));
+$reason=null;
+try {ai_staff_scope($p,$a,static fn()=>mp_native_request($p,3,1,$unboundKey,$serviceInput,''));}
+catch (AiStaffRefused $e) {$reason=$e->getMessage();}
+check($reason==='ai_job_type' && !tenant_query($p,'SELECT id FROM native_job_requests WHERE tenant_id=? AND request_key=?',[1,$unboundKey])->fetchColumn()
+    && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'T30 unbound AI request creates neither a receipt nor a job');
+$p->exec("UPDATE alerts SET status='resolved' WHERE agent_id IN (SELECT id FROM agents WHERE tenant_id=1)");
+$p->exec("UPDATE alerts SET rule_key='native_failed_services',metric_key='native_failed_services',instance='',status='open'
+    WHERE id=100 AND agent_id IN (SELECT id FROM agents WHERE tenant_id=1)");
+$macQueue=$startS1();
+$macSession=westy_diag_session_get($p,1,(int)queue_item($macQueue)['session_id']);
+$caseKey=str_replace('-','',$macSession['workflow_key']);
+$reason=null;
+try {
+    mp_active_tenant_write($p,1,static fn()=>ai_staff_session_scope($p,$macSession,static fn()=>mp_native_request($p,3,1,$caseKey,
+        array_replace($serviceInput,['args'=>['names'=>null]]),'',(int)$macSession['id'])));
+} catch (AiStaffRefused $e) {$reason=$e->getMessage();}
+check($reason==='ai_job_type' && !tenant_query($p,'SELECT id FROM native_job_requests WHERE tenant_id=? AND request_key=?',[1,$caseKey])->fetchColumn(),
+    'T30 even a real case cannot normalize away a named services argument');
+westy_queue_tick($p);
+$serviceJob=(int)tenant_query($p,"SELECT r.job_id FROM native_job_requests r JOIN westy_alert_workflows w
+    ON w.agent_id=r.agent_id AND w.tenant_id=r.tenant_id AND REPLACE(w.id,'-','')=r.request_key
+    WHERE r.tenant_id=? AND w.session_id=?",[1,queue_item($macQueue)['session_id']])->fetchColumn();
+$serviceRow=tenant_query($p,'SELECT j.payload,j.job_type,j.created_by_ai_staff_id,r.payload_sha256 FROM native_job_requests r
+    JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id WHERE r.tenant_id=? AND r.requested_by=? AND r.job_id=?',[1,1,$serviceJob])->fetch();
+check($serviceRow && $serviceRow['job_type']==='macos_operation' && $serviceRow['payload']===MP_NATIVE_MAC_SERVICES_PAYLOAD
+    && (int)$serviceRow['created_by_ai_staff_id']===$l1 && $serviceRow['payload_sha256']===hash('sha256',$serviceRow['payload']),
+    'T30 staff can mint the one canonical Mac services payload with its native receipt');
 echo "S3 MySQL checks complete: $pass total fixture and S3 assertions.\n";

@@ -2,7 +2,15 @@
 
 Persistent, finite queues are available in **Needs attention**. Production activation completed on October 2, 2026 Pacific time (October 3 at 02:58:53 UTC), covering all nine remaining ordinary customer records and eleven compatible Windows endpoints. That dated activation used a separate one-device automatic-start policy. Current installed capability-policy intake uses managed identity, supported rules and live readiness; the old pilot lists are its pre-policy-storage fallback. See [the current workflow scope](WESTY_MSP_WORKFLOW.md).
 
-New installations still default off. Deployment, schema installation and permission to use a client/computer remain separate gates. The Mac and Linux endpoints do not support this Windows PowerShell troubleshooting queue; offline devices and unresolved execution history retain their existing admission checks.
+New installations still default off. Deployment, schema installation and permission to use a client/computer remain separate gates. The PowerShell troubleshooting queue runs on Windows. Automatic intake also supports the Mac service check below.
+
+## Failed services on a Mac
+
+For a fresh `native_failed_services` alert, Westy can ask the Mac agent to read its service list once. The client must be in the existing `native_agent_management.pilot_customers` scope. The computer needs a fresh heartbeat and a supported native jobs capability and version. Automatic diagnostic permissions, the case owner's role, daily diagnosis limits and current device work are checked before the case starts.
+
+Westy hands the ticket to a technician with the non-zero exit count and a bounded list of service labels. If the list shows no failures, the handoff says the alert may clear by itself. If the check fails or the output is unreadable, the technician receives the usual unreadable-check handoff. Westy runs no shell or model, restarts no services and leaves the ticket open.
+
+The Mac has five minutes to claim the check and three minutes from claim to return its result. At either deadline Westy cancels the receipt, hands the ticket to a technician and releases the queue for the next case. Stop, turning Westy off for the client, loss of diagnostic authority, or a cleared alert also withdraws outstanding work. A late reply cannot add a service list to the ticket.
 
 ## Behavior
 

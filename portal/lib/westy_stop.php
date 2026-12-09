@@ -178,6 +178,13 @@ function westy_stop_cancel(PDO $pdo,array $item):array
         $agent=$pdo->prepare('SELECT id FROM agents WHERE id=? AND tenant_id=?'.westy_stop_lock($pdo));
         $agent->execute([$item['agent_id'],tenant_require()]);
         if($agent->fetchColumn()===false||(int)$item['tenant_id']!==tenant_require())throw new RuntimeException('Stop device ownership changed');
+        if(westy_queue_mac_services($pdo,$item)){
+            require_once __DIR__.'/westy_mac_services.php';
+            if(westy_mac_services_cancel($pdo,$item,expired:$expired)){
+                ++$counts['receipts_refused'];++$counts['native_cancelled'];
+            }
+            if($expired)++$counts['jobs_expired'];
+        }
         $rows=tenant_query($pdo,'SELECT r.*,j.status FROM jobs j JOIN repair_executions r ON r.job_id=j.id AND r.agent_id=j.agent_id
             WHERE r.tenant_id=? AND r.session_id=? AND r.agent_id=?'.westy_stop_lock($pdo),
             [tenant_require(),$item['session_id'],$item['agent_id']])->fetchAll(PDO::FETCH_ASSOC);

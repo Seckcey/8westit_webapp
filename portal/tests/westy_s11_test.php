@@ -53,6 +53,10 @@ foreach(['baseline:cpu','baseline:mem'] as $rule)
     s11_check(westy_automatic_rule_supported($rule) && westy_route_mode($rule)==='standard','baseline repair route: '.$rule);
 foreach(['script_signal'] as $rule)
     s11_check(westy_automatic_rule_supported($rule)&&westy_route_diagnose_only($rule),'diagnosis only: '.$rule);
+s11_check(westy_automatic_rule_supported('native_failed_services','macos')
+    && westy_route_mode('native_failed_services','macos')==='diagnose_only','macOS service diagnosis');
+foreach(['windows','linux','android','unknown',''] as $platform)
+    s11_check(!westy_automatic_rule_supported('native_failed_services',$platform),'no service diagnosis on '.$platform);
 foreach(['baseline:disk','baseline:','script_signal:x','Script_Signal'] as $rule)
     s11_check(!westy_automatic_rule_supported($rule),'unsupported: '.$rule);
 $signal=['rule_key'=>'script_signal','metric_key'=>'script#12','instance'=>''];

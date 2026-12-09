@@ -164,7 +164,7 @@ function westy_eval_record(array $row, string $key, int $now): array
         'threshold'=>$num($row['threshold']),'trigger_value'=>$num($row['trigger_value']),'alert_end'=>$enum('alert_end',$row['alert_end']),
         'open_minutes'=>intdiv($end-$opened,60),'opened_day'=>intdiv($now-$opened,86400),'platform'=>$platform,
         'device_class'=>westy_eval_device_class((string)$row['os_name']),'win_major'=>$platform==='windows'?westy_eval_win_major($row['os_name']):null,
-        'route'=>westy_route_mode($rule)??'none','item_status'=>$enum('item_status',$row['item_status']),
+        'route'=>westy_route_mode($rule,$platform)??'none','item_status'=>$enum('item_status',$row['item_status']),
         'item_reason'=>$enum('item_reason',$row['item_reason']),'queue_origin'=>$row['queue_origin'],'item_minutes'=>$itemMinutes,
         'remote_state'=>$enum('remote_state',$row['remote_state']),'qa_state'=>$enum('qa_state',$row['qa_state']),
         'sessions'=>$row['sessions'],'retries_system'=>$row['retries_system'],'cause_code'=>$enum('cause_code',$cause),'recipe_key'=>$recipe,

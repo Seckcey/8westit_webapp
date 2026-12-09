@@ -4,10 +4,10 @@ declare(strict_types=1);
 require_once __DIR__.'/automation_alert_age.php';
 require_once __DIR__.'/westy_queue_policy.php';
 
-function westy_automatic_rule_supported(string $rule): bool
+function westy_automatic_rule_supported(string $rule,string $platform='windows'): bool
 {
     require_once __DIR__.'/westy_routes.php';
-    return westy_route_mode($rule)!==null;
+    return westy_route_mode($rule,$platform)!==null;
 }
 
 /** Only the first automatic admission starts the 24-hour clock. Later queues may continue it.
@@ -24,7 +24,8 @@ function westy_automatic_route_counts(PDO $pdo):array
         [tenant_require(),gmdate('Y-m-d H:i:s',time()-86400)]);
     $counts=['tenant'=>0,'clients'=>[],'devices'=>[]];
     foreach($q as $row){
-        if(westy_route_diagnose_only($row['rule_key'])){
+        // The automatic origin freezes admission. Only a Mac could have entered with this key.
+        if(westy_route_diagnose_only($row['rule_key'],$row['rule_key']==='native_failed_services'?'macos':'windows')){
             westy_automatic_count_case($counts,(int)$row['client_id'],(int)$row['agent_id'],$row['rule_key']);
         }
     }
@@ -43,7 +44,7 @@ function westy_automatic_count_case(array &$counts,int $client,int $agent,string
 function westy_automatic_route_admit(PDO $pdo,array $context,?bool $continuation,?array &$budget):bool
 {
     $rule=(string)$context['alert']['rule_key'];
-    if(!westy_route_diagnose_only($rule))return true;
+    if(!westy_route_diagnose_only($rule,$rule==='native_failed_services'?mp_agent_platform($context['agent']):'windows'))return true;
     $budget??=['caps'=>ai_staff_diagnose_only_caps(),'counts'=>null];
     $caps=$budget['caps'];
     if(in_array(0,$caps,true))return false;
@@ -213,6 +214,26 @@ function westy_automatic_intake_state(PDO $pdo,?array $policy):?array
     return ($ai['ready']??false)===true?['state'=>$state,'ai'=>$ai]:null;
 }
 
+/** The preview and locked selection use the same responsible person. */
+function westy_automatic_owner(PDO $pdo,?array $sponsor): int
+{
+    if ($sponsor) return (int)$sponsor['user_id'];
+    $lock=$pdo->inTransaction()?' FOR UPDATE':'';
+    return (int)tenant_query($pdo,"SELECT id FROM users WHERE tenant_id=? AND is_active=1 AND role='admin' ORDER BY id LIMIT 1".$lock,[tenant_require()])->fetchColumn();
+}
+
+function westy_automatic_candidate_ready(PDO $pdo,array $context,bool $live,?int $owner=null): bool
+{
+    if ($context['alert']['rule_key']==='native_failed_services') {
+        $platform=mp_agent_platform($context['agent']);
+        if (!westy_automatic_rule_supported('native_failed_services',$platform)) return false;
+        $owner??=westy_automatic_owner($pdo,westy_sponsor_active($pdo));
+        return westy_queue_readiness($pdo,$context,$live,null,$owner)===[];
+    }
+    if (!westy_adaptive_intake_ready($pdo,$context['agent']) || !westy_automatic_rule_supported((string)$context['alert']['rule_key'])) return false;
+    return westy_queue_readiness($pdo,$context,$live)===[];
+}
+
 function westy_automatic_queue_start_scoped(PDO $pdo): ?array
 {
     require_once __DIR__.'/westy_adaptive.php';
@@ -222,13 +243,14 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
     $intake=westy_automatic_intake_state($pdo,$policy);
     if($intake===null)return null;
     ['state'=>$state,'ai'=>$ai]=$intake;
-    // Windows PowerShell is the existing command driver. Linux inventory remains
-    // readable; this worker must not invent a Linux shell execution capability.
+    // The OS-name prefilter bounds the scan. The native contract decides actual Mac eligibility.
     $cutoff=automation_alert_age_cutoff();
     $page=static fn(bool $behind,int $limit)=>tenant_query($pdo,"SELECT al.id FROM alerts al JOIN agents a ON a.id=al.agent_id
         JOIN clients c ON c.id=a.client_id AND c.tenant_id=a.tenant_id
         WHERE a.tenant_id=? AND c.tenant_id=? AND al.id".($behind?'<=':'>')."? AND a.is_archived=0 AND a.isolated=0
-        AND a.os_name LIKE '%Windows%' AND a.last_seen_at>=UTC_TIMESTAMP()-INTERVAL 5 MINUTE
+        AND (a.os_name LIKE '%Windows%' OR (al.rule_key='native_failed_services'
+            AND (a.os_name LIKE '%Mac%' OR a.os_name LIKE '%OS X%' OR a.os_name LIKE '%Darwin%')))
+        AND a.last_seen_at>=UTC_TIMESTAMP()-INTERVAL 5 MINUTE
         AND al.status IN ('open','acked') AND c.suite_customer_id IS NOT NULL
         AND ((?=1 AND al.opened_at>=?) OR (al.opened_at<? AND EXISTS(
             SELECT 1 FROM westy_alert_queue_items i JOIN westy_automatic_queue_origins o ON o.queue_id=i.queue_id AND o.tenant_id=i.tenant_id
@@ -259,8 +281,7 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
         $pausedClients[$clientId]??=westy_queue_client_paused($pdo,$clientId);
         if($pausedClients[$clientId]
             ||(!automation_alert_age_eligible($context['alert'])&&!westy_automatic_deferred_age($pdo,$context['alert']))
-            ||!westy_adaptive_intake_ready($pdo,$context['agent'])||!westy_automatic_rule_supported((string)$context['alert']['rule_key'])
-            ||westy_queue_readiness($pdo,$context,true)!==[]
+            ||!westy_automatic_candidate_ready($pdo,$context,true)
             ||!westy_automatic_route_admit($pdo,$context,null,$budget))continue;
         $ids[]=(int)$id;if(count($ids)>=20)break;
     }
@@ -274,15 +295,14 @@ function westy_automatic_queue_start_scoped(PDO $pdo): ?array
         $currentAI=ai_tenant_readiness(tenant_require());
         if(($currentAI['ready']??false)!==true||$currentAI!==$ai)return null;
         $sponsor=westy_sponsor_active($pdo,true);
-        $uid=$sponsor?(int)$sponsor['user_id']:(int)tenant_query($pdo,"SELECT id FROM users WHERE tenant_id=? AND is_active=1 AND role='admin' ORDER BY id LIMIT 1 FOR UPDATE",[tenant_require()])->fetchColumn();
+        $uid=westy_automatic_owner($pdo,$sponsor);
         if($uid<1)return null;
         $mode=$sponsor?'sponsored':'propose';
         $ready=[];$predecessors=[];$budget=null;
         foreach($ids as $id){
             $context=westy_queue_alert($pdo,$id);
             if(!$context||westy_queue_client_paused($pdo,(int)$context['agent']['client_id'],true)
-                ||!westy_adaptive_intake_ready($pdo,$context['agent'])
-                ||!westy_automatic_rule_supported((string)$context['alert']['rule_key'])||westy_queue_readiness($pdo,$context)!==[])continue;
+                ||!westy_automatic_candidate_ready($pdo,$context,false,$uid))continue;
             $previous=westy_automatic_queue_predecessor($pdo,$context,$uid);
             if($previous===false)continue;
             if(!automation_alert_age_eligible($context['alert'])

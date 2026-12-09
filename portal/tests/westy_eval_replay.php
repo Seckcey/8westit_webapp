@@ -63,7 +63,7 @@ function westy_eval_world(array $record,array $overrides=[]): array
         + ['automatic_updates'=>false,'network_topology'=>false];
     $counts = ['tenant'=>0,'client'=>0,'device_rule'=>0];
     $state = ['open'=>null,'granted'=>0,'granted_keys'=>[],'last_granted_at'=>null,'final'=>null,'last_result'=>null,'last_send_at'=>null,'conflicts'=>0];
-    $defaults = ['client_stop'=>false,'intake_stopped'=>false,'fenced'=>false,'agent_archived'=>false,'updates_stop'=>false,
+    $defaults = ['client_stop'=>false,'intake_stopped'=>false,'fenced'=>false,'agent_archived'=>false,'updates_stop'=>false,'native_services_pilot'=>false,
         'sponsor'=>true,'source'=>'automatic_queue','client_levels'=>null,'capabilities'=>$caps,'recipe_override_disabled'=>false,
         'repairs_enabled'=>true,'alert_status'=>$record['alert_end'] === 'other' ? 'open' : $record['alert_end'],'alert_age_min'=>null,
         'prior_admissions'=>$counts,'retries_system'=>$record['retries_system'],'minutes_since_handoff'=>1500,
@@ -139,7 +139,7 @@ function westy_eval_points(): array
         'recipe_enabled'=>['tier'=>'db','fn'=>fn($c,$x)=>westy_eval_db_enabled($x)],
         'retry'=>['tier'=>'db','fn'=>fn($c,$x)=>westy_eval_db_retry($x)],
         'rollback'=>['tier'=>'pure','fn'=>fn($c,$x)=>westy_eval_rollback($x)],
-        'route'=>['tier'=>'pure','fn'=>fn($c,$x)=>westy_route_mode($x['rule']) ?? 'none'],
+        'route'=>['tier'=>'pure','fn'=>fn($c,$x)=>westy_route_mode($x['rule'],mp_platform_from_os_name($x['os'])) ?? 'none'],
         'settle'=>['tier'=>'pure','fn'=>fn($c,$x)=>westy_eval_settle($c['record'],$x['device'])],
         'takeback'=>['tier'=>'pure','fn'=>fn($c,$x)=>westy_eval_takeback($x)],
         'target'=>['tier'=>'db','fn'=>fn($c,$x)=>westy_eval_db_target($x)],
@@ -151,9 +151,10 @@ function westy_eval_points(): array
 function westy_eval_admission(array $ctx): string
 {
     $age = $ctx['world']['alert_age_min'];
+    $platform=mp_platform_from_os_name($ctx['os']);
     return match(true) {
-        !westy_automatic_rule_supported($ctx['rule'])=>'defer:unsupported_rule',
-        mp_platform_from_os_name($ctx['os']) !== 'windows'=>'defer:unsupported_device',
+        !westy_automatic_rule_supported($ctx['rule'],$platform)=>'defer:unsupported_rule',
+        $platform!=='windows' && (!westy_route_mac_services($ctx['rule'],$platform) || !$ctx['world']['native_services_pilot'])=>'defer:unsupported_device',
         $age !== null && !automation_alert_age_eligible(['opened_at'=>westy_eval_stamp(-60*$age)],WESTY_EVAL_NOW)=>'defer:alert_too_old',
         default=>'admit',
     };

@@ -26,9 +26,12 @@ function diag_poll_step_scoped(PDO $pdo, int $tid, int $uid, array $session, boo
 {
     $sid = (int)$session['id'];
     $aid = (int)$session['agent_id'];
-    if (!$queueDriver && westy_queue_item_for_session($pdo,$sid)) return 'Open the alert queue to continue this session.';
+    $queueItem=westy_queue_item_for_session($pdo,$sid);
+    if (!$queueDriver && $queueItem) return 'Open the alert queue to continue this session.';
     westy_workflow_reconcile($pdo, $session);
     $agent=diag_load_agent($pdo,$tid,$aid);
+    if (($queueItem['rule_key']??null)==='native_failed_services'
+        && (westy_queue_mac_services($pdo,$queueItem) || mp_agent_platform($agent?:[])!=='windows')) return null;
     $linked=westy_workflow_for_session($pdo,$sid);
     if (isset($linked['alert_id'])) {
         require_once __DIR__.'/westy_case_verdict.php';
@@ -279,6 +282,10 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
     $sid     = (int)$session['id'];
     $agentId = (int)$session['agent_id'];
     $workflow = westy_workflow_for_session($pdo, $sid);
+    // The native case has a single queue-owned polling entry. It never reaches a planner or shell.
+    $item=westy_queue_item_for_session($pdo,$sid);
+    if (($item['rule_key']??null)==='native_failed_services'
+        && (westy_queue_mac_services($pdo,$item) || mp_agent_platform($agentRow)!=='windows')) return null;
     $rule=null;
     if (isset($workflow['alert_id'])) {
         require_once __DIR__.'/westy_case_verdict.php';
@@ -292,7 +299,6 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         return null;
     }
     // A registered check owns its case through disposition. Only a planner turn can consume a provider retry.
-    $item=westy_queue_item_for_session($pdo,$sid);
     $canRetryProvider=$rule===null && $item!==null && westy_queue_is_automatic($pdo,$item['queue_id']);
     $retryAt=$canRetryProvider?westy_diag_infra_retry_at($pdo,$sid,$agentId):null;
     if($retryAt!==null&&($wait=westy_diag_infra_retry_wait($pdo,$session,$retryAt))!==null)return $wait;

@@ -96,12 +96,17 @@ function mp_native_mint_guard(PDO $pdo, array $agent, ?int $userId, string $type
 }
 
 /** Explicit operator request, idempotent per actor/key and bound to exact customer/payload. */
-function mp_native_request(PDO $pdo, int $agentId, int $userId, string $requestKey, array $input, string $confirmation): int
+function mp_native_request(PDO $pdo, int $agentId, int $userId, string $requestKey, array $input, string $confirmation, ?int $westySessionId=null): int
 {
     require_once __DIR__ . '/jobs.php';
     if (preg_match('/^[a-f0-9]{32}$/D', $requestKey) !== 1) throw new InvalidArgumentException('Invalid request identity.');
     $tenantId = tenant_require();
-    if ($pdo->inTransaction() || !$pdo->beginTransaction()) throw new RuntimeException('Operation transaction unavailable.');
+    // A case owns its tenant transaction so its audit link and receipt commit together.
+    // The ordinary operator entry still owns its transaction. Only the fixed Mac check can join one.
+    $case=$westySessionId!==null;
+    if (!$case && function_exists('ai_staff_current') && ai_staff_current()!==null) throw new AiStaffRefused('ai_job_type');
+    if ($case ? ($westySessionId<1 || !$pdo->inTransaction()) : ($pdo->inTransaction() || !$pdo->beginTransaction()))
+        throw new RuntimeException('Operation transaction unavailable.');
     try {
         $t = $pdo->prepare('SELECT status FROM tenants WHERE id=? FOR UPDATE');
         $t->execute([$tenantId]);
@@ -111,6 +116,11 @@ function mp_native_request(PDO $pdo, int $agentId, int $userId, string $requestK
         $agent = $q->fetch(PDO::FETCH_ASSOC);
         if (!is_array($agent)) throw new RuntimeException('Device is unavailable.');
         $platform = mp_agent_platform($agent);
+        // Even a named null argument that the operator normalizer would omit is outside this check.
+        if ($platform==='macos' && ($input['operation']??null)==='services' && array_key_exists('args',$input) && $input['args']!==[]) {
+            require_once __DIR__.'/ai_staff.php';
+            if ($case || ai_staff_current()!==null) throw new AiStaffRefused('ai_job_type');
+        }
         $payload = mp_native_payload_normalize($input, $platform);
         if ($payload['operation'] === 'agent_update' && !agent_update_device_allowed($pdo, $tenantId, $agentId)) {
             throw new RuntimeException('Agent updates are held or policy storage is unavailable.');
@@ -122,11 +132,21 @@ function mp_native_request(PDO $pdo, int $agentId, int $userId, string $requestK
             throw new InvalidArgumentException('Type RUN ' . $agentId . ' to approve this operation on this device.');
         }
         $encoded = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        if ($case) {
+            if ($platform!=='macos' || $encoded!==MP_NATIVE_MAC_SERVICES_PAYLOAD) throw new RuntimeException('Unsupported native case operation.');
+            require_once __DIR__.'/westy_diag_driver.php';
+            require_once __DIR__.'/westy_mac_services.php';
+            $binding=westy_mac_services_case($pdo,$westySessionId);
+            if (!$binding || (int)$binding['session']['agent_id']!==$agentId || (int)$binding['session']['user_id']!==$userId
+                || str_replace('-','',$binding['workflow']['id'])!==$requestKey || !westy_mac_services_may_send($pdo,$binding))
+                throw new RuntimeException('Native case authorization changed.');
+        }
         $hash = hash('sha256', $encoded);
         $prior = tenant_prepare($pdo, 'SELECT agent_id, client_id, canceled_at, payload_sha256, job_id FROM native_job_requests WHERE tenant_id=? AND requested_by=? AND request_key=? FOR UPDATE');
         $prior->execute([$tenantId, $userId, $requestKey]);
         $old = $prior->fetch(PDO::FETCH_ASSOC);
         if (is_array($old)) {
+            if ($case) throw new RuntimeException('This case has already requested its check.');
             if ((int)$old['agent_id'] !== $agentId || (int)$old['client_id'] !== (int)$agent['client_id'] || $old['canceled_at'] !== null || !hash_equals((string)$old['payload_sha256'], $hash) || !$old['job_id']) throw new RuntimeException('Request identity already used for another operation.');
             $pdo->commit();
             return (int)$old['job_id'];
@@ -134,34 +154,41 @@ function mp_native_request(PDO $pdo, int $agentId, int $userId, string $requestK
         $insert = tenant_prepare($pdo, 'INSERT INTO native_job_requests (tenant_id,client_id,agent_id,requested_by,request_key,operation,payload_sha256,expires_at) VALUES (?,?,?,?,?,?,?,DATE_ADD(NOW(),INTERVAL 30 MINUTE))');
         $insert->execute([$tenantId, (int)$agent['client_id'], $agentId, $userId, $requestKey, $payload['operation'], $hash]);
         $requestId = (int)$pdo->lastInsertId();
-        $jobId = mp_job_insert($pdo, $agentId, $userId, $platform . '_operation', $encoded, ['status' => 'queued', 'execution' => ['native_request_id' => $requestId]]);
+        $execution=['native_request_id'=>$requestId];
+        if ($case) $execution['session_id']=$westySessionId;
+        $jobId = mp_job_insert($pdo, $agentId, $userId, $platform . '_operation', $encoded, ['status' => 'queued', 'execution' => $execution]);
         $link = tenant_prepare($pdo, 'UPDATE native_job_requests SET job_id=? WHERE tenant_id=? AND id=? AND job_id IS NULL');
         $link->execute([$jobId, $tenantId, $requestId]);
         if ($link->rowCount() !== 1) throw new RuntimeException('Operation receipt could not be linked.');
-        $pdo->commit();
+        if ($case) mp_audit_write($pdo,$tenantId,$userId,$agentId,'westy_mac_services_check','session='.$westySessionId.' job='.$jobId,'',true);
+        if (!$case) $pdo->commit();
         audit($userId, $agentId, 'native_operation_requested', 'job=' . $jobId . ' operation=' . $payload['operation'] . ' payload_sha256=' . $hash);
         return $jobId;
     } catch (Throwable $e) {
-        if ($pdo->inTransaction()) $pdo->rollBack();
+        if (!$case && $pdo->inTransaction()) $pdo->rollBack();
         throw $e;
     }
 }
 
 /** Called while the existing tenant/agent/job claim locks are held. */
-function mp_native_claim_allowed(PDO $pdo, array $agent, array $job): bool
+function mp_native_claim_allowed(PDO $pdo, array $agent, array $job, ?string &$refusal=null): bool
 {
+    $refusal=null;
     if (script_runs_job_is_linked($pdo, (int)$job['id'], (int)$agent['id'])) return false;
+    $macServices=($job['job_type']??null)==='macos_operation' && ($job['payload']??null)===MP_NATIVE_MAC_SERVICES_PAYLOAD;
     $tenantId = tenant_require();
-    $q = tenant_prepare($pdo, 'SELECT *, expires_at > NOW() AS is_current FROM native_job_requests WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE');
+    $q = tenant_prepare($pdo, 'SELECT *, expires_at > NOW() AS is_current, TIMESTAMPDIFF(SECOND,created_at,NOW()) AS age_seconds
+        FROM native_job_requests WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE');
     $q->execute([$tenantId, (int)$agent['id'], (int)$job['id']]);
     $r = $q->fetch(PDO::FETCH_ASSOC);
     if (!is_array($r)) {
+        if ($macServices) return false;
         try {
             $automatic = native_auto_update_receipt($pdo, $tenantId, (int)$agent['id'], (int)$job['id']);
             return $automatic !== null && native_auto_update_claim_allowed($pdo, $agent, $job, $automatic);
         } catch (Throwable $e) { return false; }
     }
-    if (!is_array($r) || !(int)$r['is_current'] || $r['canceled_at'] !== null
+    if (!(int)$r['is_current'] || $r['canceled_at'] !== null
         || (int)$r['client_id'] !== (int)($agent['client_id'] ?? 0)
         || !hash_equals((string)$r['payload_sha256'], hash('sha256', (string)$job['payload']))) return false;
     try {
@@ -170,8 +197,42 @@ function mp_native_claim_allowed(PDO $pdo, array $agent, array $job): bool
         if ($p['operation'] !== $r['operation']) return false;
         $agent['tenant_id'] = $tenantId;
         $decision = mp_native_operation_decision($agent, $p['operation'], mp_native_requester_role($pdo, $tenantId, (int)$r['requested_by']), mp_native_config());
-        return $decision['ok'];
-    } catch (Throwable $e) { return false; }
+        if (!$decision['ok']) return false;
+        if ($macServices) {
+            require_once __DIR__.'/westy_mac_services.php';
+            return mp_agent_platform($agent)==='macos' && westy_mac_services_claim($pdo,$r,(int)$job['id'],$refusal);
+        }
+        return true;
+    } catch (Throwable $e) {
+        if ($macServices && ($e instanceof Error || ($e instanceof PDOException && (int)($e->errorInfo[1]??0)===3572))) throw $e;
+        return false;
+    }
+}
+
+/** Called with a locked legacy job. Limit the write to the status observed by its caller. */
+function mp_native_expire_job(PDO $pdo,int $agent,int $job,string $status,string $reason): void
+{
+    if (!$pdo->inTransaction() || !in_array($status,['queued','running'],true)) throw new LogicException('Invalid native expiration');
+    $refuse=$pdo->prepare(script_runs_legacy_sql($pdo,'UPDATE jobs SET status="expired", finished_at=NOW(), output=?
+        WHERE id=? AND agent_id=? AND status=? AND EXISTS (SELECT 1 FROM agents a WHERE a.id=jobs.agent_id AND a.tenant_id=?)/*script_run_legacy*/'));
+    $refuse->execute([$reason,$job,$agent,$status,tenant_require()]);
+}
+
+/** The polling endpoint already holds the tenant, device and job locks. A refused receipt expires once. */
+function mp_native_claim_or_expire(PDO $pdo,array $agent,array $job): bool
+{
+    try {
+        if (mp_native_claim_allowed($pdo,$agent,$job,$refusal)) return true;
+    } catch (PDOException $e) {
+        if ((int)($e->errorInfo[1]??0)===3572) return false;
+        throw $e;
+    } catch (Error $e) {
+        if ($job['job_type']!=='macos_operation' || $job['payload']!==MP_NATIVE_MAC_SERVICES_PAYLOAD) throw $e;
+        error_log('[milepost] westy_mac_services_claim_error');
+        $refusal='westy_mac_services_claim_error';
+    }
+    mp_native_expire_job($pdo,(int)$agent['id'],(int)$job['id'],'queued',$refusal??'Native operation authorization expired or changed.');
+    return false;
 }
 
 /** Native outbox retries receive the same receipt; contradictory results are never accepted. */
@@ -188,11 +249,12 @@ function mp_native_result(PDO $pdo, array $agent, int $jobId, string $status, ?i
         $a->execute([$tenantId, (int)$agent['id'], (string)$agent['auth_token_hash']]);
         $current = $a->fetch(PDO::FETCH_ASSOC);
         if (!is_array($current)) throw new RuntimeException('Result identity changed.');
-        $q = $pdo->prepare('SELECT job_type,payload,status,exit_code,output FROM jobs WHERE agent_id=? AND id=? FOR UPDATE');
-        $q->execute([(int)$agent['id'], $jobId]);
+        $q = $pdo->prepare('SELECT j.job_type,j.payload,j.status,j.exit_code,j.output,TIMESTAMPDIFF(SECOND,j.picked_at,NOW()) AS result_age
+            FROM jobs j JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND j.agent_id=? AND j.id=? FOR UPDATE');
+        $q->execute([$tenantId, (int)$agent['id'], $jobId]);
         $job = $q->fetch(PDO::FETCH_ASSOC);
         if (!is_array($job) || !mp_native_is_job((string)$job['job_type'])) { $pdo->rollBack(); return null; }
-        $receipt = tenant_prepare($pdo, 'SELECT client_id,payload_sha256,canceled_at FROM native_job_requests WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE');
+        $receipt = tenant_prepare($pdo, 'SELECT client_id,payload_sha256,canceled_at,request_key,requested_by FROM native_job_requests WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE');
         $receipt->execute([$tenantId, (int)$agent['id'], $jobId]);
         $r = $receipt->fetch(PDO::FETCH_ASSOC);
         if (!is_array($r)) {
@@ -211,6 +273,16 @@ function mp_native_result(PDO $pdo, array $agent, int $jobId, string $status, ?i
             return $same;
         }
         if (!in_array($job['status'], ['running', 'expired'], true)) { $pdo->rollBack(); return false; }
+        if ($job['job_type']==='macos_operation' && $job['payload']===MP_NATIVE_MAC_SERVICES_PAYLOAD
+            && ($job['status']==='expired' || (int)$job['result_age']>=MP_NATIVE_MAC_SERVICES_RESULT_SECONDS)) {
+            require_once __DIR__.'/westy_mac_services.php';
+            $item=westy_mac_services_receipt_item($pdo,$tenantId,(int)$agent['id'],(int)$r['requested_by'],$r['request_key']);
+            if ($item) {
+                westy_mac_services_cancel($pdo,$item,'westy_mac_no_answer');
+                $pdo->commit();
+                return false;
+            }
+        }
         $u = $pdo->prepare(script_runs_legacy_sql($pdo, 'UPDATE jobs SET status=?,exit_code=?,output=?,finished_at=NOW() WHERE id=? AND agent_id=?/*script_run_legacy*/'));
         $u->execute([$status, $exit, $output, $jobId, (int)$agent['id']]);
         $pdo->commit();

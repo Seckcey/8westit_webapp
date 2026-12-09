@@ -265,15 +265,30 @@ function westy_queue_alert(PDO $pdo, int $alertId): ?array
     return ['alert' => $a, 'agent' => $agent];
 }
 
-function westy_queue_readiness(PDO $pdo, array $context, bool $live = false, ?callable $online = null): array
+function westy_queue_readiness(PDO $pdo, array $context, bool $live = false, ?callable $online = null, ?int $automaticOwner = null): array
 {
     $a = $context['alert']; $agent = $context['agent'];
     $reasons = westy_workflow_current_readiness($pdo,$a);
     if (!in_array($a['status'], ['open','acked'], true)) $reasons[] = 'alert_resolved';
-    if (empty(mp_agent_job_decision($agent, 'powershell')['ok'])) $reasons[] = 'unsupported_device';
-    $fresh = !empty($agent['last_seen_at']) && time() - strtotime($agent['last_seen_at'] . ' UTC') <= max(30, (int)($agent['heartbeat_secs'] ?? 60)) * 2.5;
-    if (!$fresh || ($live && !($online ? $online((int)$a['agent_id']) : rt_agent_online((int)$a['agent_id'], tenant_require())))) $reasons[] = 'device_offline';
+    $native=$automaticOwner!==null && $a['rule_key']==='native_failed_services';
+    if ($native) {
+        require_once __DIR__.'/westy_mac_services.php';
+        $reason=westy_mac_services_readiness($pdo,$context,$automaticOwner);
+        if ($reason!==null) $reasons[]=$reason;
+    } elseif (empty(mp_agent_job_decision($agent, 'powershell')['ok'])) $reasons[] = 'unsupported_device';
+    $fresh = westy_queue_heartbeat_fresh($agent);
+    if (!$fresh || (!$native && $live && !($online ? $online((int)$a['agent_id']) : rt_agent_online((int)$a['agent_id'], tenant_require())))) $reasons[] = 'device_offline';
     return array_values(array_unique($reasons));
+}
+
+function westy_queue_heartbeat_fresh(array $agent): bool
+{
+    return !empty($agent['last_seen_at']) && time() - strtotime($agent['last_seen_at'] . ' UTC') <= max(30, (int)($agent['heartbeat_secs'] ?? 60)) * 2.5;
+}
+
+function westy_queue_mac_services(PDO $pdo,?array $item): bool
+{
+    return ($item['rule_key']??null)==='native_failed_services' && westy_queue_is_automatic($pdo,$item['queue_id']);
 }
 
 /** Persist the original monitoring rule. A relaxed threshold cannot manufacture queue success. */
@@ -463,7 +478,7 @@ function westy_queue_item_ready(PDO $pdo,array $q,array $i,bool $undo): bool
         $ctx = westy_queue_context($pdo,$i);
         // Undo and observation of a proved, delivered repair can continue after alert resolution.
         // Every device, policy and identity reason still applies.
-        $reasons=westy_queue_readiness($pdo,$ctx);
+        $reasons=westy_queue_readiness($pdo,$ctx,automaticOwner:westy_queue_mac_services($pdo,$i)?(int)$q['user_id']:null);
         return ($undo?array_diff($reasons,['alert_resolved']):$reasons) === [];
     } catch (WestyQueueRefused) { return false; }
 }
@@ -1306,6 +1321,12 @@ function westy_queue_tick_scoped(PDO $pdo): void
         $lock=diag_lock($pdo,'session:'.$sid);
         if ($lock===null) return;
         try {
+            $mac=westy_queue_mac_services($pdo,$item);
+            if ($mac) {
+                require_once __DIR__.'/westy_mac_services.php';
+                // Probe before reconciliation can wait on another ticket delivery.
+                mp_active_tenant_write($pdo,tenant_require(),static fn()=>westy_workflow_for_session($pdo,$sid,true));
+            }
             if ($q['status']==='running' && $item['status']==='active' && westy_queue_enabled()
                 && time()-strtotime($item['started_at'].' UTC')<WESTY_QUEUE_ITEM_SECONDS) {
                 $errors=westy_queue_tick_errors($pdo,$item);
@@ -1318,7 +1339,11 @@ function westy_queue_tick_scoped(PDO $pdo): void
             if (!$stop) {
                 try {
                     if(!westy_automatic_queue_permitted($pdo,$q['id']))throw new WestyQueueRefused('policy_restricted');
-                    westy_queue_assert_sponsor($pdo,(int)$q['user_id'],$q); westy_queue_context($pdo,$item);
+                    if ($mac && $q['status']==='running') mp_active_tenant_write($pdo,tenant_require(),static fn()=>westy_mac_services_assert_review($pdo,$item,$q));
+                    else {
+                        westy_queue_assert_sponsor($pdo,(int)$q['user_id'],$q);
+                        westy_queue_context($pdo,$item);
+                    }
                 }
                 catch (WestyQueueRefused $e) {
                     westy_queue_tick_failure($pdo,$item,$e);
@@ -1357,12 +1382,16 @@ function westy_queue_tick_scoped(PDO $pdo): void
             }
             if (!$w || (int)$w['attempts']>=10 || in_array($w['remote_state'],['human_owned','needs_human'],true)) {
                 westy_diag_session_close($pdo,tenant_require(),$sid,'error',null);
-                westy_queue_finish_item($pdo,$item,'needs_human','needs_human'); return;
+                westy_queue_finish_item($pdo,$item,'needs_human',in_array($item['reason'],['mac_services','mac_services_error'],true)?$item['reason']:'needs_human'); return;
             }
             // A closed diagnostic waiting on monitoring or a fresh ownership read has no diagnostic turn to run.
             if ($selfRecoveryHandled) return;
             if (westy_queue_baseline_waiting($pdo,$item)) {
                 westy_queue_park($pdo,$item,'observing_baseline');
+                return;
+            }
+            if ($q['status']==='running' && $mac) {
+                ai_staff_session_scope($pdo,$s,static fn()=>westy_mac_services_step($pdo,$sid));
                 return;
             }
             // This item is already observing. Keep its slot for the next scheduled sample,
@@ -1399,6 +1428,7 @@ function westy_queue_tick_scoped(PDO $pdo): void
             }
             diag_poll_step($pdo,tenant_require(),(int)$q['user_id'],$s,true);
         } catch (Throwable $e) {
+            if (($mac??false) && $e instanceof PDOException && (int)($e->errorInfo[1]??0)===3572) return;
             if(westy_stop_retryable_database_error($e))throw $e;
             if ($item['status']==='active') westy_queue_tick_failure($pdo,$item,$e);
         } finally { diag_unlock($pdo,$lock); }
@@ -1433,7 +1463,8 @@ function westy_queue_tick_scoped(PDO $pdo): void
     try {
         $ctx=westy_queue_context($pdo,$item);
         if(westy_queue_client_paused($pdo,(int)$item['client_id']))throw new WestyQueueRefused('client_stopped');
-        $reasons=westy_queue_readiness($pdo,$ctx,true);
+        $macOwner=westy_queue_mac_services($pdo,$item)?(int)$q['user_id']:null;
+        $reasons=westy_queue_readiness($pdo,$ctx,true,null,$macOwner);
         if ($reasons) throw new WestyQueueRefused($reasons[0]);
         $existing=tenant_query($pdo,'SELECT session_id FROM westy_alert_workflows WHERE tenant_id=? AND alert_id=?',[tenant_require(),$item['alert_id']])->fetchColumn();
         if ($existing!==false) throw new WestyQueueRefused('existing_session');
@@ -1447,7 +1478,8 @@ function westy_queue_tick_scoped(PDO $pdo): void
             westy_queue_assert_sponsor($pdo,(int)$current['user_id'],$current);
             $ctx=westy_queue_context($pdo,$item);
             if(westy_queue_client_paused($pdo,(int)$item['client_id'],true))throw new WestyQueueRefused('client_stopped');
-            $currentReasons=westy_queue_readiness($pdo,$ctx);
+            $macOwner=westy_queue_mac_services($pdo,$item)?(int)$current['user_id']:null;
+            $currentReasons=westy_queue_readiness($pdo,$ctx,false,null,$macOwner);
             if ($currentReasons) throw new WestyQueueRefused($currentReasons[0]);
             try { repair_execution_staff_assert_idle($pdo,(int)$item['agent_id'],(int)$current['user_id']); }
             catch (Throwable) { throw new WestyQueueRefused('device_busy'); }

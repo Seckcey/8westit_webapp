@@ -364,10 +364,12 @@ t('set_open refuses a terminal status', $threw);
 
 $pdo = new WdStubPdo(); $pdo->count = 1;
 t('close stamps closed_at and stores the report on done', westy_diag_session_close($pdo, 1, 5, 'done', 'Root cause: disk.') === true
-    && str_contains($pdo->norm(), 'closed_at = NOW()') && $pdo->statements[0]->params === ['done', 'Root cause: disk.', 5, 1]);
+    && count($pdo->statements) === 2 && $pdo->statements[0]->params === [5, 1]
+    && str_contains($pdo->norm(), 'closed_at = NOW()') && $pdo->statements[1]->params === ['done', 'Root cause: disk.', 5, 1]);
 $pdo = new WdStubPdo(); $pdo->count = 1;
 westy_diag_session_close($pdo, 1, 5, 'aborted', 'should not be stored');
-t('abort/error never store a report', $pdo->statements[0]->params[1] === null);
+t('abort/error never store a report', count($pdo->statements) === 2 && $pdo->statements[0]->params === [5, 1]
+    && $pdo->statements[1]->params === ['aborted', null, 5, 1]);
 $threw = false;
 try { westy_diag_session_close(new WdStubPdo(), 1, 5, 'active', null); } catch (InvalidArgumentException $e) { $threw = true; }
 t('close refuses a non-terminal status', $threw);

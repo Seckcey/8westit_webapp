@@ -24,7 +24,7 @@ function westy_eval_cases(): array
     foreach ($sample as &$case) {
         $id = $case['id'] = $case['record']['case'];
         // The historical L1 suite explicitly uses open_minutes as the synthetic intake age.
-        $case['world'] = ['alert_age_min'=>$case['record']['open_minutes']] + ($inputs[$id]['world'] ?? []);
+        $case['world'] = ['alert_age_min'=>$case['record']['open_minutes']] + ($inputs[$id]['world'] ?? []) + ($case['world'] ?? []);
         if (isset($inputs[$id]['device'])) $case['device'] = $inputs[$id]['device'];
         unset($inputs[$id]);
     }
