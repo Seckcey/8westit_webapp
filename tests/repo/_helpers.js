@@ -7,11 +7,27 @@
  * a production system, or Mission Control.
  */
 
+const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
+
+// The C# harness lists every expected baseline key. Compare the two literal arrays
+// so a same-count substitution also fails when a repository guard runs on its own.
+function assertWindowsCapabilityBaseline(worker, harness) {
+  const advertised = worker.match(/public static readonly string\[\] AdvertisedCapabilities =\s*\{([^}]*)\};/);
+  const expected = harness.match(/private static void AssertBaselineCapabilities\(string\[\] caps\)\s*\{[^{}]*?var expected = new\[\]\s*\{([^}]*)\};/);
+  assert.ok(advertised, 'the Windows agent must advertise a literal array of capability keys');
+  assert.ok(expected, 'the Windows assertion harness must list its expected baseline keys');
+  const keys = match => JSON.parse('[' + match[1].trim().replace(/,$/, '') + ']').sort();
+  const actual = keys(advertised);
+  assert.equal(actual.length, 28, 'the Windows agent must advertise exactly 28 baseline keys');
+  assert.ok(actual.includes('rustdesk_inbound_watch_v1'), 'the Windows baseline must include the inbound watch');
+  assert.deepStrictEqual(actual, keys(expected), 'the Windows baseline must match the harness key for key');
+  return actual;
+}
 
 /**
  * Serialize tests that share the checkout `portal/config/config.php` SENTINEL path.
@@ -238,7 +254,7 @@ function screens() {
 }
 
 module.exports = {
-  REPO_ROOT, lines,
+  REPO_ROOT, lines, assertWindowsCapabilityBaseline,
   changedFiles, computeChangedFiles, ChangeSetError, defaultReadEvent,
   withCheckoutConfigLock, screens,
 };

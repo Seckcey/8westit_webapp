@@ -129,6 +129,8 @@ namespace EightWest.Agent
         private volatile string _lastRustDeskId = "";       // optional-worker cache only
         private volatile string _lastRustDeskVersion = "";  // optional-worker cache only
         private RustDeskRuntimeSnapshot _rustSnapshot = RustDeskRuntimeSnapshot.Unavailable();
+        private RustDeskInboundWatch _inboundWatch;
+        private Thread _inboundThread;
 
         // Startup gates: no realtime or optional security/RustDesk work runs until a core
         // heartbeat has completed successfully.
@@ -193,7 +195,11 @@ namespace EightWest.Agent
             try { SnmpCollector.Stop(); } catch { }
             try { LanInstaller.Stop(); } catch { }
             try { _rt?.Stop(); } catch { }
-            try { _thread?.Join(TimeSpan.FromSeconds(10)); }
+            try
+            {
+                _thread?.Join(TimeSpan.FromSeconds(10));
+                _inboundThread?.Join(RustDeskManager.SessionProbeTimeout + TimeSpan.FromSeconds(1));
+            }
             catch (Exception ex)
             {
                 RuntimeDiagnostics.Phase("worker_stop_join_failed",
@@ -265,11 +271,12 @@ namespace EightWest.Agent
                     RuntimeDiagnostics.Phase("config_loaded",
                         "portal_configured=" + (!string.IsNullOrEmpty(_cfg.PortalUrl) ? "true" : "false"));
                     QueueLegacyUpgradeCleanup(migration, fileMigration);
-                    _state = AgentState.Load();
+                    lock (AgentState.FileGate) _state = AgentState.Load();
                     RuntimeDiagnostics.Phase("state_loaded",
                         "enrolled=" + (_state.IsEnrolled ? "true" : "false"));
                     intakeChecked = CheckInstallCredential(intakeChecked);
                     EnsureRustDeskManager();
+                    StartInboundWatch();
                     PatchManager.Init(_cfg.PortalUrl, () => _state.AuthToken);   // patch jobs self-report
                     WingetManager.Init(_cfg.PortalUrl, () => _state.AuthToken);  // winget jobs self-report
                     LanScanner.Init(_cfg.PortalUrl, () => _state.AuthToken);     // lan_scan jobs self-report
@@ -363,6 +370,35 @@ namespace EightWest.Agent
                     RuntimeDiagnostics.Phase("worker_supervisor_retrying");
                 }
             }
+        }
+
+        private void StartInboundWatch()
+        {
+            lock (AgentState.FileGate)
+            {
+                if (_inboundWatch == null)
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    _inboundWatch = new RustDeskInboundWatch(_state, () => DateTime.UtcNow, () => clock.Elapsed,
+                        RustDeskManager.SnapshotRustDeskProcesses, RustDeskManager.ProbeSession, SaveInboundLedger);
+                }
+                else
+                {
+                    // The supervisor reloads state on retry. Keep the live watch and have all
+                    // subsequent saves include its ledger, even while enrollment is waiting.
+                    _state.RustDeskInbound = _inboundWatch.Ledger;
+                }
+                if (_inboundThread == null || !_inboundThread.IsAlive)
+                    _inboundThread = BackgroundWork.Start("RustDeskInboundWatch", () => _inboundWatch.Run(_stop.WaitOne));
+            }
+        }
+
+        // The watch holds FileGate. A supervisor retry may already have loaded a new state
+        // while restoring the manager, so publish this sample on the current state before saving.
+        internal void SaveInboundLedger(RustDeskInboundLedger ledger)
+        {
+            _state.RustDeskInbound = ledger;
+            SaveStateQuiet();
         }
 
         private IInstallIntakeKey OpenAgentKey() => (_runtimeTestHooks?.OpenAgentKey ?? InstallIntake.OpenRegistry)();
@@ -1520,6 +1556,7 @@ namespace EightWest.Agent
             "powershell_jobs",
             "metrics_stream",
             "rustdesk_remote_in",
+            "rustdesk_inbound_watch_v1",
             "service_monitoring",
             "patch_scan",
             "action_patch_install",
@@ -1562,22 +1599,13 @@ namespace EightWest.Agent
         /// </summary>
         private Dictionary<string, object> BuildHeartbeatBody()
         {
-            // Capture one immutable receipt for the whole heartbeat. Reading the ID and status
-            // separately would permit a background refresh between reads and could bind an old
-            // ID to new service/readiness facts (or the reverse).
-            var rustSnapshot = Volatile.Read(ref _rustSnapshot)
-                ?? RustDeskRuntimeSnapshot.Unavailable();
-            var rustFields = BuildRustDeskHeartbeatFields(rustSnapshot, _rustUpdateBusy);
             var terminalCredentials = _state.GetTerminalCredentials();
             var body = new Dictionary<string, object>
             {
                 ["last_user"] = LoggedInUser(),
                 ["local_ip"] = LocalIp(),
                 ["agent_version"] = Version,
-                ["rustdesk_id"] = rustFields["rustdesk_id"],
                 ["rustdesk_pass"] = _state.ReportablePassword(),
-                ["rustdesk_version"] = rustFields["rustdesk_version"],
-                ["rustdesk_status"] = rustFields["rustdesk_status"],
                 // The key label and capability must describe the same heartbeat-state snapshot.
                 ["capabilities"] = BuildAdvertisedCapabilities(terminalCredentials),
                 ["modules"] = _modules?.Heartbeat() ?? ModuleFetcher.Absent(),
@@ -1594,6 +1622,11 @@ namespace EightWest.Agent
             // Sent only when the data folder (it holds the bearer token) could not be restricted at
             // start. A fixed token, never the reason text; the portal records it in the activity trail.
             if (_dataAclFailed) body["data_acl"] = "failed";
+            // Keep the ID, version and readiness on one receipt. Project the watch ages last,
+            // after local inventory lookups, so they refer to the finished heartbeat body.
+            var rustSnapshot = Volatile.Read(ref _rustSnapshot);
+            var rustFields = BuildRustDeskHeartbeatFields(rustSnapshot, _rustUpdateBusy);
+            foreach (var field in rustFields) body.Add(field.Key, field.Value);
             return body;
         }
 
@@ -1646,6 +1679,15 @@ namespace EightWest.Agent
         }
 
         private Dictionary<string, object> BuildRustDeskStatus(
+            RustDeskRuntimeSnapshot snapshot, bool updateBusy)
+        {
+            var status = BuildRustDeskReadiness(snapshot, updateBusy);
+            var watch = _inboundWatch;
+            if (watch != null) status["inbound"] = watch.Heartbeat();
+            return status;
+        }
+
+        private Dictionary<string, object> BuildRustDeskReadiness(
             RustDeskRuntimeSnapshot snapshot, bool updateBusy)
         {
             var provisionStatus = ReportableRustDeskProvisionStatus(updateBusy);

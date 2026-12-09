@@ -18,7 +18,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { REPO_ROOT } = require('./_helpers');
+const { REPO_ROOT, assertWindowsCapabilityBaseline } = require('./_helpers');
 
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
 const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
@@ -188,25 +188,28 @@ test('the NOC card folds through the pure snapshot and stays read-only + honest'
 });
 
 test('the Windows agent advertises a compile-time constant set and the harness pins it', () => {
-  assert.match(WORKER, /public static readonly string\[\] AdvertisedCapabilities =/,
-    'the advertised set must be a compile-time constant (version-pinned by construction)');
+  const keys = assertWindowsCapabilityBaseline(WORKER, HARNESS);
   // The heartbeat carries the constant set, plus terminal_v2 only while this agent holds a
   // terminal key and a trusted numeric id (grant v2). Nothing else can be added at run time.
   assert.match(WORKER, /\["capabilities"\] = BuildAdvertisedCapabilities\(terminalCredentials\),/,
     'the heartbeat body must carry the advertised set');
   assert.match(WORKER, /\? new\[\] \{ "terminal_v2" \}\.Concat\(AdvertisedCapabilities\)\.ToArray\(\)\s*: \(string\[\]\)AdvertisedCapabilities\.Clone\(\);/,
     'the heartbeat set is the constant set, with terminal_v2 as the only run-time addition');
-  for (const key of ['heartbeat_presence', 'inventory', 'powershell_jobs', 'metrics_stream',
-    'rustdesk_remote_in', 'service_monitoring', 'patch_scan', 'action_patch_install', 'action_patch_reboot',
-    'winget_scan', 'action_winget_install', 'lan_scan', 'lan_agent_install', 'snmp_collector', 'snmp_interface_polling', 'snmp_lldp_topology',
-    'self_update_signed', 'realtime_ws', 'sensor_av_posture', 'action_host_isolate', 'terminal']) {
-    assert.match(WORKER, new RegExp(`"${key}"`), `Windows advertised set missing "${key}"`);
-  }
+  assert.deepStrictEqual(keys, [
+    'heartbeat_presence', 'terminal', 'terminal_v2_capable', 'inventory', 'powershell_jobs', 'metrics_stream',
+    'rustdesk_remote_in', 'rustdesk_inbound_watch_v1', 'service_monitoring', 'patch_scan',
+    'action_patch_install', 'action_patch_reboot', 'winget_scan', 'action_winget_install', 'lan_scan',
+    'lan_agent_install', 'lan_agent_install_v2', 'snmp_collector', 'snmp_interface_polling',
+    'snmp_lldp_topology', 'self_update_signed', 'realtime_ws', 'sensor_av_posture', 'action_host_isolate',
+    'sensor_rw_canary', 'sensor_usb_storage', 'bitdefender_install', 'modules_v1',
+  ].sort(), 'the baseline array must contain exactly the 28 shipped Windows capability keys');
   assert.ok(!WORKER.includes('"sensor_script_signals"'),
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
   assert.match(CSPROJ, /<Version>1\.31\.0<\/Version>/, 'the capability-advertising build is release candidate agent 1.31.0');
-  assert.match(HARNESS, /Worker\.AdvertisedCapabilities/, 'the harness must exercise the advertised set');
-  assert.match(HARNESS, /caps\.Length == 27/, 'the harness must pin the 27-key set including modules_v1');
+  assert.match(HARNESS, /var caps = Worker\.AdvertisedCapabilities;\s*AssertBaselineCapabilities\(caps\);/,
+    'the full harness must pass the actual advertised array to its baseline assertions');
+  assert.match(HARNESS, /caps\.Length == 28 && caps\.Contains\("rustdesk_inbound_watch_v1"\)/,
+    'the harness must pin exactly 28 Windows capabilities including rustdesk_inbound_watch_v1');
   assert.match(HARNESS, /caps\.Contains\("sensor_av_posture"\)/, 'the harness must pin the shipped 6.1a sensor');
   assert.match(HARNESS, /caps\.Contains\("action_host_isolate"\)/, 'the harness must pin the shipped 6.1c i2 capability');
   assert.match(HARNESS, /!caps\.Contains\("sensor_script_signals"\)/, 'the harness must pin the honesty exclusion');

@@ -18,7 +18,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { REPO_ROOT } = require('./_helpers');
+const { REPO_ROOT, assertWindowsCapabilityBaseline } = require('./_helpers');
 
 const IN_CI = process.env.GITHUB_ACTIONS === 'true';
 const readN = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
@@ -110,7 +110,9 @@ test('the worker wiring advertises, applies, and re-applies the directive every 
   assert.match(CSPROJ, /<Version>1\.31\.0<\/Version>/, 'the sensor shipped in agent 1.10.0; the current build is release candidate agent 1.31.0');
   assert.match(HARNESS, /AvPosture\.ParseDirective/, 'the harness exercises the parse seam');
   assert.match(HARNESS, /AvPosture\.DecideSamples/, 'the harness exercises the honesty rule');
-  assert.match(HARNESS, /caps\.Length == 27/, 'the harness pins the advertised set at 27 after adding modules_v1');
+  assert.match(HARNESS, /caps\.Length == 28 && caps\.Contains\("rustdesk_inbound_watch_v1"\)/,
+    'the harness pins exactly 28 Windows capabilities including rustdesk_inbound_watch_v1');
+  assertWindowsCapabilityBaseline(WORKER, HARNESS);
 });
 
 test('the Mac agent remains outside 6.1a while its later M1 remote capability stays explicit', () => {

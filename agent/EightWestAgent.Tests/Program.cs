@@ -339,6 +339,23 @@ namespace EightWest.Agent.Tests
             }
         }
 
+        private static void AssertBaselineCapabilities(string[] caps)
+        {
+            Assert(caps.Length == 28 && caps.Contains("rustdesk_inbound_watch_v1"),
+                "exactly 28 baseline capabilities advertised including rustdesk_inbound_watch_v1");
+            var expected = new[]
+            {
+                "heartbeat_presence", "terminal", "terminal_v2_capable", "inventory", "powershell_jobs", "metrics_stream",
+                "rustdesk_remote_in", "rustdesk_inbound_watch_v1", "service_monitoring", "patch_scan",
+                "action_patch_install", "action_patch_reboot", "winget_scan", "action_winget_install", "lan_scan",
+                "lan_agent_install", "lan_agent_install_v2", "snmp_collector", "snmp_interface_polling",
+                "snmp_lldp_topology", "self_update_signed", "realtime_ws", "sensor_av_posture", "action_host_isolate",
+                "sensor_rw_canary", "sensor_usb_storage", "bitdefender_install", "modules_v1",
+            };
+            Assert(new HashSet<string>(caps, StringComparer.Ordinal).SetEquals(expected),
+                "the baseline contains every shipped Windows capability by name");
+        }
+
         private static int RunAll(string[] args)
         {
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--recycle-cleanup-only"))
@@ -346,6 +363,16 @@ namespace EightWest.Agent.Tests
                 RecycleCleanupTests.Run(Assert);
                 if (args.Length != 0)
                 {
+                    Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
+                    return _failed == 0 ? 0 : 1;
+                }
+            }
+            if (args.Length == 0 || (args.Length == 1 && args[0] == "--rustdesk-inbound-only"))
+            {
+                RustDeskInboundWatchTests.Run(Assert);
+                if (args.Length != 0)
+                {
+                    AssertBaselineCapabilities(Worker.AdvertisedCapabilities);
                     Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
                     return _failed == 0 ? 0 : 1;
                 }
@@ -3149,7 +3176,7 @@ namespace EightWest.Agent.Tests
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
-            Assert(caps.Length == 27, "exactly 27 capabilities advertised including LAN install v2");
+            AssertBaselineCapabilities(caps);
             Assert(caps.Contains("lan_agent_install"), "the signed network install is advertised (portal lan_deploy requirement)");
             Assert(caps.Contains("lan_agent_install_v2"), "the agent advertises per-target LAN install reporting");
             Assert(caps.Distinct().Count() == caps.Length, "no duplicate capability keys");
