@@ -485,18 +485,27 @@ internal static class Program
             Check(chat.Size == chosen, "a smaller size chosen by hand before connecting is kept");
         }
 
+        // The private desktop cannot reproduce a move between monitors with different DPIs.
+        foreach (var createHandleFirst in new[] { false, true })
         using (var chat = Create("CompanionWindow"))
         {
-            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+            var originalHandle = createHandleFirst ? chat.Handle : IntPtr.Zero;
             var before = chat.Bounds;
+            Rectangle? firstVisibleBounds = null;
+            chat.VisibleChanged += (s, e) => { if (chat.Visible && !firstVisibleBounds.HasValue) firstVisibleBounds = chat.Bounds; };
             Call(chat, "UseChatSize");
-            Check(!chat.IsHandleCreated && !chat.Visible, "sizing before first presentation leaves the chat hidden without a handle");
-            var prepared = chat.Size;
+            Check(!firstVisibleBounds.HasValue && !chat.Visible && chat.IsHandleCreated == createHandleFirst && chat.Bounds == before,
+                "a pending chat size preserves the hidden window's bounds and handle state, precreated=" + createHandleFirst);
+
+            var cursorArea = Screen.FromPoint(Cursor.Position).WorkingArea;
             Call(chat, "Present"); Pump();
-            var expected = ExpectedChatBounds(before, area, GetDpiForWindow(chat.Handle)).Size;
-            var corner = new Point(Math.Max(area.Left, area.Right - expected.Width - 16), Math.Max(area.Top, area.Bottom - expected.Height - 16));
-            Check(prepared == expected && chat.Bounds == new Rectangle(corner, expected) && CaptionFits(chat),
-                "a chat sized in the background opens at the bottom right with its caption reachable");
+            var area = Screen.FromHandle(chat.Handle).WorkingArea;
+            var size = ExpectedChatBounds(before, area, GetDpiForWindow(chat.Handle)).Size;
+            var corner = new Point(Math.Max(area.Left, area.Right - size.Width - 16), Math.Max(area.Top, area.Bottom - size.Height - 16));
+            var expected = new Rectangle(corner, size);
+            Check(area == cursorArea && firstVisibleBounds == expected && chat.Bounds == expected && CaptionFits(chat),
+                "the first visible bounds have the chat size and bottom-right gap on the presentation monitor, precreated=" + createHandleFirst);
+            if (createHandleFirst) Check(chat.Handle == originalHandle, "first presentation keeps the original hidden handle");
         }
 
         foreach (var state in new[] { FormWindowState.Minimized, FormWindowState.Maximized })

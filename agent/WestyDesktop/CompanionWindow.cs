@@ -1,7 +1,6 @@
 using System;
 using System.Drawing;
 using System.Linq;
-using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace EightWest.Desktop
@@ -18,13 +17,10 @@ namespace EightWest.Desktop
         internal readonly Button StopControl = new Button { Text = "Stop computer control", AutoSize = true,
             Dock = DockStyle.Fill, Padding = new Padding(8), Visible = false, FlatStyle = FlatStyle.Flat };
         private const int WmDpiChanged = 0x02E0, WmDisplayChange = 0x007E, WmSettingChange = 0x001A, SpiSetWorkArea = 0x002F;
-        private const uint MonitorDefaultToNearest = 2;
-        private const int MonitorEffectiveDpi = 0;
-        [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(Point point, uint flags);
-        [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
 
         private enum ChatSizeState { NotRequested, Pending, Finished }
         private ChatSizeState chatSize;
+        private bool chatRequestedBeforePlacement;
         private Size dragStartSize;
         private bool placed, moving, correcting, placementQueued;
         private FormWindowState lastState;
@@ -71,7 +67,7 @@ namespace EightWest.Desktop
             {
                 var area = Screen.FromPoint(Cursor.Position).WorkingArea;
                 Size = new Size(Math.Min(Width, area.Width), Math.Min(Height, area.Height));
-                Location = new Point(Math.Max(area.Left, area.Right - Width - 16), Math.Max(area.Top, area.Bottom - Height - 16));
+                Location = BottomRight(area, Size);
                 placed = true;
             }
             // A hidden window is corrected before it appears. One hidden while
@@ -83,34 +79,28 @@ namespace EightWest.Desktop
             Activate();
         }
 
+        private static Point BottomRight(Rectangle area, Size size)
+            => new Point(Math.Max(area.Left, area.Right - size.Width - 16), Math.Max(area.Top, area.Bottom - size.Height - 16));
+
         internal void UseChatSize()
         {
             if (chatSize == ChatSizeState.Finished || IsDisposed) return;
-            if (moving || WindowState != FormWindowState.Normal || (IsHandleCreated && NativeMethods.IsIconic(Handle)))
-            {
-                chatSize = ChatSizeState.Pending;
-                return;
-            }
-            chatSize = ChatSizeState.Finished;
-            Rectangle area;
-            int dpi;
+            chatSize = ChatSizeState.Pending;
             if (!placed)
             {
-                // Present anchors on the cursor's display, even when the form has no handle yet.
-                var cursor = Cursor.Position;
-                area = Screen.FromPoint(cursor).WorkingArea;
-                var monitor = MonitorFromPoint(cursor, MonitorDefaultToNearest);
-                dpi = GetDpiForMonitor(monitor, MonitorEffectiveDpi, out var dpiX, out _) == 0 ? (int)dpiX : DeviceDpi;
+                chatRequestedBeforePlacement = true;
+                return;
             }
-            else
-            {
-                area = Screen.FromRectangle(Bounds).WorkingArea;
-                dpi = IsHandleCreated ? (int)NativeMethods.GetDpiForWindow(Handle) : DeviceDpi;
-            }
+            if (moving || WindowState != FormWindowState.Normal || !IsHandleCreated || NativeMethods.IsIconic(Handle)) return;
+
+            chatSize = ChatSizeState.Finished;
+            var area = Screen.FromHandle(Handle).WorkingArea;
+            var dpi = (int)NativeMethods.GetDpiForWindow(Handle);
             var grown = ChatWindowSize.Grow(Bounds, ChatWindowSize.Target(area, dpi), area);
+            if (chatRequestedBeforePlacement) grown.Location = BottomRight(area, grown.Size);
             MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
-            if (!placed) Size = grown.Size;
-            else { Bounds = grown; KeepReachable(); }
+            Bounds = grown;
+            KeepReachable();
         }
 
         // Valid: a caption-height square at each top corner of the caption (inside
@@ -158,6 +148,12 @@ namespace EightWest.Desktop
             if (placementQueued || correcting || moving || !Visible || !IsHandleCreated || IsDisposed) return;
             placementQueued = true;
             BeginInvoke(new Action(() => { placementQueued = false; KeepReachable(); }));
+        }
+        // The first show has placed the handle on its monitor by Load, before the window becomes visible.
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            if (chatSize == ChatSizeState.Pending) UseChatSize();
         }
         protected override void OnShown(EventArgs e) { base.OnShown(e); QueuePlacement(); }
         protected override void OnLocationChanged(EventArgs e) { base.OnLocationChanged(e); QueuePlacement(); }
