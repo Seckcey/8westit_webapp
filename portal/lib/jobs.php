@@ -103,6 +103,10 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
         $cols[]='created_by_ai_staff_id';$vals[]='?';$params[]=$staffId;
     }
     $linkedRun = array_key_exists('script_run_id', $opts);
+    if (in_array($jobType, ['file_push','file_pull'], true)
+        && (!class_exists('FtJobMint', false) || !FtJobMint::allows($pdo,$agentId,$createdBy,$jobType,$payload,$opts))) {
+        throw new MpJobContractRefused('A file transfer requires its administrator-owned polling request.');
+    }
     if ($linkedRun) {
         if (!class_exists('ScriptRunAdmission', false)) throw new ScriptRunLinkedJob('Saved run mint requires ordered admission');
         require_once __DIR__ . '/script_run_admission.php';

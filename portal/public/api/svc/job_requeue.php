@@ -67,7 +67,7 @@ try {
     );
     $lock->execute([$agentId, $gate['tenant_id'], $jobId]);
     $row = $lock->fetch();
-    if (is_array($row)) {
+    if (is_array($row) && !in_array($row['job_type'], ['file_push','file_pull'], true)) {
         $decision = mp_agent_job_decision($row, (string)$row['job_type']);
         if ($decision['ok']) {
             $stmt = $pdo->prepare(

@@ -77,6 +77,7 @@ function mp_capabilities_registry(): array
         // handed a lan_deploy job. No minimum is recorded until a release is allocated for it.
         'lan_agent_install'  => ['label' => 'Signed agent install over the network', 'platforms' => ['windows'], 'min_version' => null],
         'lan_agent_install_v2' => ['label' => 'Install over the network (signed core installer)', 'platforms' => ['windows'], 'min_version' => null],
+        'file_transfer' => ['label' => 'Administrator file transfer', 'platforms' => ['windows'], 'min_version' => null],
         // 1.17.0 = the first build containing the fenced, read-only Phase 7.3 SNMP collector.
         'snmp_collector'     => ['label' => 'SNMP network collector (7.3)', 'platforms' => ['windows'], 'min_version' => '1.17.0'],
         // 1.19.0 = the first build containing the bounded IF-MIB/IF-X-MIB snapshot operation.
@@ -312,6 +313,8 @@ function mp_job_requirements(): array
         'linux_operation' => ['platforms' => ['linux'], 'capability' => 'native_jobs_linux', 'min_agent_version' => '0.2.0'],
         'macos_operation' => ['platforms' => ['macos'], 'capability' => 'native_jobs_macos', 'min_agent_version' => '0.5.0'],
         'lan_install' => ['platforms' => ['windows'], 'capability' => 'lan_agent_install_v2'],
+        'file_push' => ['platforms' => ['windows'], 'capability' => 'file_transfer', 'min_agent_version' => '1.32.0'],
+        'file_pull' => ['platforms' => ['windows'], 'capability' => 'file_transfer', 'min_agent_version' => '1.32.0'],
     ];
 }
 

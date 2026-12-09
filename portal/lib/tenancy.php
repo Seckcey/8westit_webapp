@@ -189,6 +189,7 @@ function tenant_scoped_tables(): array
         'endpoint_shell_actions',
         'endpoint_shell_preferences',
         'endpoint_shell_presence',
+        'file_transfers',
         'help_article_votes',
         'help_gap_questions',
         'help_health_marks',

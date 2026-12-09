@@ -90,7 +90,7 @@ function mp_job_rt_claim(PDO $pdo, array $agent, int $tenantId, int $jobId, int 
 
         $type = (string)$job['job_type'];
         // Only the polling claim reconciles and consumes an install job's delivery-only fields.
-        if ($type === 'lan_install') {
+        if ($type === 'lan_install' || in_array($type, ['file_push','file_pull'], true)) {
             $pdo->rollBack();
             return $none('polling_required');
         }

@@ -162,6 +162,8 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     // Appending lan_install redeclares the whole jobs ENUM, including both isolation values.
     // This migration is registry/dispatch parity DDL and never a firing path.
     'portal/db/migrations/2026-12-04_lan_install_v2.sql',
+    // ENUM parity only. The transfer migration appends its two types after every shipped type.
+    'portal/db/migrations/2026-12-10_file_transfers.sql',
     'portal/lib/isolation.php',
     'portal/lib/tools.php',
     'portal/lib/capabilities.php',
