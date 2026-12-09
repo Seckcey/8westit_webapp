@@ -65,9 +65,9 @@ test('the rotation marker is server-side only and gates the terminal key and v2 
   assert.match(ENROLL, /\$enrollCaps = mp_enroll_capabilities_json\(\$ver, mp_platform_from_os_name\(\$osName\)\);/, 'enroll.php derives the marker from the enrolling platform and version');
   assert.match(ENROLL, /agent_version=\?, capabilities_json=\?, rustdesk_status_json=NULL,/, 're-enrollment writes it');
   assert.match(ENROLL, /os_name, os_version, agent_version, capabilities_json, last_seen_at\)/, 'a first enrollment writes it');
-  assert.match(HB, /\$rotated     = mp_heartbeat_rotated\(\$storedCaps, \$ver, \$platform\);/, 'the marker holds only while the agent is on a supported version for its platform');
+  assert.match(HB, /\$rotated     = mp_heartbeat_rotated\(\$storedCaps, \$ver, \$heartbeatPlatform\);/, 'the marker holds only while the agent is on a supported version for its platform');
   assert.match(HB, /\$capSet = mp_heartbeat_keep_rotation\(\$capSet, \$rotated\);/, 'the heartbeat drops a claimed marker and keeps a stored one');
-  assert.match(HB, /if \(\$revokeMarker\) \{[\s\S]{0,300}mp_capabilities_without_rotation\(\$storedCaps\);[\s\S]{0,120}'token_rotation_revoked', 'reason=' \. mp_heartbeat_revoke_reason\(\$ver, \$platform\)\);/,
+  assert.match(HB, /if \(\$revokeMarker\) \{[\s\S]{0,300}mp_capabilities_without_rotation\(\$storedCaps\);[\s\S]{0,120}'token_rotation_revoked', 'reason=' \. mp_heartbeat_revoke_reason\(\$ver, \$heartbeatPlatform\)\);/,
     'a heartbeat that is not from a hello-v2 version revokes the stored marker even with no capability list, and it is audited');
   assert.match(LIB, /return mp_token_rotated\(\$storedJson\) && mp_version_sends_hello_v2\(\$reportedVersion, \$platform\);/,
     'the marker requires the stored receipt and a supported platform version');
@@ -77,16 +77,18 @@ test('the rotation marker is server-side only and gates the terminal key and v2 
   const againAt = HB.indexOf('$capJson = mp_heartbeat_caps_under_lock($capJson,');
   const writeAt = HB.indexOf("'UPDATE agents SET last_seen_at = NOW()");
   assert.ok(lockAt > 0 && againAt > lockAt && writeAt > againAt, 'and the write is decided again from the locked row before the UPDATE');
-  assert.match(HB, /if \(\$rotated && !mp_heartbeat_rotated\(is_string\(\$lockedCaps\) \? \$lockedCaps : null, \$ver, \$platform\)\) \{\s*\$rotated = false;\s*\$termKeyToSend = '';/,
+  assert.match(HB, /if \(\$rotated && !mp_heartbeat_rotated\(is_string\(\$lockedCaps\) \? \$lockedCaps : null, \$ver, \$heartbeatPlatform\)\) \{\s*\$rotated = false;\s*\$termKeyToSend = '';/,
     'a marker revoked before the lock also cancels the key and brings back the rotate directive');
   assert.match(HB, /if \(mp_heartbeat_data_acl_failed\(\$in\['data_acl'\] \?\? null\)\)/, 'a reported data-folder lock failure is recorded');
   assert.match(HB, /\$resp\['agent_id'\] = \(int\)\$agent\['id'\];/, 'the heartbeat response carries the integer agent id');
-  assert.match(HB, /if \(mp_rotation_needed\([^;]*\$rotated, \$platform\)\) \$resp\['rotate_token'\] = true;/, 'a hello-v2 agent without the marker is told to rotate');
+  assert.match(HB, /if \(mp_rotation_needed\([^;]*\$rotated, \$heartbeatPlatform\)\) \$resp\['rotate_token'\] = true;/, 'a hello-v2 agent without the marker is told to rotate');
   assert.match(VERIFY, /'UPDATE agents SET capabilities_json = \? WHERE id = \? AND tenant_id = \? AND auth_token_hash = \?'/,
     'a raw-token hello that proves the current token revokes the marker');
   assert.match(VERIFY, /audit\(null, \(int\)\$a\['id'\], 'token_rotation_revoked', 'reason=raw_token_hello'\);/, 'and it is audited');
   // What the heartbeat decides under the lock is what everything after the lock uses.
   const closure = HB.slice(HB.indexOf('static function (PDO $transactionPdo) use ('), HB.indexOf('): void {', HB.indexOf('static function (PDO $transactionPdo) use (')));
+  assert.match(closure, /\$heartbeatPlatform\b/, 'the locked rotation check uses the authenticated heartbeat platform');
+  assert.match(closure, /\$watchWithoutCapabilityList\b/, 'the locked capability update receives the inbound-watch decision');
   assert.match(closure, /&\$capJson/, 'the heartbeat closure captures the capability list by reference');
   assert.doesNotMatch(closure, /[^&]\$capJson/, 'and never by value');
   const afterLock = HB.slice(HB.indexOf('$capJson = mp_heartbeat_caps_under_lock($capJson,'));

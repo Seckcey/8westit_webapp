@@ -256,7 +256,7 @@ test('the endpoint hands the grant to the backend on the service-signed channel 
     'term_key = HMAC(terminal.key_secret, context | agent id | token hash)');
   assert.doesNotMatch(phpFunction(LIB, 'mp_term_grant_key_v2'), /auth_token_hash|tokenDigest/, 'the v2 signing key is not derived from the token');
   const hb = readN('portal/public/api/heartbeat.php');
-  assert.match(hb, /\[\$capSet, \$termKeyToSend\] = mp_term_heartbeat_key\(\$capSet, \$in\['terminal_key_id'\] \?\? null,\s*\$rotated \? mp_term_agent_key\(\$agent\) : '', \$platform\);/,
+  assert.match(hb, /\[\$capSet, \$termKeyToSend\] = mp_term_heartbeat_key\(\$capSet, \$in\['terminal_key_id'\] \?\? null,\s*\$rotated \? mp_term_agent_key\(\$agent\) : '', \$heartbeatPlatform\);/,
     'the heartbeat keeps terminal_v2 only for the current key id');
   assert.match(hb, /if \(\$termKeyToSend !== ''\) \$resp\['terminal_key'\] = \$termKeyToSend;/, 'the key rides only the HTTPS heartbeat response, only when needed');
   assert.doesNotMatch(stripPhpComments(hb), /(error_log|audit)\([^;]*(termKey|terminal_key|\$in\b|\$resp\b)/, 'neither the key nor the bodies are logged or audited');

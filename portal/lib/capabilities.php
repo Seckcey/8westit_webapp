@@ -18,6 +18,9 @@ declare(strict_types=1);
  *    load-bearing authorization boundary for job mint, claim, real-time delivery, and requeue.
  */
 
+// Set to the first Windows agent release that ships the inbound session watcher.
+const MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION = '1.31.0';
+
 /**
  * The known-capability universe. Keyed by capability key; each row:
  *   label       human-facing name for the NOC card
@@ -49,6 +52,7 @@ function mp_capabilities_registry(): array
         'metrics_stream'     => ['label' => 'Metric series streaming',       'platforms' => ['windows'],        'min_version' => null],
         // 1.6.0 = rustdesk_agent_min_version() (portal/lib/rustdesk.php) — documented in code.
         'rustdesk_remote_in' => ['label' => 'Remote-in (RustDesk)',          'platforms' => ['windows'],        'min_version' => '1.6.0'],
+        'rustdesk_inbound_watch_v1' => ['label' => 'RustDesk inbound session watch', 'platforms' => ['windows'], 'min_version' => MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION],
         // 0.3.0 = the first Mac build reporting the bounded milepost.remote_endpoint.v1 contract.
         // This stays separate from the Windows capability: the agents have independent version lines,
         // and no existing Windows RustDesk job may become a Mac job by association.
@@ -257,11 +261,12 @@ function mp_agent_supports_capability(array $agentRow, string $capability): bool
     $platform = mp_agent_platform($agentRow);
     if ($platform === 'unknown' || !in_array($platform, $meta['platforms'], true)) return false;
     // Mac health v1 ships in 0.4.0. Its new ingestion contract requires a stable, supported build.
-    // The 0.6.0 Mac remote/companion contracts likewise authorize only their stable floor.
+    // Mac remote/companion reports, the Windows inbound watch and the Linux terminal also need a stable build.
     // Other legacy capabilities retain their existing version/authorization contracts.
     if ($capability === 'macos_host_health' || str_starts_with($capability, 'native_')
         || in_array($capability, ['macos_rustdesk_managed_credential', 'macos_rustdesk_attended',
-            'macos_westy_companion', 'linux_realtime_ws', 'linux_terminal', 'linux_terminal_key'], true)) {
+            'macos_westy_companion', 'rustdesk_inbound_watch_v1',
+            'linux_realtime_ws', 'linux_terminal', 'linux_terminal_key'], true)) {
         $version = trim((string)($agentRow['agent_version'] ?? ''));
         if (preg_match('/^\d+\.\d+\.\d+$/D', $version) !== 1
             || version_compare($version, (string)$meta['min_version'], '<')) return false;

@@ -139,7 +139,8 @@ test('enrollment and heartbeat cannot retain a prior installation execution surf
     'explicit [] must not preserve stale capabilities');
   assert.match(HEARTBEAT, /capabilities_json\s+= CASE WHEN \? <> \\'\\' THEN \? ELSE capabilities_json\s+END/,
     'an absent capabilities key must preserve storage for legacy agents');
-  assert.match(HEARTBEAT, /\$windowsV3Heartbeat = mp_agent_platform\(\$agent\) === 'windows'[\s\S]*rustdesk_readiness_repair_supported\(\$ver\)[\s\S]*rustdesk_readiness_repair_supported\(\(string\)\(\$agent\['agent_version'\]/,
+  assert.equal((HEARTBEAT.match(/\bmp_agent_platform\(/g) || []).length, 1, 'derive the heartbeat platform once');
+  assert.match(HEARTBEAT, /\$heartbeatPlatform = mp_agent_platform\(\$agent\);[\s\S]*\$windowsV3Heartbeat = \$heartbeatPlatform === 'windows'[\s\S]*rustdesk_readiness_repair_supported\(\$ver\)[\s\S]*rustdesk_readiness_repair_supported\(\(string\)\(\$agent\['agent_version'\]/,
     'current Windows v3 detection must use either incoming or authenticated prior version');
   assert.match(HEARTBEAT, /if \(\$rdStatusReported \|\| \$windowsV3Heartbeat\)[\s\S]*mp_remote_status_sanitize\(/,
     'a Windows v3 status omission must overwrite stale readiness with a current receipt');

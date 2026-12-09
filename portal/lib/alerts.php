@@ -711,12 +711,12 @@ function alerts_sweep_offline_locked(PDO $pdo, string $now): array
     foreach ($rows as $r) {
         $aid = (int)$r['id'];
         if (maintenance_active_for_agent($aid, $nowTs)) continue;   // quiet hours pause offline alerts
-        $orule    = alert_offline_rule($aid);   // per-agent: policy > config > built-in default
-        $offMin   = $orule['for_min'];
-        $lastSeen = !empty($r['last_seen_at']) ? strtotime($r['last_seen_at'] . ' UTC') : null;
-        $isOffline = ($lastSeen === null) || (($nowTs - $lastSeen) >= $offMin * 60);
+        $isOffline = alert_agent_offline($aid, $r['last_seen_at'], $nowTs);
         $active    = $activeByAgent[$aid] ?? null;
         if ($isOffline && !$active) {
+            $orule = alert_offline_rule($aid);
+            $offMin = $orule['for_min'];
+            $lastSeen = !empty($r['last_seen_at']) ? strtotime($r['last_seen_at'] . ' UTC') : null;
             $mins = $lastSeen ? (int)floor(($nowTs - $lastSeen) / 60) : 0;
             $msg  = $lastSeen ? "Offline — last seen {$mins}m ago" : 'Offline — never checked in';
             if (function_exists('alert_ignore_blocks_open') && alert_ignore_blocks_open($pdo, $aid, 'offline', 'offline')) continue;
@@ -736,6 +736,13 @@ function alerts_sweep_offline_locked(PDO $pdo, string $now): array
         }
     }
     return ['opened' => $opened, 'resolved' => $resolved];
+}
+
+/** Device presence uses the effective offline threshold, independent of notification quiet hours. */
+function alert_agent_offline(int $agentId, ?string $lastSeenAt, int $nowTs): bool
+{
+    $rule = alert_offline_rule($agentId);
+    return empty($lastSeenAt) || $nowTs - strtotime($lastSeenAt . ' UTC') >= $rule['for_min'] * 60;
 }
 
 /**

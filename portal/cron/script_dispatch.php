@@ -55,7 +55,8 @@ if (!scheduled_scripts_enabled()) {
 // SAFE AGGREGATE OUTPUT ONLY (Phase 4A.4 C6): bounded reason counts — never a name, id, agent id, rule key,
 // fingerprint, note, payload, SQL/PDO error, or stack trace.
 $counts = ['fired' => 0, 'approval_blocked' => 0, 'stale' => 0, 'missing_reference' => 0,
-           'storage_unavailable' => 0, 'malformed' => 0, 'skipped' => 0, 'recipe_not_allowed' => 0, 'internal_error' => 0, 'held_devices' => 0];
+           'storage_unavailable' => 0, 'malformed' => 0, 'skipped' => 0, 'recipe_not_allowed' => 0, 'internal_error' => 0, 'held_devices' => 0,
+           'offline_devices' => 0, 'expired_unpicked' => 0];
 $bump = static function (string $r) use (&$counts): void { if (!array_key_exists($r, $counts)) $r = 'internal_error'; $counts[$r]++; };
 $hadError = false;
 
@@ -64,8 +65,19 @@ try {
     $nowTs = strtotime(gmdate('Y-m-d H:i:s') . ' UTC');
     // Phase 7 / Slice B: dispatch runs once per ACTIVE tenant, bound via tenant_scope(). The list
     // read and runnable targets are bounded to that tenant, including for a `global` schedule.
-    $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $nowTs, $bump): void {
+    $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $nowTs, $bump, &$counts, &$hadError): void {
     $countedHeld = [];
+    $offline = [];
+    require_once __DIR__ . '/../lib/repair_execution.php';
+    try {
+        schedule_expire_unpicked_jobs($pdo, onExpired: static function (int $count) use (&$counts): void {
+            $counts['expired_unpicked'] += $count;
+        });
+    } catch (Throwable $e) {
+        // Each earlier device committed independently. Report the failure and continue with due schedules.
+        $bump('internal_error');
+        $hadError = true;
+    }
     // The list read is only a cheap pre-filter; the authoritative subject is re-fetched and LOCKED per schedule.
     $scheds = tenant_query($pdo, 'SELECT * FROM script_schedules WHERE is_enabled=1 AND tenant_id = ? ORDER BY id', [tenant_require()])->fetchAll();
 
@@ -79,9 +91,10 @@ try {
         // dispatched. On any refusal or failure the whole transaction rolls back — NO last_run_at claim, NO
         // job, NO run_count. The claim, all jobs, and run_count updates commit together.
         $held = [];
-        $res = automation_approval_guarded('schedule', (int)$listRow['id'], static function (array $ctx) use ($nowTs, &$held): array {
+        $res = automation_approval_guarded('schedule', (int)$listRow['id'], static function (array $ctx) use ($nowTs, &$held, &$offline): array {
             $pdo = $ctx['pdo'];
             $s   = $ctx['subject'];                                       // locked current row
+            $scheduleId = (int)$s['id'];
             if (empty($s['is_enabled']))      return ['ok' => false, 'reason' => 'skipped'];             // no longer enabled
             if (!scheduled_scripts_enabled()) return ['ok' => false, 'reason' => 'storage_unavailable']; // master gate flipped off
             if (!schedule_is_due($s, $nowTs)) return ['ok' => false, 'reason' => 'skipped'];             // no longer due (edited)
@@ -92,12 +105,12 @@ try {
             // so the whole transaction rolls back (no claim, no job, no run_count, last_run_at unchanged).
             // The targets are bounded to the workspace that owns the locked schedule row.
             $agents = schedule_scope_agents((string)$s['scope_type'], $s['scope_id'] !== null ? (int)$s['scope_id'] : null, (int)$s['tenant_id']);
-            $agents = schedule_runnable_agents($pdo, $agents, $ctx['script']);
+            $agents = schedule_runnable_agents($pdo, $agents, $ctx['script'], $lastSeen);
             if (!$agents) return ['ok' => false, 'reason' => 'skipped'];                                   // no targets → nothing fires
             require_once __DIR__ . '/../lib/westy_recipe_allow.php';
             $agents = array_filter($agents, static fn(int $id): bool => !westy_recipe_allow_skip($pdo, $id, $ctx['script']['body']));
             if (!$agents) return ['ok'=>false, 'reason'=>'recipe_not_allowed'];
-            require_once __DIR__ . '/../lib/repair_execution.php';
+            require_once __DIR__ . '/../lib/alerts.php';
             foreach ($agents as $key => $id) {
                 $hold = repair_execution_expired_hold($pdo, (int)$id);
                 if ($hold !== null) {
@@ -117,6 +130,14 @@ try {
             }
             $agents = array_filter($agents, static fn(int $id): bool =>
                 ($queue === null && !repair_execution_required($pdo, $id)) || !repair_execution_schedule_busy($pdo, $id));
+            if (!$agents) return ['ok' => false, 'reason' => 'skipped'];
+            foreach ($agents as $key => $id) {
+                if (alert_agent_offline($id, $lastSeen[$id], $nowTs)) {
+                    $offline[$id] = true;
+                    unset($agents[$key]);
+                }
+            }
+            if ($agents) $agents = array_diff($agents, schedule_waiting_agents($pdo, $scheduleId));
             if (!$agents) return ['ok' => false, 'reason' => 'skipped'];
             // Claim last_run_at atomically INSIDE the transaction (row already held FOR UPDATE).
             $now  = gmdate('Y-m-d H:i:s', $nowTs);
@@ -172,6 +193,7 @@ try {
             } catch (Throwable $e) { $bump('internal_error'); }
         }
     }
+    $counts['offline_devices'] += count($offline);
     });
     if ($tenantRun['exit_code'] !== 0) {
         $counts['internal_error'] += $tenantRun['failed'];

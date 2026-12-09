@@ -59,7 +59,16 @@ if (tenant_mode() === 'pool') {
 // The tenant derives from the AUTHENTICATED device — never from anything in the request body.
 // Placed before any early return so every scoped read below this line is in scope.
 tenant_bind(tenant_of_agent($agent));
-$in = read_json_body();
+$in = read_json_body($heartbeatJson);
+$heartbeatPlatform = mp_agent_platform($agent);
+$watchWithoutCapabilityList = false;
+if ($heartbeatPlatform === 'windows' && isset($in['rustdesk_status']['inbound'])) {
+    $wire = json_decode($heartbeatJson);
+    // Associative decoding turns {} and {"0": ...} into PHP lists. Only a JSON list can prove coverage.
+    if (!is_array($wire->rustdesk_status->inbound->intervals ?? null)) unset($in['rustdesk_status']['inbound']);
+    else $watchWithoutCapabilityList = !is_array($wire->capabilities ?? null);
+}
+unset($heartbeatJson, $wire);
 $modulesJson = array_key_exists('modules', $in)
     ? json_encode(mp_agent_modules_sanitize($in['modules']), JSON_THROW_ON_ERROR) : null;
 
@@ -74,8 +83,7 @@ $publicIp = client_ip(); // trust the connection's source IP, not the body
 // Mac credentials enter only through remote.php's locked, CSRF-protected admin workflow, or through
 // the exact Mac 0.6.0 managed-credential contract evaluated below with this heartbeat's own
 // readiness report. Every other Mac value is discarded here. Windows keeps its legacy path.
-$platform = mp_agent_platform($agent);
-$macHeartbeat = $platform === 'macos';
+$macHeartbeat = $heartbeatPlatform === 'macos';
 $macReportedPass = $macHeartbeat ? $rdPass : '';
 if ($macHeartbeat) $rdPass = '';
 
@@ -91,7 +99,7 @@ $capabilityStorageKey = 'capabilities_json';
 // the stored platform and reported version support hello v2. An unknown platform cannot retain
 // the marker, and an older build may send its raw token to the RT backend again.
 $storedCaps  = $agent['capabilities_json'] ?? null;
-$rotated     = mp_heartbeat_rotated($storedCaps, $ver, $platform);
+$rotated     = mp_heartbeat_rotated($storedCaps, $ver, $heartbeatPlatform);
 $revokeMarker = mp_token_rotated($storedCaps) && !$rotated;
 if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     $capSet = mp_capabilities_sanitize($in['capabilities']);
@@ -102,7 +110,7 @@ if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     // The terminal key goes only to an agent that carries the marker (its token never reached the
     // RT backend) and says it can hold one ('terminal_v2_capable').
     [$capSet, $termKeyToSend] = mp_term_heartbeat_key($capSet, $in['terminal_key_id'] ?? null,
-        $rotated ? mp_term_agent_key($agent) : '', $platform);
+        $rotated ? mp_term_agent_key($agent) : '', $heartbeatPlatform);
     $capSet = mp_heartbeat_keep_rotation($capSet, $rotated);
     // An explicit [] is meaningful: this build reports no execution surface, so clear any
     // capability set retained from an older installation. Only an ABSENT key preserves storage.
@@ -112,7 +120,7 @@ if (isset($in['capabilities']) && is_array($in['capabilities'])) {
 if ($revokeMarker) {
     // No capability list in this heartbeat (or it could not be stored): still take the marker off.
     if ($capJson === '') $capJson = mp_capabilities_without_rotation($storedCaps);
-    audit(null, (int)$agent['id'], 'token_rotation_revoked', 'reason=' . mp_heartbeat_revoke_reason($ver, $platform));
+    audit(null, (int)$agent['id'], 'token_rotation_revoked', 'reason=' . mp_heartbeat_revoke_reason($ver, $heartbeatPlatform));
 }
 
 // Phase 6.1c: MEASURED isolation state (founder-ruled D5 "Option B" — the badge follows the
@@ -160,7 +168,7 @@ $macReportedPass = '';
 $macStoredCredential = null;
 $rdStatus = '';
 $rdStatusReported = array_key_exists('rustdesk_status', $in);
-$windowsV3Heartbeat = mp_agent_platform($agent) === 'windows'
+$windowsV3Heartbeat = $heartbeatPlatform === 'windows'
     && (rustdesk_readiness_repair_supported($ver)
         || rustdesk_readiness_repair_supported((string)($agent['agent_version'] ?? '')));
 if ($rdStatusReported || $windowsV3Heartbeat) {
@@ -168,7 +176,8 @@ if ($rdStatusReported || $windowsV3Heartbeat) {
         $rdStatusReported ? $in['rustdesk_status'] : [],
         $rdId,
         $heartbeatReceivedAt,
-        $rdPass !== ''
+        $rdPass !== '',
+        $heartbeatPlatform
     );
 }
 
@@ -181,8 +190,8 @@ try {
         db(),
         $heartbeatTenantId,
         static function (PDO $transactionPdo) use (
-            $agent, $platform, $heartbeatTenantId, $lastUser, $publicIp, $localIp, $ver,
-            $rdId, $rdPass, $rdVer, $rdStatus, $iso, $isoEvent, $macManagedCredential, $modulesJson,
+            $agent, $heartbeatPlatform, $heartbeatTenantId, $lastUser, $publicIp, $localIp, $ver,
+            $rdId, $rdPass, $rdVer, $rdStatus, $iso, $isoEvent, $macManagedCredential, $modulesJson, $watchWithoutCapabilityList,
             &$macStoredCredential, &$termKeyToSend, &$rotated, &$capJson
         ): void {
             // The same locked ownership read supplies the prior stored credential (Mac 0.6.0 rotation audit)
@@ -203,13 +212,22 @@ try {
             // it no longer counts as rotated, this heartbeat must not put the marker back, keep a v2
             // capability, send the terminal key, or skip the rotate directive.
             $lockedCaps = $ownerRow['capabilities_json'] ?? null;
-            if ($rotated && !mp_heartbeat_rotated(is_string($lockedCaps) ? $lockedCaps : null, $ver, $platform)) {
+            if ($rotated && !mp_heartbeat_rotated(is_string($lockedCaps) ? $lockedCaps : null, $ver, $heartbeatPlatform)) {
                 $rotated = false;
                 $termKeyToSend = '';
             }
+            // A new watch without a capability list cannot inherit its advertisement from an older heartbeat.
+            // Read under the agent lock so every other retained capability and the rotation marker survive.
+            if ($watchWithoutCapabilityList) {
+                $caps = json_decode($capJson !== '' ? $capJson : (string)$lockedCaps);
+                if (is_array($caps)) {
+                    $others = array_filter($caps, static fn($key): bool => $key !== 'rustdesk_inbound_watch_v1');
+                    if (count($others) !== count($caps)) $capJson = json_encode(array_values($others), JSON_THROW_ON_ERROR);
+                }
+            }
             // $capJson is captured by reference: the list decided here is also the one the pending-job
             // count and the SNMP health snapshot below work from, never the one computed before the lock.
-            $capJson = mp_heartbeat_caps_under_lock($capJson, is_string($lockedCaps) ? $lockedCaps : null, $ver, $platform);
+            $capJson = mp_heartbeat_caps_under_lock($capJson, is_string($lockedCaps) ? $lockedCaps : null, $ver, $heartbeatPlatform);
 
             // Try the added column only for a reported list. During the migration window,
             // retry the same full heartbeat without that column before using the older fallback.
@@ -361,7 +379,7 @@ if (mp_heartbeat_data_acl_failed($in['data_acl'] ?? null)) {
 // while the portal keeps refusing). The portal never stops asking: a refusal on record must not be
 // able to silence the request, or whoever caused the refusals could keep a revoked computer from
 // ever being asked again.
-if (mp_rotation_needed($ver !== '' ? $ver : (string)($agent['agent_version'] ?? ''), $rotated, $platform)) $resp['rotate_token'] = true;
+if (mp_rotation_needed($ver !== '' ? $ver : (string)($agent['agent_version'] ?? ''), $rotated, $heartbeatPlatform)) $resp['rotate_token'] = true;
 if (array_key_exists('enroll_refresh', $in)) {
     try {
         require_once __DIR__ . '/../../lib/enroll_credential.php';

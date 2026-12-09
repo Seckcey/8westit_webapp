@@ -829,11 +829,161 @@ function repair_execution_check_authority(PDO $pdo,array $r,array $job,array $ag
     return true;
 }
 
-/** Customer operations also use an automation receipt, with no automation subject. */
+/** Per owner, true requires a non-NULL column and false requires NULL. Customer operations have no subject. */
+const REPAIR_EXECUTION_BACKGROUND_OWNERS = [
+    'schedule' => [],
+    'automation' => ['subject_id' => true, 'session_id' => false],
+];
+
 function repair_execution_background_receipt(array $receipt): bool
 {
-    return $receipt['owner_kind'] === 'schedule'
-        || ($receipt['owner_kind'] === 'automation' && $receipt['session_id'] === null && $receipt['subject_id'] !== null);
+    $columns = REPAIR_EXECUTION_BACKGROUND_OWNERS[$receipt['owner_kind']] ?? null;
+    if ($columns === null) return false;
+    foreach ($columns as $column => $nonNull) {
+        if (isset($receipt[$column]) !== $nonNull) return false;
+    }
+    return true;
+}
+
+/** Apply the same receipt rules before the sweep's oldest-job limit. The receipt table is aliased r. */
+function repair_execution_background_receipt_sql(): string
+{
+    $owners = [];
+    foreach (REPAIR_EXECUTION_BACKGROUND_OWNERS as $kind => $columns) {
+        // Match PHP's exact owner string even on a case-insensitive database.
+        $conditions = ["r.owner_kind = CAST('$kind' AS BINARY)"];
+        foreach ($columns as $column => $nonNull) {
+            $conditions[] = "r.$column" . ($nonNull ? ' IS NOT NULL' : ' IS NULL');
+        }
+        $owners[] = '(' . implode(' AND ', $conditions) . ')';
+    }
+    return '(' . implode(' OR ', $owners) . ')';
+}
+
+/** Finish an unpicked job and its self-healing outcome in the caller's tenant/device transaction. */
+function repair_execution_expire_unpicked_job(PDO $pdo, int $agentId, int $jobId, string $output, bool $hasOutcomes = true): bool
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Unpicked job expiry requires a transaction');
+    $refuse = $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs j JOIN agents a ON a.id=j.agent_id
+        SET j.status='expired', j.finished_at=UTC_TIMESTAMP(), j.output=?
+        WHERE a.tenant_id=? AND a.id=? AND j.id=? AND j.status='queued' AND j.picked_at IS NULL/*script_run_legacy*/", 'j'));
+    $refuse->execute([$output, tenant_require(), $agentId, $jobId]);
+    if ($refuse->rowCount() !== 1) return false;
+    if ($hasOutcomes) {
+        require_once __DIR__.'/self_healing.php';
+        self_healing_v2_job_completion_update($pdo, $jobId, $agentId);
+    }
+    return true;
+}
+
+/** Select in poll order. With a locked device, recheck only its previously discovered jobs. */
+function schedule_unpicked_candidates(PDO $pdo, bool $receipts, bool $links, int $limit, ?int $agentId = null, array $ids = []): array
+{
+    $params = [tenant_require()];
+    $filter = $lock = '';
+    if ($agentId !== null) {
+        if (!$ids) return [];
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $filter = " AND j.agent_id=? AND j.id IN ($marks)";
+        $params = [...$params, $agentId, ...$ids];
+        $lock = ' FOR UPDATE';
+        // Poll locks jobs before receipts. A join's execution plan cannot guarantee that order.
+        $jobs = $pdo->prepare("SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id
+            WHERE a.tenant_id=? $filter AND j.status='queued' AND j.picked_at IS NULL ORDER BY j.id FOR UPDATE");
+        $jobs->execute($params);
+        if (!$jobs->fetchAll(PDO::FETCH_COLUMN)) return [];
+    }
+    $params[] = $limit;
+    $queries = [];
+    if ($receipts) {
+        $columns = $agentId === null ? 'r.job_id, r.agent_id' : 'r.*';
+        $background = repair_execution_background_receipt_sql();
+        $queries[] = tenant_prepare($pdo, script_runs_legacy_sql($pdo, "SELECT $columns FROM repair_executions r
+            JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+            JOIN agents a ON a.id=j.agent_id AND a.tenant_id=r.tenant_id
+            WHERE r.tenant_id=? AND $background AND r.delivered_at IS NULL
+              AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status='queued' AND j.picked_at IS NULL
+              $filter/*script_run_legacy*/ ORDER BY j.id LIMIT ? $lock", 'j'));
+    }
+    if ($links) {
+        // Globally unique job receipts rule out legacy cleanup even if the computer later changed tenants.
+        $receipt = $receipts ? 'LEFT JOIN repair_executions r ON r.job_id=j.id' : '';
+        $noReceipt = $receipts ? 'AND r.tenant_id IS NULL' : '';
+        $newerReceipt = $receipts ? 'LEFT JOIN repair_executions nr ON nr.job_id=n.job_id' : '';
+        $noNewerReceipt = $receipts ? 'AND nr.tenant_id IS NULL' : '';
+        $queries[] = tenant_prepare($pdo, script_runs_legacy_sql($pdo, "SELECT j.id AS job_id, j.agent_id
+            FROM script_dispatch_links l JOIN jobs j ON j.id=l.job_id AND j.agent_id=l.agent_id
+            JOIN agents a ON a.id=j.agent_id
+            LEFT JOIN script_schedules s ON s.id=l.schedule_id
+            $receipt
+            WHERE a.tenant_id=? AND (s.id IS NULL OR s.tenant_id=a.tenant_id) AND j.status='queued' AND j.picked_at IS NULL
+              $noReceipt AND EXISTS (SELECT 1 FROM script_dispatch_links n JOIN jobs newer ON newer.id=n.job_id AND newer.agent_id=n.agent_id
+                $newerReceipt WHERE n.schedule_id=l.schedule_id AND n.agent_id=l.agent_id AND n.job_id>l.job_id
+                AND newer.status='queued' AND newer.picked_at IS NULL $noNewerReceipt $lock)
+              $filter/*script_run_legacy*/ ORDER BY j.id LIMIT ? $lock", 'j'));
+    }
+    $matches = [];
+    foreach ($queries as $q) {
+        foreach ($params as $i => $value) $q->bindValue($i + 1, $value, PDO::PARAM_INT);
+        $q->execute();
+        foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row) $matches[(int)$row['job_id']] = $row;
+    }
+    ksort($matches, SORT_NUMERIC);
+    return array_slice($matches, 0, $limit);
+}
+
+/** Drain at most one batch per tenant tick. Each computer's expirations and audit commit together. */
+function schedule_expire_unpicked_jobs(PDO $pdo, int $limit = 500, ?callable $onExpired = null): array
+{
+    $tid = tenant_require();
+    $result = ['expired' => 0, 'computers' => 0];
+    $limit = min(500, $limit);
+    if ($limit <= 0) return $result;
+    $receipts = repair_execution_required($pdo);
+    $tables = $pdo->query("SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE()
+        AND table_name IN ('script_dispatch_links','automation_run_outcomes')")->fetchAll(PDO::FETCH_COLUMN);
+    $links = in_array('script_dispatch_links', $tables, true);
+    // Dispatch links predate self-healing outcomes. Receipted installations always require the completion hook.
+    $hasOutcomes = $receipts || in_array('automation_run_outcomes', $tables, true);
+    $byAgent = [];
+    foreach (schedule_unpicked_candidates($pdo, $receipts, $links, $limit) as $row) {
+        $byAgent[(int)$row['agent_id']][] = (int)$row['job_id'];
+    }
+    foreach ($byAgent as $agentId => $ids) {
+        $count = mp_active_tenant_write($pdo, $tid, static function () use ($pdo, $tid, $agentId, $ids, $receipts, $links, $hasOutcomes): int {
+            $device = $pdo->prepare('SELECT id FROM agents WHERE tenant_id=? AND id=? FOR UPDATE');
+            $device->execute([$tid, $agentId]);
+            if ($device->fetchColumn() === false) return 0;
+
+            $rows = schedule_unpicked_candidates($pdo, $receipts, $links, count($ids), $agentId, $ids);
+            if (!$rows) return 0;
+            foreach ($rows as $row) {
+                $id = (int)$row['job_id'];
+                if (isset($row['generation'])) {
+                    require_once __DIR__ . '/ai_staff.php';
+                    ai_staff_execution_event($pdo, $row, 'refused', 'reservation_expired');
+                    $refused = tenant_query($pdo, 'UPDATE repair_executions SET refused_at=UTC_TIMESTAMP()
+                        WHERE tenant_id=? AND agent_id=? AND generation=? AND job_id=? AND delivered_at IS NULL AND refused_at IS NULL',
+                        [$tid, $agentId, $row['generation'], $id]);
+                    if ($refused->rowCount() !== 1) throw new RuntimeException('Unpicked receipt changed during expiry');
+                }
+                if (!repair_execution_expire_unpicked_job($pdo, $agentId, $id,
+                    'Expired: this computer did not pick up the scheduled run in time. Nothing was run.', $hasOutcomes)) {
+                    throw new RuntimeException('Unpicked job changed during expiry');
+                }
+            }
+            $count = count($rows);
+            mp_audit_write($pdo, $tid, null, $agentId, 'schedule_jobs_expired',
+                'count=' . $count . ' first_job=' . $rows[0]['job_id'] . ' last_job=' . $rows[$count - 1]['job_id'], '', true);
+            return $count;
+        });
+        $result['expired'] += $count;
+        if ($count > 0) {
+            ++$result['computers'];
+            if ($onExpired !== null) $onExpired($count);
+        }
+    }
+    return $result;
 }
 
 /** Before coordination, only the dispatcher can link a schedule or automation run to a job. */
@@ -982,17 +1132,8 @@ function repair_execution_poll_deferred(PDO $pdo, int $agentId, int $jobId, bool
     }
 
     if ($refuseOutput !== null) {
-        $refuse = $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs j JOIN agents a ON a.id=j.agent_id
-            SET j.status='expired', j.finished_at=UTC_TIMESTAMP(), j.output=?
-            WHERE a.tenant_id=? AND a.id=? AND j.id=? AND j.status='queued' AND j.picked_at IS NULL/*script_run_legacy*/", 'j'));
-        $refuse->execute([$refuseOutput, $tid, $agentId, $jobId]);
-        if ($refuse->rowCount() === 1) {
-            require_once __DIR__.'/self_healing.php';
-            self_healing_v2_job_completion_update($pdo, $jobId, $agentId);
-            if ($refuseAudit !== null) {
-                mp_audit_write($pdo, $tid, null, $agentId, 'repair_refused', $refuseAudit, '', true);
-            }
-        }
+        $expired = repair_execution_expire_unpicked_job($pdo, $agentId, $jobId, $refuseOutput);
+        if ($expired && $refuseAudit !== null) mp_audit_write($pdo, $tid, null, $agentId, 'repair_refused', $refuseAudit, '', true);
     }
     return true;
 }
