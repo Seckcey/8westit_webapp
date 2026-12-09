@@ -12,6 +12,8 @@ using System.Text;
 
 namespace EightWest.Agent
 {
+    internal enum RustDeskSessionObservation { Unknown, Clear, Session }
+
     /// <summary>Sanitized outcome of launching the vendor installer process.</summary>
     public sealed class RustDeskProcessLaunchResult
     {
@@ -2535,31 +2537,74 @@ namespace EightWest.Agent
         /// </summary>
         public bool HasActiveSession()
         {
-            try
-            {
-                using (var searcher = new System.Management.ManagementObjectSearcher(
-                           "SELECT CommandLine FROM Win32_Process WHERE Name='rustdesk.exe'"))
-                {
-                    // WMI can wedge behind a damaged provider. Unknown is handled below as
-                    // active, but the optional worker also needs a finite answer so its
-                    // single-flight slot cannot be held forever.
-                    searcher.Options.Timeout = TimeSpan.FromSeconds(5);
-                    foreach (System.Management.ManagementObject p in searcher.Get())
-                    {
-                        var cl = p["CommandLine"] as string;
-                        if (IsActiveOrUnknownSessionCommandLine(cl)) return true;
-                    }
-                }
-            }
+            try { return ProbeSession() != RustDeskSessionObservation.Clear; }
             catch (Exception ex)
             {
-                // Unknown must be treated as active. Restarting during a real session is the
-                // destructive direction; a WMI/access failure may only postpone optional work.
                 RuntimeDiagnostics.Phase("rustdesk_session_probe_unknown",
                     RuntimeDiagnostics.DescribeException(ex));
                 return true;
             }
-            return false;
+        }
+
+        internal static readonly TimeSpan SessionProbeTimeout = TimeSpan.FromSeconds(5);
+        private static readonly object SessionProbeGate = new object();
+
+        internal static HashSet<(int Pid, long StartedUtcTicks)> SnapshotRustDeskProcesses()
+        {
+            var processes = Process.GetProcessesByName("rustdesk");
+            try
+            {
+                var snapshot = new HashSet<(int, long)>();
+                foreach (var process in processes)
+                    snapshot.Add((process.Id, process.StartTime.ToUniversalTime().Ticks));
+                return snapshot;
+            }
+            finally { foreach (var process in processes) process.Dispose(); }
+        }
+
+        // The watch collects the PIDs actually classified so it can verify the result
+        // against its process-table snapshot. Direct safety checks always query WMI.
+        internal static RustDeskSessionObservation ProbeSession(HashSet<int> observedPids = null)
+        {
+            using (var searcher = new System.Management.ManagementObjectSearcher(
+                       "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='rustdesk.exe'"))
+            {
+                searcher.Options.Timeout = TimeSpan.FromSeconds(5);
+                var budget = Stopwatch.StartNew();
+                if (!System.Threading.Monitor.TryEnter(SessionProbeGate, searcher.Options.Timeout))
+                    return RustDeskSessionObservation.Unknown;
+                try
+                {
+                    // Time spent waiting for another probe counts against this query's timeout.
+                    var remaining = searcher.Options.Timeout - budget.Elapsed;
+                    if (remaining <= TimeSpan.Zero) return RustDeskSessionObservation.Unknown;
+                    searcher.Options.Timeout = remaining;
+                    var result = RustDeskSessionObservation.Clear;
+                    using (var rows = searcher.Get())
+                    {
+                        foreach (System.Management.ManagementObject process in rows)
+                        {
+                            using (process)
+                            {
+                                if (observedPids != null && (!(process["ProcessId"] is uint pid)
+                                    || !observedPids.Add((int)pid))) return RustDeskSessionObservation.Unknown;
+                                var observed = ClassifySessionCommandLine(process["CommandLine"] as string);
+                                if (observedPids == null && observed != RustDeskSessionObservation.Clear) return observed;
+                                if (observed == RustDeskSessionObservation.Session || result == RustDeskSessionObservation.Clear)
+                                    result = observed;
+                            }
+                        }
+                    }
+                    return result;
+                }
+                finally { System.Threading.Monitor.Exit(SessionProbeGate); }
+            }
+        }
+
+        internal static RustDeskSessionObservation ClassifySessionCommandLine(string cl)
+        {
+            if (!IsActiveOrUnknownSessionCommandLine(cl)) return RustDeskSessionObservation.Clear;
+            return string.IsNullOrWhiteSpace(cl) ? RustDeskSessionObservation.Unknown : RustDeskSessionObservation.Session;
         }
 
         /// <summary>

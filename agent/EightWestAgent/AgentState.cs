@@ -109,6 +109,9 @@ namespace EightWest.Agent
         public string RustDeskUpdateDetail { get; set; } = "";
         public string RustDeskUpdateAtUtc { get; set; } = "";
 
+        // Optional in older state files. The inbound watch owns these UTC timestamps.
+        public RustDeskInboundLedger RustDeskInbound { get; set; }
+
         /// <summary>
         /// RustDesk-update backoff bookkeeping (mirrors the agent self-update fields): the
         /// same target version is never retried within the backoff window, so a portal that

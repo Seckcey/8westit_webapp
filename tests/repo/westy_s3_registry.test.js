@@ -65,8 +65,9 @@ test('S3 T24/T29 migration is additive, append-only, and never fabricates human 
   assert.match(migration, /m.id,'created',NULL/);
   assert.match(migration, /r.role_key,':1'\),NULL/);
   for (const [file, hash] of Object.entries({
-    // The isolation guard allows the LAN install and file transfer ENUM migrations and pins agent 1.31.0 with 27 capabilities.
-    'tests/repo/phase6_1c_isolation.test.js': '40fdaf6624c719d9ecdd453409b9df66de2946f81ec5c649a684a432083915fe',
+    // The isolation guard allows the lan_install and file transfer jobs ENUM migrations.
+    // It pins all 28 Windows agent 1.31.0 baseline capabilities, including rustdesk_inbound_watch_v1.
+    'tests/repo/phase6_1c_isolation.test.js': '7e00d846a0078a428cb52203213d1dd356358a649cc4dcc0842efda4f2bace11',
     'tests/repo/phase6_1c_jobs_enum.test.js': 'cd5ade135e7104a376ccce636d6d89aed90ed1a3e6690fc6a96a090ad385f672',
     'tests/repo/westy_s0_fence.test.js': 'e896b040c757c320c9f174e26d82340b87391840c08022eb19238b8ff64e4a24',
     'tests/repo/westy_s1_fence.test.js': '2a99a3216641d3bb848132f3d60a0036f5c5eb421ac45376b3084d50138a53b9',
