@@ -24,9 +24,12 @@ test('native cleanup uses only the six reviewed NT file calls', () => {
   assert.doesNotMatch(code, /Process\s*\.\s*Start|powershell|Add-Type|Reflection\s*\.\s*Emit/i);
   const imports = [...code.matchAll(/\[DllImport\(\s*"([^"]+)"([^\]]*)\)\]\s*private static extern int (\w+)\(/g)];
   assert.equal(imports.length, (code.match(/\bDllImport\b/g) || []).length);
-  for (const [, library, options] of imports) {
+  for (const [, library, options, name] of imports) {
     assert.equal(library, 'ntdll.dll');
     assert.doesNotMatch(options, /EntryPoint/);
+    const invocations = code.split(name + '(').length - 2; // exclude the declaration
+    assert.ok(invocations > 0);
+    assert.equal(code.split('Call(() => ' + name + '(').length - 1, invocations, 'timeout admission for ' + name);
   }
   assert.deepEqual(imports.map(match => match[3]).sort(), [
     'NtOpenFile', 'NtQueryDirectoryFile', 'NtQueryInformationFile',
@@ -39,4 +42,19 @@ test('the powershell job checks the built-in before calling the existing script 
   assert.ok(code.includes('Execute(type, payload, RecycleCleanup.Run, RunPowerShell)'), 'public runner delegates');
   const arm = /case "powershell":([\s\S]*?)case "cmd":/.exec(code)[1];
   assert.match(arm, /if \(RecycleCleanup\.TryMatch\(payload, out (?:var|char) letter\)\)\s*return runCleanup\(letter\);\s*return runPowerShell\(payload\);/);
+});
+
+test('Windows parity reuses the built harness and runs for agent, catalog and pin changes', () => {
+  const windows = read('.github/workflows/windows-agent.yml').replace(/\r\n/g, '\n');
+  const pr = windows.split('  pull_request:\n')[1].split('  push:\n')[0];
+  for (const path of ['agent/**', 'portal/lib/script_catalog.php', 'portal/lib/script_catalog_pins.php'])
+    assert.ok(pr.includes('      - ' + path + '\n'), 'pull request path ' + path);
+  const job = windows.split('\n  agent-windows:\n')[1].split(/\n  [\w-]+:\n/)[0];
+  const build = job.indexOf('dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj');
+  const parity = job.indexOf('./agent/EightWestAgent.Tests/RecycleCleanup.Parity.ps1');
+  assert.ok(build >= 0 && parity > build && job.includes('EightWestAgent.Tests.exe'), 'parity follows the harness build');
+  const recipe = read('.github/workflows/ci.yml').replace(/\r\n/g, '\n').split('\n  recipe-windows:\n')[1].split(/\n  [\w-]+:\n/)[0];
+  assert.match(recipe, /timeout-minutes: 5\n/);
+  assert.ok(recipe.includes('./portal/tests/repair_data_drive_test.ps1'));
+  assert.doesNotMatch(recipe, /dotnet build|RecycleCleanup\.Parity/);
 });

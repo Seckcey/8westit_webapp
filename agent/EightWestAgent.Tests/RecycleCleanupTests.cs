@@ -54,6 +54,7 @@ namespace EightWest.Agent.Tests
             try
             {
                 CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("fr-FR");
+                RecycleCleanupFixtures.Timeouts(pinned, template.Replace("__DRIVE__", "E"), assert);
                 RecycleCleanupFixtures.Run(assert);
             }
             finally { CultureInfo.CurrentCulture = originalCulture; }

@@ -5,12 +5,14 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using EightWest.Agent;
 using Microsoft.Win32.SafeHandles;
 
 namespace EightWest.Agent.Tests
 {
-    // The same arrangements and expectations run against the catalog body in the Windows recipe job.
+    // The Windows agent job runs these arrangements and expectations against the catalog body too.
     public sealed class RecycleCleanupFixtures : IDisposable
     {
         private const long GB = 1L << 30;
@@ -75,18 +77,19 @@ namespace EightWest.Agent.Tests
         public bool HasMetadataRace => infoAction != null;
         public void BeforeMetadataReopen() => infoAction?.Invoke();
 
-        private sealed class FixtureHost : RecycleCleanup.Host
+        private class FixtureHost : RecycleCleanup.Host
         {
             private readonly RecycleCleanupFixtures f;
             internal FixtureHost(RecycleCleanupFixtures fixture) { f = fixture; }
             internal override string SystemDrive => f.SystemDrive;
             internal override string RootPath(char letter) => @"\DosDevices\" + f.Volume;
             internal override long TotalFreeSpace(char letter) => new DriveInfo(Path.GetPathRoot(f.Volume)).TotalFreeSpace;
-            internal override RecycleCleanup.DiskReading ReadDisk(char letter) => (RecycleCleanup.DiskReading)f.ReadDisk();
-            internal override int ProductType => f.ProductType;
+            internal override RecycleCleanup.DiskReading ReadDisk(char letter, Action checkActive) => (RecycleCleanup.DiskReading)f.ReadDisk();
+            internal override int ReadProductType(Action checkActive) => f.ProductType;
             internal override DateTime UtcNow => f.UtcNow();
             internal override double ElapsedSeconds => f.elapsed;
             internal override void BeforeMetadataReopen() => f.BeforeMetadataReopen();
+            internal override void ReportExit(string message) => Log.Info(message);
         }
 
         private static IEnumerable<string> Entries(string dir)
@@ -192,6 +195,163 @@ namespace EightWest.Agent.Tests
         }
 
         internal static void Run(Action<bool, string> assert) => Cases('D', assert, null);
+
+        private sealed class BlockedHost : FixtureHost, IDisposable
+        {
+            private readonly ManualResetEventSlim entered = new ManualResetEventSlim();
+            private readonly ManualResetEventSlim release = new ManualResetEventSlim();
+            internal Task Worker;
+            internal int Limit, RootReads, ProductReads;
+            internal bool BlockDisk;
+
+            internal BlockedHost(RecycleCleanupFixtures fixture) : base(fixture) { }
+
+            internal void Block()
+            {
+                entered.Set();
+                if (!release.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Fixture was never released.");
+            }
+
+            internal override string RootPath(char letter)
+            {
+                Interlocked.Increment(ref RootReads);
+                return base.RootPath(letter);
+            }
+
+            internal override RecycleCleanup.DiskReading ReadDisk(char letter, Action checkActive)
+            {
+                var reading = base.ReadDisk(letter, checkActive);
+                if (BlockDisk) Block();
+                return reading;
+            }
+
+            internal override int ReadProductType(Action checkActive)
+            {
+                Interlocked.Increment(ref ProductReads);
+                return base.ReadProductType(checkActive);
+            }
+
+            internal override bool WaitForCompletion(Task worker, int milliseconds)
+            {
+                Worker = worker;
+                Limit = milliseconds;
+                if (!entered.Wait(TimeSpan.FromSeconds(8))) throw new TimeoutException("Cleanup missed the fixture block.");
+                return base.WaitForCompletion(worker, 20);
+            }
+
+            internal void ReleaseAndJoin()
+            {
+                release.Set();
+                if (Worker != null && !Worker.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("Cleanup did not unwind.");
+            }
+
+            public void Dispose()
+            {
+                ReleaseAndJoin();
+                entered.Dispose();
+                release.Dispose();
+            }
+        }
+
+        internal static void Timeouts(string pinned, string secondPinned, Action<bool, string> assert)
+        {
+            foreach (bool midRemoval in new[] { false, true })
+            using (var f = new RecycleCleanupFixtures('D'))
+            using (var host = new BlockedHost(f))
+            {
+                string tree = f.Pair("held", tree: true);
+                File.WriteAllText(Path.Combine(tree, "one"), "one");
+                File.WriteAllText(Path.Combine(tree, "two"), "two");
+                f.before = f.Tree();
+                host.BlockDisk = !midRemoval;
+                f.now = () => {
+                    if (midRemoval && f.marker && Directory.GetFiles(tree).Length == 1) host.Block();
+                    return Clock;
+                };
+                string marker = midRemoval ? f.Expected("locked", 1, GB, 0).Split(new[] { Environment.NewLine }, StringSplitOptions.None)[0]
+                    + Environment.NewLine : "";
+                var saved = Log.SinkForTests;
+                var log = new List<string>();
+                try
+                {
+                    Log.SinkForTests = (_, msg) => log.Add(msg);
+                    if (!JobRunner.ExecGate.Wait(0)) throw new Exception("Fixture needs the normal job gate.");
+                    JobResult result;
+                    try
+                    {
+                        result = JobRunner.Execute("powershell", pinned, l => RecycleCleanup.Run(l, host, f.ObserveMarker),
+                            _ => throw new Exception("Timed-out built-in reached the script runner."));
+                    }
+                    finally { JobRunner.ExecGate.Release(); }
+                    assert(!result.Success && result.ExitCode == -2 && result.Output == marker + "\n[timed out after 5 minutes]",
+                        midRemoval ? "timeout retains exactly the pre-state line" : "timeout before pre-state has no marker");
+                    assert(host.Limit == 300000 && !host.Worker.IsCompleted, "caller returns on the shell's timeout while the native call is blocked");
+                    string[] atTimeout = f.Tree();
+                    assert(Directory.GetFiles(tree).Length == (midRemoval ? 1 : 2), "timeout occurs at the intended removal boundary");
+                    int rootReads = host.RootReads;
+                    if (!JobRunner.ExecGate.Wait(0)) throw new Exception("Timed-out cleanup retained the job gate.");
+                    try
+                    {
+                        var other = JobRunner.Execute("powershell", "unmatched", _ => throw new Exception("Wrong route."),
+                            _ => new JobResult { Success = true });
+                        assert(other.Success, "another ordinary job runs while the abandoned worker is blocked");
+                        using (var next = new RecycleCleanupFixtures('E'))
+                        {
+                            var refused = JobRunner.Execute("powershell", secondPinned,
+                                l => RecycleCleanup.Run(l, new FixtureHost(next)), _ => throw new Exception("Wrong route."));
+                            assert(!refused.Success && refused.ExitCode == 1 && refused.Output == Lines(Unreadable) && next.diskReads == 0,
+                                "another matched drive refuses before starting a second native run");
+                        }
+                    }
+                    finally { JobRunner.ExecGate.Release(); }
+                    host.ReleaseAndJoin();
+                    assert(atTimeout.SequenceEqual(f.Tree()) && rootReads == host.RootReads && (midRemoval || (f.diskReads == 1 && host.ProductReads == 0)),
+                        "unblocking a timed-out worker leaves surviving entries untouched and starts no new drive check");
+                    foreach (string path in new[] { f.Volume, f.Bin, f.Sid, tree, Path.Combine(f.Sid, "$Iheld") })
+                    using (var handle = CreateFileW(path, 1, 0, IntPtr.Zero, 3, 0x02200000, IntPtr.Zero))
+                        assert(!handle.IsInvalid, "abandoned worker closes its fixture handles");
+                    assert(log.SequenceEqual(new[] { "Recycle cleanup drive=D exit=-2", "Recycle cleanup drive=E exit=1" }),
+                        "each call logs just its returned exit code, including after the abandoned run exits");
+                    f.now = () => Clock;
+                    assert(RecycleCleanup.Run('D', new FixtureHost(f)).Success, "native work is admitted again after the worker unwinds");
+                }
+                finally { Log.SinkForTests = saved; }
+            }
+            StalledLog(assert);
+        }
+
+        private sealed class SystemDriveHost : RecycleCleanup.Host
+        {
+            internal override string SystemDrive => "D:";
+            internal override string RootPath(char letter) => throw new Exception("A system-drive refusal must never open a real root.");
+        }
+
+        private static void StalledLog(Action<bool, string> assert)
+        {
+            var saved = Log.SinkForTests;
+            using (var entered = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            using (var written = new ManualResetEventSlim())
+            {
+                Log.SinkForTests = (_, message) => { entered.Set(); release.Wait(TimeSpan.FromSeconds(8)); written.Set(); };
+                var caller = Task.Run(() => RecycleCleanup.Run('D', new SystemDriveHost()));
+                try
+                {
+                    if (!entered.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException("Missing fixture log.");
+                    assert(caller.Wait(TimeSpan.FromMilliseconds(500)), "a stalled diagnostic write cannot retain the job gate");
+                }
+                finally
+                {
+                    release.Set();
+                    try
+                    {
+                        if (!caller.Wait(TimeSpan.FromSeconds(5)) || !written.Wait(TimeSpan.FromSeconds(5)))
+                            throw new TimeoutException("Stalled diagnostic did not finish.");
+                    }
+                    finally { Log.SinkForTests = saved; }
+                }
+            }
+        }
 
         public static int CompareWithCatalog(char letter, Func<RecycleCleanupFixtures, JobResult> reference)
         {

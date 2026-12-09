@@ -26,6 +26,11 @@ namespace EightWest.Agent
         /// overlap one from the other on the same machine (Phase 1 review hardening).
         /// </summary>
         public static readonly SemaphoreSlim ExecGate = new SemaphoreSlim(1, 1);
+        internal const int ExecutionTimeoutMilliseconds = 5 * 60 * 1000;
+
+        internal static JobResult TimedOut(string output) => new JobResult {
+            Success = false, ExitCode = -2, Output = output + "\n[timed out after 5 minutes]"
+        };
 
         public static JobResult Execute(string type, string payload)
             => Execute(type, payload, RecycleCleanup.Run, RunPowerShell);
@@ -110,11 +115,10 @@ namespace EightWest.Agent
                         p.StandardInput.Write(payloadOrEmpty(stdin));
                         p.StandardInput.Close();
                     }
-                    if (!p.WaitForExit(5 * 60 * 1000)) // 5-minute cap
+                    if (!p.WaitForExit(ExecutionTimeoutMilliseconds))
                     {
                         try { p.Kill(); } catch { }
-                        return new JobResult { Success = false, ExitCode = -2,
-                            Output = Snapshot(sb, outputGate) + "\n[timed out after 5 minutes]" };
+                        return TimedOut(Snapshot(sb, outputGate));
                     }
                     p.WaitForExit(); // flush async buffers
                     return new JobResult { Success = p.ExitCode == 0, ExitCode = p.ExitCode,
