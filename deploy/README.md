@@ -9,6 +9,17 @@ bash deploy/deploy.sh              # ship the newest merged code
 bash deploy/deploy.sh --rollback   # undo the last deploy
 ```
 
+## What ships with the app
+
+The release contains only `portal/lib`, `portal/public`, `portal/resources` and `portal/cron`.
+The server keeps its own `config/` settings beside those folders. SQL migrations in
+`portal/db/migrations/`, appliers and recovery tools in `tools/deploy/`, and `deploy/` itself stay outside the app.
+Operators install the server's copies of the `tools/deploy/` appliers by hand, outside `deploy.sh`.
+
+Shipped code must not contain schema-changing or privilege SQL, read SQL files, or include operator tools.
+The SNMP pilot calls the installed applier only to inspect the schema with `introspect`.
+`tests/repo/migration_code_isolation.test.js` enforces these rules in CI.
+
 ## What a deploy does
 
 The Westy workflow tick records an expired delivery as ended with an unknown result when a fresh uptime sample places boot more than two minutes after both pickup and delivery.
