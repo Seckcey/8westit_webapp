@@ -42,6 +42,7 @@ check(westy_diag_session_get($p,1,$sid)['status']==='active' && queue_item($q)['
 if (in_array('--baseline',$argv,true)) return;
 
 require_once $root.'/lib/westy_self_recovery.php';
+mp_test_execute_sql_file($p,mp_test_migration('2026-09-22_alert_ignores.sql'));
 $p->exec("ALTER TABLE agents ADD rustdesk_id VARCHAR(32) NOT NULL DEFAULT '', ADD rustdesk_version VARCHAR(32) NOT NULL DEFAULT '', ADD rustdesk_status_json TEXT");
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-21_recipe_prestate.sql'));
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-29_self_heal_device_wide_trigger.sql'));
@@ -119,6 +120,7 @@ $closed=static function(string $rule='mem') use ($newCase,$completedProbe,$p):ar
     $p->prepare('UPDATE westy_diag_sessions SET closed_at=UTC_TIMESTAMP()-INTERVAL 50 MINUTE WHERE tenant_id=1 AND id=?')->execute([$sid]);
     return [$q,$sid,$w];
 };
+if (defined('WESTY_HANDOFF_RECOVERY_TEST_BOOTSTRAP')) return;
 foreach (['mem','baseline:cpu'] as $rule) {
     [$q,$sid,$w]=$closed($rule);
     $monitor($rule,31); $receive();

@@ -93,8 +93,8 @@ test('S4 G5 execution class comes from exact server identity or recipe code', ()
 
 test('S4 G6 the existing isolation pin is unchanged and S4 scenarios are registered', () => {
   const pin = 'tests/repo/phase6_1c_isolation.test.js';
-  // The isolation guard also admits the append-only transfer ENUM migration.
-  assert.equal(crypto.createHash('sha256').update(read(pin)).digest('hex'), '55823cbe39e210b25127f2bf370814a8d5364601186dc69bdd1e933646bd74e8');
+  // The isolation guard allows the LAN install and file transfer ENUM migrations and pins agent 1.31.0 with 27 capabilities.
+  assert.equal(crypto.createHash('sha256').update(read(pin)).digest('hex'), '40fdaf6624c719d9ecdd453409b9df66de2946f81ec5c649a684a432083915fe');
   const ci = read('.github/workflows/ci.yml');
   assert.match(ci, /php portal\/tests\/westy_autonomy_s4_test\.php/);
   assert.match(ci, /for desktop_suite in [^\n]*westy_autonomy_s4_mysql_test/);

@@ -910,6 +910,7 @@ return [
         // False stops new self-recovery decisions. Missing options use these defaults.
         'self_recovered' => [
             'enabled' => true,
+            // 'after_handoff' => true, // Set false to keep handed-off tickets with the technician.
             'window_min' => 30,    // Monitoring window, 15 to 240 minutes.
             'max_wait_min' => 60,  // At least window_min + 15, at most 480 minutes.
             'repeat_limit' => 3,   // 2 to 10 previous closes before one weekly technician review.

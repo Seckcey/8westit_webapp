@@ -22,6 +22,7 @@
     <Compile Include="../EightWestAgent/CompanionUpdateResult.cs" Link="CompanionUpdateResult.cs" />
     <Compile Include="../EightWestAgent/CompanionUpdatePreflight.cs" Link="CompanionUpdatePreflight.cs" />
     <Compile Include="../WestyDesktop/CompanionWindow.cs" Link="CompanionWindow.cs" />
+    <Compile Include="../WestyDesktop/ChatWindowSize.cs" Link="ChatWindowSize.cs" />
     <Compile Include="../WestyDesktop/CompanionLaunch.cs" Link="CompanionLaunch.cs" />
     <Compile Include="../WestyDesktop/NativeMethods.cs" Link="NativeMethods.cs" />
     <EmbeddedResource Include="../WestyDesktop/Branding/westy-horizontal-logo-v1.png" LogicalName="EightWest.Desktop.WestyLogo.png" />
