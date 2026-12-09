@@ -57,6 +57,9 @@ jobs:
       - name: Exercise the restart check and repair with synthetic Windows sessions
         shell: powershell
         run: ./portal/tests/repair_restart_overdue_test.ps1
+      - name: Check pending reboot alerts with synthetic registry values
+        shell: powershell
+        run: ./portal/tests/pending_reboot_check_test.ps1
       - name: Exercise component cleanup with synthetic disk and servicing readings
         shell: powershell
         run: ./portal/tests/repair_component_cleanup_test.ps1
