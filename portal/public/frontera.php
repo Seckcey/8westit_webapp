@@ -17,6 +17,7 @@ if (!mp_frontera_is_https()) {
     http_response_code(400);
     exit('Frontera requires HTTPS.');
 }
+enforce_https();
 $user = require_login('clients.php');
 if (!in_array($user['role'] ?? null, ['admin', 'tech'], true)) {
     http_response_code(403);

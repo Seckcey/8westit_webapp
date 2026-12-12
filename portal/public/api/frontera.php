@@ -25,6 +25,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
 if (!mp_frontera_is_https()) {
     mp_frontera_agent_reply($unavailable, 400);
 }
+enforce_https();
 $agent = require_agent();
 if (strtolower(trim(explode(';', $_SERVER['CONTENT_TYPE'] ?? '', 2)[0])) !== 'application/json') {
     mp_frontera_agent_reply($unavailable, 415);

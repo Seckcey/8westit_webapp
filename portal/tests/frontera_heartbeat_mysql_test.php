@@ -111,6 +111,10 @@ SQL);
         }
     };
     $configure();
+    global $CONFIG;
+    require_once $root . '/lib/tenancy.php';
+    require_once $root . '/lib/jobs.php';
+
     $previousVersion = '1.31.0';
     $upgradedVersion = '1.31.1';
     $olderVersion = '1.28.0';
@@ -139,7 +143,6 @@ SQL);
     [$otherEnrolled, $otherBearer] = $enroll(12, 24, $olderVersion);
     $id = (int)$enrolled['id'];
     $otherId = (int)$otherEnrolled['id'];
-    $db->prepare("INSERT INTO jobs (agent_id,job_type,payload) VALUES (?,'rustdesk_refresh','{}')")->execute([$id]);
 
     $rdPass = bin2hex(random_bytes(16));
     $input = [
@@ -149,6 +152,12 @@ SQL);
         'capabilities' => ['heartbeat_presence', 'inventory', 'rustdesk_remote_in'],
     ];
     $heartbeat = static fn(array $extra = []): array => frhb_post($root, 'heartbeat', $extra + $input, $bearer);
+    // Report the repair capability through the real heartbeat before asking the job mint to validate it.
+    $initial = $heartbeat(['agent_version' => $previousVersion]);
+    frhb_check(($initial['ok'] ?? null) === true && ($initial['pending_jobs'] ?? null) === 0,
+        'The enrolled agent reports its capabilities before any repair is queued');
+    $jobId = tenant_scope((int)$enrolled['tenant_id'], static fn(): int => mp_job_insert($db, $id, 42, 'rustdesk_refresh', ''));
+    frhb_check($jobId > 0, 'The scoped job mint queues a RustDesk repair');
     $baseline = $heartbeat(['agent_version' => $previousVersion]);
     frhb_check(($baseline['ok'] ?? null) === true && ($baseline['agent_id'] ?? null) === $id
         && ($baseline['pending_jobs'] ?? null) === 1 && ($baseline['rustdesk'] ?? null) === $config['rustdesk']
